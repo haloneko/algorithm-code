@@ -1,0 +1,295 @@
+.code-editor {
+  --code-editor-padding: var(--code-editor-gutter, var(--space-md));
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  block-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.code-editor__bar,
+.code-editor__status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding-inline: var(--code-editor-padding);
+  background: var(--window-background);
+}
+
+.code-editor__bar {
+  justify-content: space-between;
+  min-block-size: var(--code-editor-toolbar-height, 32px);
+  padding-block: 1px;
+  border-block-end: 1px solid var(--workbench-border, var(--control-border));
+}
+
+.code-editor__actions {
+  display: flex;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.code-editor__action {
+  color: var(--accent-color);
+}
+
+.code-editor__action:disabled {
+  opacity: 0.5;
+}
+
+.code-editor__surface {
+  position: relative;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+.code-editor__mount {
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+.code-editor__surface .cm-tooltip-autocomplete .cm-completionIcon {
+  inline-size: 1em;
+  block-size: 1em;
+  margin-inline-end: 0.45em;
+  padding: 0;
+  font-size: inherit;
+  vertical-align: -0.12em;
+  opacity: 0.85;
+  background-color: currentColor;
+  mask: var(--completion-icon, url("../icons/editor.svg?no-inline")) center / contain no-repeat;
+}
+
+.code-editor__surface .cm-tooltip-autocomplete .cm-completionIcon::after {
+  content: none;
+}
+
+.cm-tooltip-autocomplete .cm-completionIcon-namespace {
+  --completion-icon: url("../icons/completion.svg?no-inline#module");
+}
+
+.cm-tooltip-autocomplete .cm-completionIcon-header {
+  --completion-icon: url("../icons/completion.svg?no-inline#header");
+}
+
+.cm-tooltip-autocomplete :is(.cm-completionIcon-function, .cm-completionIcon-method) {
+  --completion-icon: url("../icons/completion.svg?no-inline#function");
+}
+
+.cm-tooltip-autocomplete :is(.cm-completionIcon-class, .cm-completionIcon-interface, .cm-completionIcon-type, .cm-completionIcon-enum) {
+  --completion-icon: url("../icons/completion.svg?no-inline#type");
+}
+
+.cm-tooltip-autocomplete .cm-completionIcon-variable {
+  --completion-icon: url("../icons/completion.svg?no-inline#variable");
+}
+
+.cm-tooltip-autocomplete .cm-completionIcon-property {
+  --completion-icon: url("../icons/completion.svg?no-inline#property");
+}
+
+.cm-tooltip-autocomplete .cm-completionIcon-constant {
+  --completion-icon: url("../icons/completion.svg?no-inline#constant");
+}
+
+.cm-tooltip-autocomplete .cm-completionIcon-keyword {
+  --completion-icon: url("../icons/completion.svg?no-inline#keyword");
+}
+
+.code-editor__surface [data-breakpoint-space] .cm-lineNumbers {
+  --breakpoint-space: min(18px, calc(2ch + 4px));
+  --breakpoint-radius: calc(var(--breakpoint-space) * 0.22);
+  --debug-arrow-size: calc(var(--breakpoint-space) * 0.55);
+  --debug-marker-offset: var(--breakpoint-radius);
+}
+
+.code-editor__surface [data-breakpoint-space="compact"] .cm-lineNumbers {
+  --breakpoint-space: calc(1ch + 4px);
+}
+
+.code-editor__surface [data-breakpoint-space="minimal"] .cm-lineNumbers {
+  --breakpoint-space: 4px;
+  --breakpoint-radius: 1.5px;
+  --debug-arrow-size: 4px;
+  --debug-marker-offset: 0px;
+}
+
+.code-editor__surface [data-breakpoint-space] .cm-lineNumbers .cm-gutterElement {
+  position: relative;
+  pointer-events: none;
+}
+
+.code-editor__surface [data-breakpoint-space] .cm-lineNumbers .cm-gutterElement::before {
+  --breakpoint-dot: transparent;
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: var(--breakpoint-space);
+  background-image: radial-gradient(circle, var(--breakpoint-dot) var(--breakpoint-radius), transparent calc(var(--breakpoint-radius) + 0.5px));
+  background-repeat: no-repeat;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.code-editor__surface [data-breakpoint-space] .cm-lineNumbers .cm-gutterElement:not(.cm-debug-paused, .cm-debug-breakpoint):hover::before {
+  --breakpoint-dot: var(--breakpoint-hover-color);
+}
+
+.code-editor__surface [data-breakpoint-space] .cm-lineNumbers .cm-debug-breakpoint::before {
+  --breakpoint-dot: var(--breakpoint-color);
+}
+
+.code-editor__surface [data-breakpoint-space] .cm-lineNumbers .cm-debug-paused::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: calc((var(--breakpoint-space) - var(--debug-arrow-size)) / 2);
+  inline-size: var(--debug-arrow-size);
+  block-size: var(--debug-arrow-size);
+  background: var(--debug-position-color);
+  mask: url("../icons/execution-pointer.svg?no-inline") center / contain no-repeat;
+  transform: translateY(-50%);
+}
+
+.code-editor__surface [data-breakpoint-space] .cm-lineNumbers .cm-debug-breakpoint.cm-debug-paused::before {
+  background-position-x: calc(-1 * var(--debug-marker-offset));
+}
+
+.code-editor__surface [data-breakpoint-space] .cm-lineNumbers .cm-debug-breakpoint.cm-debug-paused::after {
+  transform: translate(var(--debug-marker-offset), -50%);
+}
+
+.code-editor__surface .cm-editor .cm-line.cm-debug-current-line {
+  background-color: var(--debug-current-line-background);
+  background-clip: content-box;
+}
+
+.code-editor__surface .cm-scroller {
+  scrollbar-width: none;
+}
+
+.code-editor__surface .cm-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+.code-editor__scrollbars {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+}
+
+:where(.code-editor__scrollbars > .scrollbar[data-orientation="vertical"]) {
+  --scrollbar-line: 2.5px;
+  --scrollbar-thumb-color: color-mix(in srgb, var(--muted-color) 55%, transparent);
+}
+
+.code-editor__surface:hover .code-editor__scrollbars > .scrollbar {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Both tracks run to the corner. The bottom stripe handles horizontal dragging there. */
+.code-editor__scrollbars:has(> .scrollbar[data-orientation="vertical"][data-overflow="true"])
+  > .scrollbar[data-orientation="horizontal"] {
+  --vertical-track-start: calc(100% - var(--scrollbar-hit-size));
+  --horizontal-thumb-start: calc(100% - var(--scrollbar-line));
+  z-index: 2;
+  clip-path: polygon(
+    0 0,
+    var(--vertical-track-start) 0,
+    var(--vertical-track-start) var(--horizontal-thumb-start),
+    100% var(--horizontal-thumb-start),
+    100% 100%,
+    0 100%
+  );
+}
+
+.code-editor__popup-scrollbar {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.code-editor__surface:hover .code-editor__popup-scrollbar > .scrollbar {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.code-editor__status {
+  min-block-size: 24px;
+  padding-block: 2px;
+  color: var(--muted-color);
+  font-size: var(--ui-font-size-small);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.code-editor__problems {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.code-editor__problems:hover {
+  background: var(--navigation-hover);
+}
+
+.code-editor__problem-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--editor-problems-indicator);
+}
+
+.code-editor__position {
+  margin-inline-start: auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-editor__save-status {
+  flex: none;
+  white-space: nowrap;
+}
+
+.code-editor__settings-error {
+  color: var(--error-color);
+}
+
+.code-editor__save-retry {
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--error-color);
+  font: inherit;
+  cursor: pointer;
+}
+
+.code-editor__save-retry:hover {
+  background: var(--navigation-hover);
+}
+
+.code-editor__draft-load {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--code-editor-padding);
+  font-size: var(--ui-font-size-control);
+}

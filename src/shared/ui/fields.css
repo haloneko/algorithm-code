@@ -1,0 +1,233 @@
+.ui-field {
+  inline-size: var(--control-width);
+  block-size: var(--control-height);
+  max-inline-size: 100%;
+  padding: 6px var(--space-sm);
+  border: 1px solid var(--control-border);
+  border-radius: 5px;
+  background: var(--window-background);
+  color: var(--text-color);
+  font: inherit;
+  font-size: var(--ui-font-size-control);
+}
+
+.ui-field:disabled,
+.ui-input:has(.ui-input__control:disabled) {
+  opacity: 0.55;
+}
+
+.ui-retry-button {
+  flex: none;
+  inline-size: auto;
+  block-size: auto;
+  min-block-size: 32px;
+}
+
+.ui-retry-button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ui-retry-button:not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+.ui-retry-button:not([aria-disabled="true"]):hover {
+  background: var(--navigation-hover);
+}
+
+.ui-retry-button:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent-color);
+}
+
+.ui-input {
+  display: inline-flex;
+  min-inline-size: 0;
+  padding: 0;
+}
+
+.ui-input__control {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  inline-size: 100%;
+  padding: 6px var(--space-sm);
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  appearance: none;
+}
+
+.ui-input__control[type="number"] {
+  appearance: textfield;
+}
+
+.ui-input__control::-webkit-inner-spin-button,
+.ui-input__control::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+.ui-input__steps {
+  display: grid;
+  grid-auto-rows: 1fr;
+  flex: none;
+}
+
+.ui-input__steps button {
+  display: grid;
+  place-items: center;
+  inline-size: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted-color);
+}
+
+.ui-input__steps button:first-child {
+  border-start-end-radius: 4px;
+}
+
+.ui-input__steps button:last-child {
+  border-end-end-radius: 4px;
+}
+
+.ui-input__steps button:first-child .app-icon {
+  transform: rotate(-90deg);
+}
+
+.ui-input__steps button:last-child .app-icon {
+  transform: rotate(90deg);
+}
+
+.ui-input__steps button:enabled,
+.ui-select:enabled {
+  cursor: pointer;
+}
+
+.ui-input__steps button:enabled:hover,
+.ui-select:enabled:hover {
+  background: var(--navigation-hover);
+  color: var(--text-color);
+}
+
+.ui-input__steps button:disabled {
+  opacity: 0.55;
+}
+
+.ui-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  text-align: start;
+}
+
+.ui-select.ui-select--quiet {
+  gap: 4px;
+  inline-size: auto;
+  block-size: 28px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+}
+
+.ui-select--quiet:enabled:is(:hover, [aria-expanded="true"]) {
+  background: var(--navigation-hover);
+}
+
+.ui-icon-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-color);
+}
+
+.ui-icon-button:enabled {
+  cursor: pointer;
+}
+
+.ui-icon-button:enabled:hover {
+  color: var(--text-color);
+}
+
+.ui-icon-button[aria-pressed="true"] {
+  color: var(--accent-color);
+}
+
+.ui-select__label {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-select__chevron {
+  display: inline-flex;
+  flex: none;
+  transform: rotate(90deg);
+}
+
+.ui-select[aria-expanded="true"] .ui-select__chevron {
+  transform: rotate(270deg);
+}
+
+.ui-select-popup {
+  position: fixed;
+  z-index: 10;
+  max-inline-size: calc(100vw - 8px);
+  max-block-size: 240px;
+  padding: 4px;
+  border: 1px solid var(--control-border);
+  border-radius: 5px;
+  background: var(--window-background);
+  color: var(--text-color);
+  font-size: var(--ui-font-size-control);
+}
+
+.ui-select__option {
+  display: flex;
+  align-items: center;
+  min-block-size: 30px;
+  padding: 4px var(--space-sm);
+  border-radius: 3px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.ui-select__option[aria-selected="true"] {
+  background: var(--navigation-selected);
+  color: var(--accent-color);
+}
+
+.ui-select__option[data-active="true"] {
+  background: var(--navigation-hover);
+}
+
+.ui-select__option[aria-disabled="true"] {
+  color: var(--muted-color);
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ui-select__chevron {
+    transition: transform 120ms ease-out;
+  }
+
+  .ui-select-popup {
+    animation: ui-select-open 110ms ease-out;
+  }
+}
+
+@keyframes ui-select-open {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}

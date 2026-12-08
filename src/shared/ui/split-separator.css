@@ -1,0 +1,11 @@
+.split-separator {
+  touch-action: none;
+}
+
+.split-separator[aria-orientation="vertical"]:not([aria-disabled="true"]) {
+  cursor: ew-resize;
+}
+
+.split-separator[aria-orientation="horizontal"]:not([aria-disabled="true"]) {
+  cursor: ns-resize;
+}

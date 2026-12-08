@@ -1,0 +1,173 @@
+.problem-debug__variables {
+  padding-block-end: 4px;
+}
+
+.problem-debug-variable__heading,
+.problem-debug-variable__row {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
+  min-block-size: 22px;
+}
+
+.problem-debug-variable__heading {
+  justify-content: space-between;
+  gap: 4px;
+  min-block-size: 26px;
+  padding-inline: var(--space-sm);
+}
+
+.problem-debug__variables .problem-debug-variable__heading h3 {
+  min-inline-size: 0;
+  padding: 0;
+}
+
+.problem-debug__variables button.problem-debug-variable__collapse {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: 22px;
+  min-block-size: 22px;
+  padding: 0;
+  border-radius: 3px;
+  color: var(--muted-color);
+}
+
+.problem-debug-variable__scopes {
+  padding-inline: var(--space-sm);
+}
+
+.problem-debug-variable__list {
+  min-inline-size: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.problem-debug__variables button.problem-debug-variable__disclosure {
+  min-block-size: 22px;
+  gap: 4px;
+  padding-inline: 0 2px;
+  border-radius: 3px;
+}
+
+.problem-debug-variable__heading .problem-debug-variable__disclosure {
+  font-weight: 600;
+}
+
+.problem-debug-variable__disclosure > span:last-child {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.problem-debug-variable__disclosure .app-icon {
+  color: var(--muted-color);
+}
+
+.problem-debug-variable__branch {
+  min-inline-size: 0;
+  margin-inline-start: min(6px, 5%);
+  padding-inline-start: min(9px, 8%);
+  border-inline-start: 1px solid var(--debug-variable-tree-line);
+}
+
+.problem-debug-variable__row {
+  gap: 2px;
+  padding-inline-end: 2px;
+  border-radius: 3px;
+  font: var(--ui-font-size-small)/1.4 var(--editor-font-family);
+}
+
+.problem-debug-variable__row:hover {
+  background: var(--navigation-hover);
+}
+
+.problem-debug-variable__row[data-expandable] {
+  cursor: pointer;
+}
+
+.problem-debug__variables button.problem-debug-variable__toggle,
+.problem-debug-variable__indent {
+  flex: none;
+  inline-size: 14px;
+}
+
+.problem-debug__variables button.problem-debug-variable__toggle {
+  display: inline-grid;
+  place-items: center;
+  min-block-size: 22px;
+  padding: 0;
+  border-radius: 3px;
+  color: var(--muted-color);
+}
+
+.problem-debug__variables button.problem-debug-variable__toggle:hover {
+  background: transparent;
+}
+
+:is(.problem-debug-variable__toggle, .problem-debug-variable__disclosure)[aria-expanded="true"] .app-icon {
+  transform: rotate(90deg);
+}
+
+.problem-debug__variables button.problem-debug-variable__toggle[aria-disabled="true"] {
+  cursor: default;
+}
+
+.problem-debug-variable__text {
+  display: block;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.problem-debug-variable__name {
+  color: var(--accent-color);
+}
+
+.problem-debug-variable__assignment {
+  color: var(--muted-color);
+}
+
+.problem-debug-variable__value[data-kind="string"] {
+  color: var(--debug-variable-string);
+}
+
+.problem-debug-variable__value[data-kind="number"] {
+  color: var(--debug-variable-number);
+}
+
+.problem-debug-variable__value[data-kind="literal"] {
+  color: var(--debug-variable-literal);
+}
+
+.problem-debug-variable__text[data-variable-change] > :is(.problem-debug-variable__value, .problem-debug-variable__name:only-child) {
+  border-radius: 2px;
+  background: var(--debug-variable-changed-background);
+  color: var(--debug-variable-changed);
+  font-weight: 600;
+}
+
+.problem-debug-variable__status {
+  padding-block: 3px;
+  color: var(--muted-color);
+  font-family: var(--ui-font-family);
+  white-space: normal;
+}
+
+.problem-debug-variable-tooltip,
+.problem-debug-variable-tooltip-bridge {
+  position: fixed;
+  z-index: 10;
+}
+
+.problem-debug-variable-tooltip {
+  max-inline-size: min(480px, calc(100vw - 16px));
+}
+
+.problem-debug-variable-tooltip pre {
+  padding: var(--space-sm);
+  font: var(--ui-font-size-small)/1.4 var(--editor-font-family);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

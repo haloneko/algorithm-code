@@ -1,0 +1,10 @@
+.file-editor-view {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+.file-editor-view__editor { flex: 1; min-block-size: 0; }
+.file-editor-view__editor > .code-editor__surface { block-size: 100%; }

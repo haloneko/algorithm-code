@@ -1,0 +1,25 @@
+.file-tree__folder-row {
+  display: flex;
+  min-inline-size: 0;
+}
+
+.workbench-sidebar .file-tree__folder-toggle {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.file-tree__folder-toggle .app-icon:first-child {
+  transition: transform var(--workspace-motion);
+}
+
+.file-tree__folder-toggle[aria-expanded="true"] .app-icon:first-child {
+  transform: rotate(90deg);
+}
+
+.workbench-sidebar .file-tree__refresh {
+  flex: none;
+  inline-size: 28px;
+  justify-content: center;
+  padding-inline: 0;
+  color: var(--muted-color);
+}

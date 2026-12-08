@@ -1,0 +1,87 @@
+use std::sync::Arc;
+use tauri::Manager;
+
+mod editor;
+mod editor_debug;
+mod editor_run;
+mod file_document;
+mod logging;
+mod run_debug_diagnostics;
+mod settings;
+mod shortcuts;
+mod storage;
+mod windowing;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        windowing::focus_main_window(app);
+    }));
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
+
+    builder
+        .manage(editor_debug::EditorDebugState::default())
+        .manage(Arc::new(editor_run::InteractiveRunState::default()))
+        .manage(file_document::FileState::default())
+        .manage(file_document::FolderState::default())
+        .setup(|app| {
+            storage::setup(app)?;
+            let log_limit = settings::startup_log_limit(app);
+            if let Err(error) = logging::setup(
+                app,
+                log_limit
+                    .as_ref()
+                    .copied()
+                    .unwrap_or(settings::DEFAULT_LOG_MAX_SIZE_MIB),
+            ) {
+                eprintln!("Could not initialize local logs: {error}");
+            }
+            if let Err(error) = log_limit {
+                log::warn!(
+                    "Could not read the saved log size limit ({:?})",
+                    error.kind()
+                );
+            }
+            windowing::setup(app)
+                .inspect_err(|error| log::error!("Could not open the main window: {error}"))?;
+            log::info!("Application started");
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            file_document::new_file,
+            file_document::current_folder,
+            file_document::open_folder,
+            file_document::read_directory,
+            file_document::open_file_path,
+            file_document::open_file,
+            file_document::save_file,
+            settings::get_system_languages,
+            settings::get_settings,
+            settings::update_settings,
+            editor_run::interactive_run_start,
+            editor_run::interactive_run_input,
+            editor_run::interactive_run_close_input,
+            editor_run::interactive_run_stop,
+            editor_debug::warm_cpp_debugger,
+            editor_debug::debug_start,
+            editor_debug::debug_step,
+            editor_debug::debug_inspect,
+            editor_debug::debug_variables,
+            editor_debug::debug_stop,
+            run_debug_diagnostics::check_run_debug_environment,
+            windowing::open_window,
+            windowing::configure_main_window
+        ])
+        .build(tauri::generate_context!())
+        .expect("failed to build Algorithm Code")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<editor_debug::EditorDebugState>().cancel_all();
+                app.state::<Arc<editor_run::InteractiveRunState>>()
+                    .cancel_all();
+            }
+        });
+}

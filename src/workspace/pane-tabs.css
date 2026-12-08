@@ -1,0 +1,58 @@
+/* Nested panes inherit their outer pane's focus color. */
+[data-pane-focused="false"] {
+  --selected-tab-color: var(--muted-color);
+}
+
+.pane-tab {
+  color: var(--muted-color);
+  font-size: var(--ui-font-size-caption);
+  transition: background-color var(--workspace-motion), color var(--workspace-motion),
+    opacity var(--workspace-motion);
+}
+
+.pane-tab:hover {
+  background: var(--title-bar-hover);
+  color: var(--text-color);
+}
+
+.pane-tab:is([aria-selected="true"], [data-selected="true"]) {
+  background: var(--window-background);
+  color: var(--selected-tab-color, var(--workbench-accent));
+  transition-property: color, opacity;
+}
+
+.pane-tab::after {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  block-size: 2px;
+  background: currentColor;
+  content: "";
+  pointer-events: none;
+  transform: scaleY(0);
+  transform-origin: center bottom;
+  transition: transform var(--workspace-motion);
+}
+
+.pane-tab:is([aria-selected="true"], [data-selected="true"])::after {
+  transform: scaleY(1);
+}
+
+@starting-style {
+  .pane-tab:is([aria-selected="true"], [data-selected="true"])::after {
+    transform: scaleY(0);
+  }
+}
+
+.pane-tab[data-dragged="true"] {
+  opacity: 0.55;
+}
+
+.pane-tab[data-drop-edge="before"] {
+  box-shadow: inset 2px 0 var(--workbench-accent);
+}
+
+.pane-tab[data-drop-edge="after"],
+.pane-tab-strip[data-drop-end="true"] .pane-tab:last-child {
+  box-shadow: inset -2px 0 var(--workbench-accent);
+}

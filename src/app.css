@@ -1,0 +1,68 @@
+@font-face {
+  font-family: "Fira Code";
+  src: url("../node_modules/firacode/distr/woff2/FiraCode-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  --font-system: "Segoe UI", "Microsoft YaHei", sans-serif;
+  --font-yahei: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  --font-serif: "SimSun", "Songti SC", "Noto Serif CJK SC", serif;
+  --font-monospace: Consolas, monospace;
+  --font-fira-code: "Fira Code", var(--font-monospace);
+  --ui-font-family: var(--font-system);
+  --ui-font-size: 1rem;
+  --editor-font-family: var(--font-fira-code);
+  --editor-font-size: 13px;
+  --ui-font-size-caption: calc(var(--ui-font-size) * 0.75);
+  --ui-font-size-small: calc(var(--ui-font-size) * 0.8125);
+  --ui-font-size-control: calc(var(--ui-font-size) * 0.875);
+  --ui-font-size-heading: calc(var(--ui-font-size) * 1.25);
+  --sidebar-row-height: 26px;
+  --control-width: 160px;
+  --control-height: 36px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+}
+
+.workspace .status-message {
+  margin-block-start: var(--space-sm);
+}
+
+.status-message {
+  color: var(--muted-color);
+}
+
+.status-message--error {
+  color: var(--error-color);
+}
+
+:where(*, *::before, *::after) {
+  box-sizing: border-box;
+  margin: 0;
+  outline: none !important;
+  user-select: none;
+}
+
+[data-selectable],
+[data-selectable] * {
+  user-select: text;
+}
+
+body {
+  background: var(--window-background);
+  color: var(--text-color);
+  font-family: var(--ui-font-family);
+  font-size: var(--ui-font-size);
+}
+
+.workspace {
+  padding: var(--space-lg);
+}
+
+.workspace h1 {
+  font-size: calc(var(--ui-font-size) * 1.5);
+}

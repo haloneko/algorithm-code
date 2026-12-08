@@ -1,0 +1,173 @@
+.run-debug-settings {
+  display: grid;
+  gap: var(--space-lg);
+  min-inline-size: 0;
+}
+
+.run-debug-settings__header,
+.run-debug-settings__actions,
+.run-debug-settings__row-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--space-sm);
+}
+
+.run-debug-settings__header,
+.run-debug-settings__row-heading {
+  justify-content: space-between;
+}
+
+.run-debug-settings h2 {
+  font-size: var(--ui-font-size);
+  font-weight: 600;
+}
+
+.run-debug-settings h3 {
+  font-size: var(--ui-font-size-control);
+  font-weight: 600;
+}
+
+.run-debug-settings__actions button {
+  min-block-size: 32px;
+  padding: 4px var(--space-sm);
+  border: 1px solid var(--control-border);
+  border-radius: 4px;
+  background: var(--window-background);
+  color: var(--text-color);
+  font: inherit;
+  font-size: var(--ui-font-size-small);
+  line-height: 1.35;
+}
+
+.run-debug-settings__actions button.run-debug-settings__primary {
+  min-inline-size: 8em;
+  border-color: var(--accent-color);
+  background: var(--accent-color);
+  color: var(--window-background);
+  font-weight: 600;
+}
+
+.run-debug-settings__actions button:not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+.run-debug-settings__actions button:not([aria-disabled="true"]):hover {
+  background: var(--navigation-hover);
+}
+
+.run-debug-settings__actions button.run-debug-settings__primary:not([aria-disabled="true"]):hover {
+  background: var(--accent-hover);
+}
+
+.run-debug-settings__actions button[aria-disabled="true"] {
+  opacity: 0.65;
+}
+
+.run-debug-settings__notice,
+.run-debug-settings__hint,
+.run-debug-settings__detail,
+.run-debug-settings__version,
+.run-debug-settings__path,
+.run-debug-settings__disclosure {
+  color: var(--muted-color);
+  font-size: var(--ui-font-size-small);
+  line-height: 1.4;
+}
+
+.run-debug-settings__notice {
+  min-block-size: calc(var(--ui-font-size-small) * 1.4);
+  margin-block: 4px;
+}
+
+.run-debug-settings__notice[data-error="true"] {
+  color: var(--error-color);
+}
+
+.run-debug-settings__rows {
+  display: grid;
+  min-inline-size: 0;
+  padding: 0;
+  border: 1px solid var(--workbench-border, var(--control-border));
+  border-radius: 6px;
+  list-style: none;
+}
+
+.run-debug-settings__row {
+  display: grid;
+  gap: 3px;
+  min-inline-size: 0;
+  padding: 7px var(--space-sm);
+}
+
+.run-debug-settings__row + .run-debug-settings__row {
+  border-block-start: 1px solid var(--workbench-border, var(--control-border));
+}
+
+.run-debug-settings h2 + .run-debug-settings__rows,
+.run-debug-settings__hint {
+  margin-block-start: var(--space-sm);
+}
+
+.run-debug-settings__badge {
+  --run-debug-tone: var(--muted-color);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--run-debug-badge-background);
+  color: var(--run-debug-tone);
+  font-size: var(--ui-font-size-caption);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.run-debug-settings__badge[data-status="checking"] {
+  --run-debug-tone: var(--accent-color);
+}
+
+.run-debug-settings__badge[data-status="ready"] {
+  --run-debug-tone: var(--success-color);
+}
+
+.run-debug-settings__badge[data-status="missing"] {
+  --run-debug-tone: var(--warning-color);
+}
+
+.run-debug-settings__badge[data-status="busy"] {
+  --run-debug-tone: var(--accent-color);
+}
+
+.run-debug-settings__badge[data-status="failed"] {
+  --run-debug-tone: var(--error-color);
+}
+
+@keyframes run-debug-status-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .run-debug-settings__badge[data-status="checking"] .app-icon {
+    animation: run-debug-status-spin 800ms linear infinite;
+  }
+}
+
+.run-debug-settings__path {
+  font-family: var(--editor-font-family);
+  overflow-wrap: anywhere;
+}
+
+.run-debug-settings__detail {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.run-debug-settings__disclosure summary {
+  inline-size: fit-content;
+  cursor: pointer;
+}
+
+.run-debug-settings__disclosure .run-debug-settings__detail {
+  margin-block-start: 3px;
+}

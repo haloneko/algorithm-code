@@ -1,0 +1,24 @@
+{
+  "productName": "Algorithm Code",
+  "version": "0.1.0",
+  "identifier": "com.algorithmcode.desktop",
+  "build": {
+    "additionalWatchFolders": ["../src/i18n/locales"],
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:11420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:11420"
+    }
+  },
+  "bundle": {
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ]
+  }
+}

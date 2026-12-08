@@ -1,0 +1,92 @@
+.window-shell {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  block-size: 100vh;
+}
+
+.window-content {
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: clip;
+}
+
+.title-bar {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  block-size: 36px;
+  color: var(--title-bar-color);
+  background: var(--navigation-background);
+  border-block-end: 1px solid var(--workbench-border);
+  font-size: var(--ui-font-size-control);
+  line-height: 1.25;
+}
+
+.title-bar__drag {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.title-bar__controls {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.title-bar__menus {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline: 6px;
+}
+
+.title-bar__menu { display: flex; align-items: center; }
+
+.title-bar .title-bar__menu > button {
+  inline-size: auto;
+  block-size: 27px;
+  padding-inline: 11px;
+  border-radius: 5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.title-bar .title-bar__menu > button[aria-expanded="true"] {
+  background: var(--title-bar-hover);
+}
+
+.title-bar .title-bar__menu > button:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
+}
+.title-bar button {
+  display: grid;
+  place-items: center;
+  inline-size: 46px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+}
+
+.title-bar button:enabled:hover {
+  background: var(--title-bar-hover);
+}
+
+.title-bar .title-bar__sidebar {
+  inline-size: 38px;
+}
+
+.title-bar .title-bar__close:enabled:hover {
+  background: var(--title-bar-close-hover);
+  color: var(--title-bar-close-color);
+}
+
+.title-bar-status {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  max-inline-size: 100%;
+  padding: var(--space-sm) var(--space-md);
+  background: var(--navigation-background);
+  text-align: end;
+}
