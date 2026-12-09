@@ -1,3 +1,5 @@
+#[cfg(desktop)]
+use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::Manager;
 
@@ -16,7 +18,12 @@ mod windowing;
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        file_document::queue_open_paths(
+            app,
+            args.into_iter().skip(1).map(PathBuf::from),
+            std::path::Path::new(&cwd),
+        );
         windowing::focus_main_window(app);
     }));
     #[cfg(desktop)]
@@ -27,7 +34,16 @@ pub fn run() {
         .manage(Arc::new(editor_run::InteractiveRunState::default()))
         .manage(file_document::FileState::default())
         .manage(file_document::FolderState::default())
+        .manage(file_document::PendingOpenPaths::default())
         .setup(|app| {
+            #[cfg(desktop)]
+            if let Ok(cwd) = std::env::current_dir() {
+                file_document::queue_open_paths(
+                    app.handle(),
+                    std::env::args_os().skip(1).map(PathBuf::from),
+                    &cwd,
+                );
+            }
             storage::setup(app)?;
             let log_limit = settings::startup_log_limit(app);
             if let Err(error) = logging::setup(
@@ -57,6 +73,8 @@ pub fn run() {
             file_document::read_directory,
             file_document::open_file_path,
             file_document::open_file,
+            file_document::open_external_path,
+            file_document::take_pending_open_paths,
             file_document::save_file,
             settings::get_system_languages,
             settings::get_settings,
