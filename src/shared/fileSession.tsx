@@ -7,6 +7,7 @@ import { t } from "../i18n";
 
 interface NativeFile { name: string; path: string; content: string }
 export interface FolderEntry { name: string; path: string; isDirectory: boolean }
+type OpenedPath = { kind: "file"; entry: NativeFile } | { kind: "folder"; entry: FolderEntry };
 
 interface DocumentState {
   id: string;
@@ -72,6 +73,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
   const [folder, setFolder] = useState<FolderEntry>();
   const [folderRevision, setFolderRevision] = useState(0);
   const [busy, setBusy] = useState(false);
+  const externalOpenQueue = useRef(Promise.resolve());
 
   function updateDocuments(update: (current: Record<string, DocumentState>) => Record<string, DocumentState>) {
     const next = update(documentsRef.current);
@@ -174,16 +176,70 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     return id;
   }
 
+  async function showOpenedFile(next: NativeFile) {
+    openDocument(next);
+    setFolder((await invoke<FolderEntry | null>("current_folder")) ?? undefined);
+    setFolderRevision((value) => value + 1);
+  }
+
+  function showOpenedFolder(next: FolderEntry) {
+    setFolder(next);
+    setFolderRevision((value) => value + 1);
+    setError(activeIdRef.current);
+  }
+
+  function queueExternalPaths(paths: string[]) {
+    if (paths.length === 0) return;
+    externalOpenQueue.current = externalOpenQueue.current.then(async () => {
+      setBusy(true);
+      try {
+        for (const path of paths) {
+          try {
+            const opened = await invoke<OpenedPath>("open_external_path", { path });
+            if (opened.kind === "file") {
+              openDocument(opened.entry);
+            } else {
+              showOpenedFolder(opened.entry);
+            }
+          } catch (cause) { setError(activeIdRef.current, message(cause)); }
+        }
+      } finally { setBusy(false); }
+    });
+  }
+
+  useEffect(() => {
+    if (!isTauri() || getCurrentWindow().label !== "main") return;
+    const nativeWindow = getCurrentWindow();
+    let active = true;
+    let stops: (() => void)[] = [];
+    const drainPending = async () => {
+      try {
+        const paths = await invoke<string[]>("take_pending_open_paths");
+        if (active) queueExternalPaths(paths);
+      } catch (cause) { if (active) setError(activeIdRef.current, message(cause)); }
+    };
+    void Promise.allSettled([
+      nativeWindow.onDragDropEvent((event) => {
+        if (active && event.payload.type === "drop") queueExternalPaths(event.payload.paths);
+      }),
+      nativeWindow.listen("open-paths-requested", () => { if (active) void drainPending(); }),
+    ]).then((results) => {
+      stops = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+      if (active) void drainPending();
+      else stops.forEach((stop) => stop());
+      for (const result of results) {
+        if (result.status === "rejected" && active) setError(activeIdRef.current, message(result.reason));
+      }
+    });
+    return () => { active = false; stops.forEach((stop) => stop()); };
+  }, []);
+
   async function openFile() {
     if (!isTauri() || busy) return;
     setBusy(true);
     try {
       const next = await invoke<NativeFile | null>("open_file");
-      if (next) {
-        openDocument(next);
-        setFolder((await invoke<FolderEntry | null>("current_folder")) ?? undefined);
-        setFolderRevision((value) => value + 1);
-      }
+      if (next) await showOpenedFile(next);
     } catch (cause) { setError(activeIdRef.current, message(cause)); }
     finally { setBusy(false); }
   }
@@ -193,11 +249,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     setBusy(true);
     try {
       const next = await invoke<FolderEntry | null>("open_folder");
-      if (next) {
-        setFolder(next);
-        setFolderRevision((value) => value + 1);
-        setError(activeIdRef.current);
-      }
+      if (next) showOpenedFolder(next);
     } catch (cause) { setError(activeIdRef.current, message(cause)); }
     finally { setBusy(false); }
   }
