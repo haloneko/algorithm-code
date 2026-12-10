@@ -4,9 +4,9 @@
   "identifier": "com.algorithmcode.desktop",
   "build": {
     "additionalWatchFolders": ["../src/i18n/locales"],
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run icon && npm run dev",
     "devUrl": "http://127.0.0.1:11420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run icon && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -18,7 +18,8 @@
   "bundle": {
     "icon": [
       "icons/icon.png",
-      "icons/icon.ico"
+      "icons/icon.ico",
+      "icons/icon.icns"
     ]
   }
 }

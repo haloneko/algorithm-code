@@ -287,16 +287,6 @@
   transition: none;
 }
 
-.workbench-empty-mark {
-  grid-row: 1;
-  place-self: center;
-  inline-size: min(68%, 300px);
-  block-size: min(62%, 300px);
-  background: var(--workbench-empty-mark-color);
-  mask: url("../../src-tauri/app-mark.svg?no-inline") center / contain no-repeat;
-  pointer-events: none;
-}
-
 .workbench-execution-resizer {
   grid-row: 2;
   z-index: 4;

@@ -28,9 +28,6 @@
   --tab-close-hover-background: color-mix(in srgb, currentColor 20%, transparent);
   --split-preview-background: color-mix(in srgb, var(--accent-color) 14%, transparent);
 
-  /* 工作台空页的软件图标剪影 */
-  --workbench-empty-mark-color: color-mix(in srgb, var(--muted-color) 21%, transparent);
-
   /* 滚动条各状态与系统高对比度颜色 */
   --scrollbar-thumb-color: color-mix(in srgb, var(--muted-color) 44%, transparent);
   --scrollbar-thumb-hover-color: color-mix(in srgb, var(--muted-color) 64%, transparent);
