@@ -176,12 +176,6 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     return id;
   }
 
-  async function showOpenedFile(next: NativeFile) {
-    openDocument(next);
-    setFolder((await invoke<FolderEntry | null>("current_folder")) ?? undefined);
-    setFolderRevision((value) => value + 1);
-  }
-
   function showOpenedFolder(next: FolderEntry) {
     setFolder(next);
     setFolderRevision((value) => value + 1);
@@ -239,7 +233,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     setBusy(true);
     try {
       const next = await invoke<NativeFile | null>("open_file");
-      if (next) await showOpenedFile(next);
+      if (next) openDocument(next);
     } catch (cause) { setError(activeIdRef.current, message(cause)); }
     finally { setBusy(false); }
   }

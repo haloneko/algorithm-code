@@ -257,10 +257,8 @@ pub(crate) fn new_file(state: State<'_, FileState>) -> Result<(), String> {
 pub(crate) async fn open_file(
     app: AppHandle,
     state: State<'_, FileState>,
-    folder: State<'_, FolderState>,
 ) -> Result<Option<FileDocument>, String> {
     let state = state.inner().clone();
-    let folder = folder.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(desktop)]
         {
@@ -276,18 +274,11 @@ pub(crate) async fn open_file(
                 return Ok(None);
             };
             let path = selected.into_path().map_err(|error| error.to_string())?;
-            let file = read_file_at_path(&state, &path)?;
-            if let Some(parent) = path.parent() {
-                set_root(
-                    &folder,
-                    &parent.canonicalize().map_err(|error| error.to_string())?,
-                )?;
-            }
-            Ok(Some(file))
+            Ok(Some(read_file_at_path(&state, &path)?))
         }
         #[cfg(not(desktop))]
         {
-            let _ = (app, state, folder);
+            let _ = (app, state);
             Err("文件选择仅支持桌面端".to_string())
         }
     })
@@ -310,7 +301,6 @@ fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
 pub(crate) async fn save_file(
     app: AppHandle,
     state: State<'_, FileState>,
-    folder: State<'_, FolderState>,
     content: String,
     save_as: bool,
     suggested_name: String,
@@ -320,7 +310,6 @@ pub(crate) async fn save_file(
         return Err("文件不能超过 8 MiB".into());
     }
     let state = state.inner().clone();
-    let folder = folder.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let previous = existing_path.map(PathBuf::from);
         let path = if save_as || previous.is_none() {
@@ -347,12 +336,6 @@ pub(crate) async fn save_file(
         };
         write_atomic(&path, &content).map_err(|error| error.to_string())?;
         *state.0.lock().map_err(|error| error.to_string())? = Some(path.clone());
-        if let Some(parent) = path.parent() {
-            let parent = parent.canonicalize().map_err(|error| error.to_string())?;
-            if !root_path(&folder)?.is_some_and(|root| parent.starts_with(root)) {
-                set_root(&folder, &parent)?;
-            }
-        }
         Ok(Some(document(&path, content)))
     })
     .await
