@@ -578,9 +578,7 @@ export function Workbench() {
           ))}
           <PaneDropPreview destination={drag.destination} frames={frameByPane} />
         </div>
-      ) : (
-        <div className="workbench-empty-mark" aria-hidden="true" />
-      )}
+      ) : null}
       {execution.open && <>
         <SplitSeparator className="workbench-execution-resizer" orientation="horizontal"
           label={t("resizeExecutionPanel")} controls="workbench-execution"

@@ -5,6 +5,7 @@ server/.env
 server/data/
 
 *.png
+/src-tauri/icons/
 
 debug
 target

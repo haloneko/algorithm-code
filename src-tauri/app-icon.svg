@@ -1,7 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="7.4050 1.4987 81.5025 81.5025">
   <title>Algorithm Code</title>
-  <rect x="3" y="3" width="58" height="58" rx="15" fill="#172d3b"/>
-  <path d="M16 46 29.5 17" fill="none" stroke="#5bd5bf" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M29.5 17 47 46" fill="none" stroke="#f5f8f7" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M24 36h16" fill="none" stroke="#5bd5bf" stroke-width="6" stroke-linecap="round"/>
+  <defs>
+    <!-- The two gradients share their colours at both joins of each repeat. -->
+    <linearGradient id="return" gradientUnits="userSpaceOnUse" x1="48" y1="11" x2="48" y2="53.2">
+      <stop stop-color="#4E84DC"/>
+      <stop offset=".11" stop-color="#4E84DC"/>
+      <stop offset=".32" stop-color="#4678CF"/>
+      <stop offset=".61" stop-color="#355FB6"/>
+      <stop offset=".74" stop-color="#3764BD"/>
+      <stop offset=".94" stop-color="#4679D3"/>
+      <stop offset="1" stop-color="#4679D3"/>
+    </linearGradient>
+    <linearGradient id="face" gradientUnits="userSpaceOnUse" x1="55.8" y1="53.2" x2="14.225" y2="69.5">
+      <stop stop-color="#4679D3"/>
+      <stop offset=".10" stop-color="#4679D3"/>
+      <stop offset=".26" stop-color="#578FEB"/>
+      <stop offset=".43" stop-color="#609AF0"/>
+      <stop offset=".64" stop-color="#598FE8"/>
+      <stop offset=".90" stop-color="#4E84DC"/>
+      <stop offset="1" stop-color="#4E84DC"/>
+    </linearGradient>
+    <!-- Underpaint the butt joins inside the band to avoid antialiasing hairlines. -->
+    <g id="joins" stroke-width="10" fill="none">
+      <path stroke="#4E84DC" d="M47 11h2"/>
+      <path stroke="#4679D3" d="m56.3 52.334-1 1.732"/>
+    </g>
+    <g id="under" fill="none" stroke="url(#return)" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round">
+      <path d="M48 11Q52 11 54 15L64 32Q66 35.5 64 39L55.8 53.2"/>
+    </g>
+    <g id="over" fill="none" stroke="url(#face)" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round">
+      <path d="M55.8 53.2 46 70Q44 73.5 40 73.5H21.15Q16.22 73.5 14.225 69.5"/>
+    </g>
+  </defs>
+  <use href="#joins"/><use href="#joins" transform="rotate(120 48 50)"/><use href="#joins" transform="rotate(240 48 50)"/>
+  <use href="#under"/><use href="#under" transform="rotate(120 48 50)"/><use href="#under" transform="rotate(240 48 50)"/>
+  <use href="#over"/><use href="#over" transform="rotate(120 48 50)"/><use href="#over" transform="rotate(240 48 50)"/>
 </svg>
