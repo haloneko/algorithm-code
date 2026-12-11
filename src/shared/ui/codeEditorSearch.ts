@@ -278,6 +278,7 @@ function createSearchPanel(view: EditorView): Panel {
   function setExpanded(replace: boolean) {
     expanded = replace && !view.state.readOnly;
     render();
+    view.requestMeasure();
   }
 
   session.show = (replace) => {
@@ -332,7 +333,37 @@ export const codeEditorSearch = [
     return panel ? { top: Math.max(0, panel.getBoundingClientRect().bottom - view.scrollDOM.getBoundingClientRect().top) } : null;
   }),
   Prec.high(keymap.of([{ key: "Escape", run: closeEditorSearch }])),
-  ViewPlugin.define((view) => ({
-    destroy: registerShortcutScope(view.dom, "editor", searchCommands(view)),
-  })),
+  ViewPlugin.define((view) => {
+    const unregister = registerShortcutScope(view.dom, "editor", searchCommands(view));
+    let frame = 0;
+    const measure = () => {
+      view.requestMeasure();
+      frame = requestAnimationFrame(measure);
+    };
+    const isSearchTransition = (event: TransitionEvent) =>
+      event.target === view.dom && event.propertyName === "--code-editor-search-space";
+    const start = (event: TransitionEvent) => {
+      if (!isSearchTransition(event)) return;
+      cancelAnimationFrame(frame);
+      measure();
+    };
+    const finish = (event: TransitionEvent) => {
+      if (!isSearchTransition(event)) return;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      view.requestMeasure();
+    };
+    // CSS padding transitions don't dispatch editor transactions. Remeasure
+    // during the transition as well as at its final (or interrupted) position.
+    view.dom.addEventListener("transitionrun", start);
+    view.dom.addEventListener("transitionend", finish);
+    view.dom.addEventListener("transitioncancel", finish);
+    return { destroy() {
+      unregister();
+      cancelAnimationFrame(frame);
+      view.dom.removeEventListener("transitionrun", start);
+      view.dom.removeEventListener("transitionend", finish);
+      view.dom.removeEventListener("transitioncancel", finish);
+    } };
+  }),
 ];

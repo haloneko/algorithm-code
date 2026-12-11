@@ -19,9 +19,10 @@
   --code-editor-search-space: 0px;
 }
 
-/* Keep the overlay fixed while the space before line one scrolls with the document. */
-.code-editor__surface .cm-editor > .cm-scroller {
-  padding-block-start: var(--code-editor-search-space);
+/* Include the search space in CodeMirror's document geometry so selections,
+   cursors, and line numbers use the same origin as the text. */
+.code-editor__surface .cm-editor > .cm-scroller > .cm-content {
+  padding-block-start: calc(var(--space-sm) + var(--code-editor-search-space));
 }
 
 @media (prefers-reduced-motion: no-preference) {
