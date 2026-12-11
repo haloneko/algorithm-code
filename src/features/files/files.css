@@ -8,3 +8,50 @@
 }
 .file-editor-view__editor { flex: 1; min-block-size: 0; }
 .file-editor-view__editor > .code-editor__surface { block-size: 100%; }
+
+.file-editor-path {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-inline-size: 0;
+  min-block-size: 16px;
+  padding-inline: var(--space-md) var(--space-sm);
+  background: var(--window-background);
+  color: var(--muted-color);
+  font-size: var(--ui-font-size-caption);
+}
+
+.file-editor-path__scroll {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.file-editor-path__crumbs {
+  display: flex;
+  align-items: center;
+  inline-size: max-content;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.file-editor-path__crumb {
+  display: flex;
+  align-items: center;
+}
+
+.file-editor-path__crumb[aria-current="location"] {
+  color: var(--text-color);
+}
+
+.file-editor-path__separator {
+  flex: none;
+  inline-size: 4px;
+  block-size: 4px;
+  margin-inline: 7px;
+  border-block-start: 1px solid var(--muted-color);
+  border-inline-end: 1px solid var(--muted-color);
+  transform: rotate(45deg);
+}
