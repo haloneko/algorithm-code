@@ -41,6 +41,8 @@
   --context-menu-pressed-background: color-mix(in srgb, var(--title-bar-hover) 90%, var(--text-color));
 
   /* 编辑器光标、选区、括号、补全和诊断 */
+  --editor-background: light-dark(color-mix(in srgb, var(--window-background) 97%, var(--text-color)), var(--window-background));
+  --editor-font-weight: 460;
   --code-editor-caret: light-dark(#214f6d, #eef5ff);
   --editor-active-line-background: color-mix(in srgb, var(--accent-color) 8%, transparent);
   --editor-selection-background: var(--navigation-selected);
@@ -55,23 +57,23 @@
   --editor-problems-indicator: light-dark(#996511, #e3b766);
 
   /* 语法高亮：关键字、符号、字面量与辅助信息 */
-  --code-syntax-keyword: light-dark(#7930ad, #d4a5ff);
-  --code-syntax-control: light-dark(#b02054, #ff91ad);
-  --code-syntax-modifier: light-dark(#5940ae, #b6adff);
-  --code-syntax-type: light-dark(#075d97, #78c8ff);
-  --code-syntax-class: light-dark(#006a67, #64dcc6);
-  --code-syntax-namespace: light-dark(#70468f, #cbb4eb);
-  --code-syntax-label: light-dark(#8b5000, #ffca76);
-  --code-syntax-function: light-dark(#194aca, #ffe49e);
-  --code-syntax-variable: light-dark(#223754, #dae6f8);
-  --code-syntax-property: light-dark(#145979, #93d5eb);
-  --code-syntax-constant: light-dark(#9b306d, #f9a6d5);
-  --code-syntax-number: light-dark(#a2400b, #ffb182);
-  --code-syntax-string: light-dark(#206931, #a2dc91);
-  --code-syntax-escape: light-dark(#aa3045, #ff9e90);
-  --code-syntax-operator: light-dark(#4f516b, #bfc4da);
+  --code-syntax-keyword: light-dark(#593e89, #d4a5ff);
+  --code-syntax-control: light-dark(#8b3458, #ff91ad);
+  --code-syntax-modifier: light-dark(#4f4786, #b6adff);
+  --code-syntax-type: light-dark(#235078, #78c8ff);
+  --code-syntax-class: light-dark(#14605d, #64dcc6);
+  --code-syntax-namespace: light-dark(#57476e, #cbb4eb);
+  --code-syntax-label: light-dark(#784f1b, #ffca76);
+  --code-syntax-function: light-dark(#234e98, #ffe49e);
+  --code-syntax-variable: light-dark(#202d3c, #dae6f8);
+  --code-syntax-property: light-dark(#264965, #93d5eb);
+  --code-syntax-constant: light-dark(#7a3659, #f9a6d5);
+  --code-syntax-number: light-dark(#85431c, #ffb182);
+  --code-syntax-string: light-dark(#305c38, #a2dc91);
+  --code-syntax-escape: light-dark(#913c41, #ff9e90);
+  --code-syntax-operator: light-dark(#374255, #bfc4da);
   --code-syntax-comment: light-dark(#4e625b, #a1bab1);
-  --code-syntax-meta: light-dark(#884079, #e8a6d3);
+  --code-syntax-meta: light-dark(#704065, #e8a6d3);
 
   /* 断点、暂停行、变量变化与运行调试自检 */
   --breakpoint-color: light-dark(#ba3b36, #ff8379);
@@ -93,4 +95,11 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --editor-font-weight: 400;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --editor-font-weight: 400;
+  }
 }

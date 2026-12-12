@@ -6,10 +6,11 @@ export const codeSyntaxHighlighting = syntaxHighlighting(codeHighlighter);
 
 export const codeEditorTheme = EditorView.theme({
   "&": {
-    height: "100%", backgroundColor: "var(--window-background)", color: "var(--text-color)",
+    height: "100%", backgroundColor: "var(--editor-background)", color: "var(--text-color)",
   },
   ".cm-scroller": { fontFamily: "var(--editor-font-family)", fontSize: "var(--editor-font-size)", lineHeight: "1.6" },
   ".cm-content": {
+    fontWeight: "var(--editor-font-weight)",
     padding: "var(--space-sm) 0", caretColor: "var(--code-editor-caret)", fontVariantLigatures: "contextual",
   },
   "&.cm-editor .cm-cursorLayer .cm-cursor, &.cm-editor .cm-dropCursor": {
@@ -19,7 +20,7 @@ export const codeEditorTheme = EditorView.theme({
   "&.cm-editor .cm-content :focus": { caretColor: "var(--code-editor-caret) !important" },
   ".cm-line": { padding: "0 var(--space-sm)" },
   ".cm-gutters": {
-    backgroundColor: "var(--window-background)", color: "var(--muted-color)",
+    backgroundColor: "var(--editor-background)", color: "var(--muted-color)",
   },
   ".cm-lineNumbers .cm-gutterElement": {
     minInlineSize: "calc(5ch + 12px)", paddingInline: "4px 8px", textAlign: "end", fontVariantNumeric: "tabular-nums",
