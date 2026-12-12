@@ -52,6 +52,12 @@
   user-select: text;
 }
 
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 body {
   background: var(--window-background);
   color: var(--text-color);
