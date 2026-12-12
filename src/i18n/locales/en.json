@@ -19,6 +19,7 @@
   "executionInput": "Program input",
   "executionEndInput": "End input",
   "executionOpenTerminal": "Open Terminal",
+  "executionHideTerminal": "Hide Terminal",
   "terminalCommand": "Terminal command",
   "terminalHint": "Type help to see available commands",
   "terminalPasteTitle": "Paste multiple lines into the terminal?",

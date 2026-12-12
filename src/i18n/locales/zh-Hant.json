@@ -19,6 +19,7 @@
   "executionInput": "程式輸入",
   "executionEndInput": "結束輸入",
   "executionOpenTerminal": "開啟終端機",
+  "executionHideTerminal": "隱藏終端機",
   "terminalCommand": "終端機指令",
   "terminalHint": "輸入 help 查看指令",
   "terminalPasteTitle": "要將多行文字貼到終端機嗎？",

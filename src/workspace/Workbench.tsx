@@ -580,6 +580,13 @@ export function Workbench() {
           {(activeDocument.path || activeDocument.dirty) &&
             <span>{t(activeDocument.dirty ? "fileUnsaved" : "fileSaved")}</span>}
         </div>}
+        <button type="button" className="workbench-status__terminal" aria-expanded={terminal.open}
+          aria-controls={terminal.open ? "workbench-execution" : undefined}
+          title={t(terminal.open ? "executionHideTerminal" : "executionOpenTerminal")}
+          onClick={terminal.open ? terminal.close : terminal.actions.show}>
+          <Icon name="terminal" />
+          {t("executionTerminal")}
+        </button>
       </footer>
     </main>
   );

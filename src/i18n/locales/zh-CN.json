@@ -19,6 +19,7 @@
   "executionInput": "程序输入",
   "executionEndInput": "结束输入",
   "executionOpenTerminal": "打开终端",
+  "executionHideTerminal": "隐藏终端",
   "terminalCommand": "终端命令",
   "terminalHint": "输入 help 查看命令",
   "terminalPasteTitle": "要向终端粘贴多行文本吗？",

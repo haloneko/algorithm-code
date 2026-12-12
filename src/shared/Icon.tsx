@@ -28,6 +28,7 @@ import stepInto from "./icons/step-into.svg?no-inline";
 import stepOut from "./icons/step-out.svg?no-inline";
 import stepOver from "./icons/step-over.svg?no-inline";
 import stop from "./icons/stop.svg?no-inline";
+import terminal from "./icons/terminal.svg?no-inline";
 import warning from "./icons/warning.svg?no-inline";
 import "./icons/icon.css";
 
@@ -62,6 +63,7 @@ const sources = {
   stepOut,
   stepOver,
   stop,
+  terminal,
   warning,
 };
 
