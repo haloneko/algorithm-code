@@ -123,13 +123,13 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
 
   useEffect(() => () => { debuggerRef.current?.release(debugId); }, [debugId]);
 
-  const startDebug = useCallback(() => {
+  const startDebug = useCallback((stdin?: string) => {
     const workspace = debuggerRef.current;
     const current = filesRef.current;
     const source = editor.current?.state.doc.toString() ?? current.text;
     if (!workspace || !current.language || !source.trim()) return;
-    workspace.start(debugId, { language: current.language, source,
-      breakpoints: breakpoints.current, readBreakpoints: () => breakpoints.current }, "");
+    return workspace.start(debugId, { language: current.language, source,
+      breakpoints: breakpoints.current, readBreakpoints: () => breakpoints.current }, stdin);
   }, [debugId]);
   const registerLaunch = debuggerWorkspace?.registerLaunch;
   const canExecute = Boolean(isTauri() && view && !executionPanel.running && !isDebugActive(debuggerWorkspace?.state)
@@ -145,7 +145,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   }, [canExecute, view, files.language, executionPanel]);
 
   useLayoutEffect(() => {
-    setEditorActions(tabId, { run, debug: startDebug, disabled: !canExecute });
+    setEditorActions(tabId, { run, debug: () => startDebug(), disabled: !canExecute });
     return () => setEditorActions(tabId);
   }, [setEditorActions, tabId, run, startDebug, canExecute]);
 

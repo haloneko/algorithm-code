@@ -29,6 +29,8 @@ const COMPILE_TIMEOUT: Duration = Duration::from_secs(15);
 const RUN_TIMEOUT: Duration = Duration::from_secs(5);
 const INTERACTIVE_RUN_TIMEOUT: Duration = Duration::from_secs(300);
 static RUNNING: Mutex<()> = Mutex::new(());
+// Capture this before queuing a batch so even a stop during startup takes effect.
+static SAMPLE_CANCELLATIONS: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -144,12 +146,63 @@ impl InteractiveRunState {
     }
 
     pub(crate) fn cancel_all(&self) {
+        stop_samples();
         if let Ok(current) = self.current.lock() {
             if let Some(session) = current.as_ref() {
                 session.cancelled.store(true, Ordering::SeqCst);
             }
         }
     }
+}
+
+fn check_desktop() -> Result<()> {
+    if !cfg!(desktop) {
+        return Err(RunError::new(
+            "tool_unavailable",
+            "Running code is available on desktop",
+        ));
+    }
+    Ok(())
+}
+
+fn run_lock() -> Result<std::sync::MutexGuard<'static, ()>> {
+    RUNNING
+        .try_lock()
+        .map_err(|_| RunError::new("run_busy", "Another program is already running"))
+}
+
+#[tauri::command]
+pub(crate) async fn run_samples(
+    language: EditorLanguage,
+    source: String,
+    inputs: Vec<String>,
+    on_result: Channel<Option<RunResult>>,
+) -> Result<()> {
+    check_desktop()?;
+    let generation = SAMPLE_CANCELLATIONS.load(Ordering::SeqCst);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _running = run_lock()?;
+        let send = |result| {
+            on_result
+                .send(result)
+                .map_err(|error| RunError::new("run_failed", error.to_string()))
+        };
+        run_batch(
+            language,
+            &source,
+            &inputs,
+            || SAMPLE_CANCELLATIONS.load(Ordering::SeqCst) != generation,
+            |result| send(Some(result)),
+        )?;
+        send(None)
+    })
+    .await
+    .map_err(|error| RunError::new("run_failed", error.to_string()))?
+}
+
+#[tauri::command]
+pub(crate) fn stop_samples() {
+    SAMPLE_CANCELLATIONS.fetch_add(1, Ordering::SeqCst);
 }
 
 #[tauri::command]
@@ -159,12 +212,7 @@ pub(crate) async fn interactive_run_start(
     source: String,
     on_event: Channel<InteractiveRunEvent>,
 ) -> Result<u64> {
-    if !cfg!(desktop) {
-        return Err(RunError::new(
-            "tool_unavailable",
-            "Running code is available on desktop",
-        ));
-    }
+    check_desktop()?;
     validate_sizes(&source, "")?;
     let session = Arc::new(InteractiveRunSession {
         id: state.next_id.fetch_add(1, Ordering::Relaxed) + 1,
@@ -184,9 +232,7 @@ pub(crate) async fn interactive_run_start(
     let manager = Arc::clone(state.inner());
     let id = session.id;
     tauri::async_runtime::spawn_blocking(move || {
-        let result = RUNNING
-            .try_lock()
-            .map_err(|_| RunError::new("run_busy", "Another program is already running"))
+        let result = run_lock()
             .and_then(|_guard| run_interactive_draft(language, &source, &session, &on_event));
         match result {
             Ok(result) => {
@@ -256,20 +302,14 @@ fn validate_sizes(source: &str, input: &str) -> Result<()> {
     Ok(())
 }
 
-fn run_exclusive(language: EditorLanguage, source: &str, input: &str) -> Result<RunResult> {
-    let _running = RUNNING
-        .try_lock()
-        .map_err(|_| RunError::new("run_busy", "Another draft is already running"))?;
-    run_draft(language, source, input)
-}
-
 pub(crate) fn verify_run_fixture(
     language: EditorLanguage,
     source: &str,
     input: &str,
     expected: &str,
 ) -> Result<()> {
-    let result = run_exclusive(language, source, input)?;
+    let _running = run_lock()?;
+    let result = run_draft(language, source, input)?;
     let failure = match result.status {
         RunStatus::Success if result.stdout.trim() == expected => return Ok(()),
         RunStatus::Success => "The sample returned an unexpected result.",
@@ -297,7 +337,7 @@ pub(crate) fn probe_editor_tool(
     let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
     let mut command = hidden_command(executable);
     command.args(arguments).env("LC_ALL", "C");
-    let result = run_process(command, directory.path(), "", PROBE_TIMEOUT)
+    let result = run_process(&mut command, directory.path(), "", PROBE_TIMEOUT, || false)
         .map_err(|error| error.to_string())?;
     let stdout = String::from_utf8_lossy(&result.stdout);
     let stderr = String::from_utf8_lossy(&result.stderr);
@@ -315,6 +355,7 @@ pub(crate) fn probe_editor_tool(
         }
         ProcessFinish::TimedOut => Err("The tool did not respond within 3 seconds.".into()),
         ProcessFinish::OutputLimit => Err("The tool exceeded the diagnostic output limit.".into()),
+        ProcessFinish::Stopped => Err("The tool was stopped.".into()),
     }
 }
 
@@ -328,16 +369,52 @@ fn preferred_output<'a>(first: &'a str, fallback: &'a str) -> &'a str {
 }
 
 fn run_draft(language: EditorLanguage, source: &str, input: &str) -> Result<RunResult> {
+    let mut result = None;
+    run_batch(
+        language,
+        source,
+        &[input],
+        || false,
+        |sample| {
+            result = Some(sample);
+            Ok(())
+        },
+    )?;
+    Ok(result.expect("one input produces one result"))
+}
+
+fn run_batch(
+    language: EditorLanguage,
+    source: &str,
+    inputs: &[impl AsRef<str>],
+    cancelled: impl Fn() -> bool,
+    mut report: impl FnMut(RunResult) -> Result<()>,
+) -> Result<()> {
+    for input in inputs {
+        validate_sizes(source, input.as_ref())?;
+    }
+    if inputs.is_empty() {
+        return Ok(());
+    }
     let started = Instant::now();
     let directory = tempfile::tempdir()?;
     let root = directory.path();
-    let (mut compile, execute) = draft_commands(language, source, root)?;
+    let (mut compile, mut execute) = draft_commands(language, source, root)?;
     compile.env("LC_ALL", "C");
-    let compiled = run_process(compile, root, "", COMPILE_TIMEOUT)?;
+    let compiled = run_process(&mut compile, root, "", COMPILE_TIMEOUT, &cancelled)?;
     if !matches!(compiled.finish, ProcessFinish::Exited(status) if status.success()) {
-        return Ok(compiled.result(true, started));
+        return report(compiled.result(true, started));
     }
-    Ok(run_process(execute, root, input, RUN_TIMEOUT)?.result(false, started))
+    for input in inputs {
+        let started = Instant::now();
+        let output = run_process(&mut execute, root, input.as_ref(), RUN_TIMEOUT, &cancelled)?;
+        let stopped = matches!(output.finish, ProcessFinish::Stopped);
+        report(output.result(false, started))?;
+        if stopped {
+            break;
+        }
+    }
+    Ok(())
 }
 
 fn draft_commands(
@@ -400,16 +477,9 @@ fn run_interactive_draft(
     let root = directory.path();
     let (mut compile, execute) = draft_commands(language, source, root)?;
     compile.env("LC_ALL", "C");
-    let compiled = run_process(compile, root, "", COMPILE_TIMEOUT)?;
-    if session.cancelled.load(Ordering::SeqCst) {
-        return Ok(RunResult {
-            status: RunStatus::Stopped,
-            stdout: String::new(),
-            stderr: String::new(),
-            duration_ms: started.elapsed().as_millis() as u64,
-            exit_code: None,
-        });
-    }
+    let compiled = run_process(&mut compile, root, "", COMPILE_TIMEOUT, || {
+        session.cancelled.load(Ordering::SeqCst)
+    })?;
     if !matches!(compiled.finish, ProcessFinish::Exited(status) if status.success()) {
         let result = compiled.result(true, started);
         if !result.stdout.is_empty() {
@@ -439,6 +509,7 @@ enum ProcessFinish {
     Exited(ExitStatus),
     TimedOut,
     OutputLimit,
+    Stopped,
 }
 
 struct ProcessOutput {
@@ -468,6 +539,7 @@ impl ProcessOutput {
                 (status, None)
             }
             ProcessFinish::OutputLimit => (RunStatus::OutputLimit, None),
+            ProcessFinish::Stopped => (RunStatus::Stopped, None),
         };
         RunResult {
             status,
@@ -644,7 +716,7 @@ fn run_interactive_process(
         || stdout.status() == CaptureStatus::Reading || stderr.status() == CaptureStatus::Reading;
     let mut finish = loop {
         if session.cancelled.load(Ordering::SeqCst) {
-            break ProcessFinish::TimedOut;
+            break ProcessFinish::Stopped;
         }
         if limited() {
             break ProcessFinish::OutputLimit;
@@ -690,11 +762,19 @@ fn run_interactive_process(
 }
 
 fn run_process(
-    mut command: Command,
+    command: &mut Command,
     directory: &Path,
     input: &str,
     timeout: Duration,
+    cancelled: impl Fn() -> bool,
 ) -> io::Result<ProcessOutput> {
+    if cancelled() {
+        return Ok(ProcessOutput {
+            finish: ProcessFinish::Stopped,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        });
+    }
     let stdin = if input.is_empty() {
         Stdio::null()
     } else {
@@ -720,6 +800,9 @@ fn run_process(
     let reading =
         || stdout.status() == CaptureStatus::Reading || stderr.status() == CaptureStatus::Reading;
     let mut finish = loop {
+        if cancelled() {
+            break ProcessFinish::Stopped;
+        }
         if limited() {
             break ProcessFinish::OutputLimit;
         }
@@ -749,7 +832,9 @@ fn run_process(
     while reading() && Instant::now() < drain_deadline {
         thread::sleep(Duration::from_millis(5));
     }
-    if limited() {
+    if cancelled() {
+        finish = ProcessFinish::Stopped;
+    } else if limited() {
         finish = ProcessFinish::OutputLimit;
     }
     if matches!(finish, ProcessFinish::Exited(_))
@@ -870,6 +955,80 @@ mod tests {
                 .code,
             "input_too_large"
         );
+    }
+
+    #[test]
+    fn validates_all_samples_before_starting_the_first() {
+        let oversized = "a".repeat(MAX_INPUT_BYTES + 1);
+        let result = run_batch(
+            EditorLanguage::Python,
+            "pass",
+            &["", &oversized],
+            || false,
+            |_| panic!("No sample should be run"),
+        );
+        assert_eq!(result.unwrap_err().code, "input_too_large");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    #[ignore = "requires local C++ and Python tools"]
+    fn sample_channel_reports_results_in_order_and_closes_once() {
+        use serde_json::Value;
+        use tauri::ipc::InvokeResponseBody;
+
+        let run = |language, source: &str, inputs: &[&str], stop_after_first| {
+            let (sender, receiver) = mpsc::channel();
+            let channel = Channel::new(move |body| {
+                let InvokeResponseBody::Json(json) = body else {
+                    panic!("Expected a JSON sample result");
+                };
+                let event: Value = serde_json::from_str(&json).unwrap();
+                if stop_after_first && event["status"] == "success" {
+                    stop_samples();
+                }
+                sender.send(event).unwrap();
+                Ok(())
+            });
+            tauri::async_runtime::block_on(run_samples(
+                language,
+                source.to_owned(),
+                inputs.iter().map(|text| text.to_string()).collect(),
+                channel,
+            ))
+            .unwrap();
+            let mut results: Vec<_> = receiver.try_iter().collect();
+            assert_eq!(results.pop(), Some(Value::Null));
+            results
+        };
+        let python = concat!(
+            "import sys\ns = sys.stdin.read()\n",
+            "if s == 'bad': raise ValueError()\n",
+            "print('[' + s + ']', end='')",
+        );
+        let results = run(EditorLanguage::Python, python, &["bad", "", "界😀"], false);
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0]["status"], "runtime_error");
+        assert_eq!(results[1]["stdout"], "[]");
+        assert_eq!(results[2]["stdout"], "[界😀]");
+
+        let results = run(EditorLanguage::Python, "if:", &["", ""], false);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["status"], "compile_error");
+
+        let results = run(EditorLanguage::Python, python, &["", "", ""], true);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[1]["status"], "stopped");
+
+        let cpp = concat!(
+            "#include <iostream>\n",
+            "int main() { int n = 0, x; while (std::cin >> x) n += x; std::cout << n; }",
+        );
+        let results = run(EditorLanguage::Cpp, cpp, &["3 4", "", "1"], false);
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0]["stdout"], "7");
+        assert_eq!(results[1]["stdout"], "0");
+        assert_eq!(results[2]["stdout"], "1");
     }
 
     #[cfg(desktop)]
@@ -1001,7 +1160,7 @@ int main() {
         let run = |script, timeout| {
             let mut process = hidden_command(&executable);
             process.args(["-I", "-u", "-c", script]);
-            run_process(process, directory.path(), "", timeout)
+            run_process(&mut process, directory.path(), "", timeout, || false)
                 .unwrap()
                 .result(false, Instant::now())
         };
@@ -1018,5 +1177,15 @@ int main() {
         assert_eq!(oversized.status, RunStatus::OutputLimit);
         assert_eq!(oversized.stdout.len(), MAX_OUTPUT_BYTES);
         assert_eq!(oversized.exit_code, None);
+
+        let mut process = hidden_command(&executable);
+        process.args(["-I", "-c", "import time; time.sleep(10)"]);
+        let started = Instant::now();
+        let stopped = run_process(&mut process, directory.path(), "", RUN_TIMEOUT, || {
+            started.elapsed() >= Duration::from_millis(150)
+        })
+        .unwrap();
+        assert!(matches!(stopped.finish, ProcessFinish::Stopped));
+        assert!(started.elapsed() < RUN_TIMEOUT);
     }
 }

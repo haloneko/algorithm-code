@@ -73,6 +73,7 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   return (
     <span
       className="app-icon"
+      data-icon={name}
       aria-hidden="true"
       style={{ width: size, height: size, maskImage: `url("${sources[name]}")` }}
     />

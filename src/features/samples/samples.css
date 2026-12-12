@@ -106,6 +106,31 @@
   flex-wrap: wrap;
 }
 
+.samples__verdict {
+  display: inline-flex;
+  align-items: center;
+}
+
+.samples__case[data-outcome="success"] .samples__verdict {
+  color: var(--success-color);
+}
+
+.samples__output {
+  min-inline-size: 0;
+  max-block-size: 5lh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--editor-font-size)/1.5 var(--editor-font-family);
+  color: var(--text-color);
+}
+
+.samples__case[data-outcome="error"] .samples__verdict,
+.samples__stderr,
+.samples [role="alert"] {
+  color: var(--error-color);
+}
+
 .samples__fields label {
   display: grid;
   min-inline-size: 0;

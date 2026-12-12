@@ -83,12 +83,12 @@ type DebugSource = { language: CodeLanguage; source: string; breakpoints: readon
 
 interface DebugWorkspace {
   state?: LocalDebug;
-  start(problemId: string, draft: DebugSource, stdin: string): void;
+  start(problemId: string, draft: DebugSource, stdin?: string): number | undefined;
   release(problemId: string): void;
 }
 
 export interface ProblemDebugLaunch {
-  start?: () => void;
+  start?: (stdin?: string) => number | undefined;
   disabled?: boolean;
   message?: string;
 }
@@ -192,23 +192,25 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     }
   }
 
-  function start(problemId: string, draft: DebugSource, stdin: string) {
+  function start(problemId: string, draft: DebugSource, stdin?: string) {
     if (isDebugActive(active.current)) return;
     const sessionId = ++nextSessionId;
     const { language, source, breakpoints } = draft;
     readBreakpoints.current = draft.readBreakpoints;
     replace({ sessionId, problemId, language, status: "starting", revealKey: 0, variableRevision: 0 });
     onStart();
-    const onInput = new Channel<DebugOutput>();
-    onInput.onmessage = (output) => {
+    // An empty sample is EOF. Only interactive launches request terminal input.
+    const onInput = stdin === undefined ? new Channel<DebugOutput>() : null;
+    if (onInput) onInput.onmessage = (output) => {
       const current = active.current;
       if (current?.sessionId !== sessionId || output.sessionId !== sessionId || current.stopping
         || (current.status !== "starting" && current.status !== "running")) return;
       replace({ ...current, ...output, status: "running", waitingForInput: true });
     };
     void runCommand(sessionId, () => invoke<DebugSnapshot>("debug_start", {
-      request: { sessionId, language, source, stdin, breakpoints }, onInput,
+      request: { sessionId, language, source, stdin: stdin ?? "", breakpoints }, onInput,
     }));
+    return sessionId;
   }
 
   async function sendInput(text: string | null) {
