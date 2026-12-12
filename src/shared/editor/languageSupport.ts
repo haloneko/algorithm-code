@@ -8,9 +8,11 @@ import type { Diagnostic } from "@codemirror/lint";
 import type { EditorState, Extension } from "@codemirror/state";
 
 import type { CodeLanguage } from "../codeLanguages";
+import { pythonAnalysis } from "./analysis/python";
+import { pythonSignatureHelp } from "./analysis/python/signatureHelp";
 import { contestTemplates, cppCompletionCatalog, pythonCompletionCatalog } from "./completion/catalog";
 import { cppDirectiveCompletions, cppImportCompletions, pythonImportCompletions } from "./completion/imports";
-import { cppVariableCompletions, pythonForCompletion, pythonVariableCompletions } from "./completion/variables";
+import { cppVariableCompletions, pythonArgumentCompletion, pythonForCompletion, pythonVariableCompletions } from "./completion/variables";
 import { cppLanguage, pythonLanguage } from "./syntaxHighlighting";
 
 type ContextCompletion = (context: CompletionContext) => CompletionResult | null;
@@ -45,9 +47,11 @@ const pythonCompletions: CompletionSource = async (context) => {
   const result = await pythonGlobalCompletions(context);
   if (!result) return null;
   const existingLabels = new Set(result.options.map(({ label }) => label));
+  const bindings = pythonAnalysis(context)?.bindings;
   return {
     ...result,
     options: [...result.options, ...pythonKeywords.filter(({ label }) => !existingLabels.has(label))]
+      .filter(({ label }) => !bindings?.has(label))
       .map((option) => pythonFollowUpKeywords.has(option.label) ? { ...option, apply: `${option.label} ` } : option),
   };
 };
@@ -107,8 +111,9 @@ const languageExtensions: Record<CodeLanguage, Extension> = {
   cpp: [cppLanguage, completionSources((context) => templateCompletion(context, "cpp") ?? cppDirectiveCompletions(context),
     cppCompletions, cppImportCompletions, cppVariableCompletions)
     .map((autocomplete) => cppLanguage.data.of({ autocomplete }))],
-  python: [pythonLanguage, completionSources((context) =>
-    templateCompletion(context, "python") ?? pythonFunctionNameCompletion(context) ?? pythonForCompletion(context),
+  python: [pythonLanguage, pythonSignatureHelp, completionSources((context) =>
+    templateCompletion(context, "python") ?? pythonFunctionNameCompletion(context) ?? pythonForCompletion(context)
+      ?? pythonArgumentCompletion(context),
     pythonCompletions, pythonImportCompletions, pythonVariableCompletions)
     .map((autocomplete) => pythonLanguage.data.of({ autocomplete }))],
 };

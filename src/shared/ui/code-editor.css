@@ -50,6 +50,22 @@
   min-inline-size: 0;
 }
 
+.code-editor__surface .cm-tooltip.cm-python-signature {
+  max-inline-size: min(76ch, 92vw);
+  padding: 5px var(--space-sm);
+  border-radius: 4px;
+  font: var(--editor-font-size)/1.6 var(--editor-font-family);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.cm-python-signature strong {
+  background: var(--editor-focused-selection-background);
+  color: var(--text-color);
+  font-weight: 600;
+  border-radius: 3px;
+}
+
 .code-editor__surface .cm-tooltip-autocomplete .cm-completionIcon {
   inline-size: 1em;
   block-size: 1em;
