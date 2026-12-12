@@ -64,6 +64,7 @@ interface VariableRequests {
   revision: number;
   tail: Promise<void>;
   pending: Map<number, Promise<readonly DebugVariable[]>>;
+  resolved: Map<number, readonly DebugVariable[]>;
 }
 
 export interface LocalDebug extends DebugSession {
@@ -97,6 +98,16 @@ export function isDebugActive(session?: DebugSession) {
   return session !== undefined && session.status !== "finished" && session.status !== "failed";
 }
 
+export function canLoadDebugVariables(session: DebugSession) {
+  return session.status === "paused" && !session.inspecting && !session.stopping;
+}
+
+export function debugVariableScope({ sessionId, selectedFrame, frames }: DebugSession, global = false) {
+  if (global) return `${sessionId}:global`;
+  const frame = frames?.find(({ id }) => id === selectedFrame);
+  return `${sessionId}:${selectedFrame ?? 0}:${frame?.name ?? ""}`;
+}
+
 function debugError(error: unknown): Pick<DebugSession, "error" | "errorDetail" | "errorPhase"> {
   if (error && typeof error === "object" && "code" in error && typeof error.code === "string") {
     return {
@@ -111,7 +122,7 @@ function debugError(error: unknown): Pick<DebugSession, "error" | "errorDetail" 
 
 let nextSessionId = Date.now();
 
-export function useLocalDebug(onStart: () => void, onReveal: (problemId: string) => void): DebugWorkspace {
+export function useLocalDebug(onStart: () => void, onReveal: (problemId: string, pausedSessionId?: number) => void): DebugWorkspace {
   const active = useRef<DebugSession | undefined>(undefined);
   const readBreakpoints = useRef<DebugSource["readBreakpoints"]>(undefined);
   const variableRequests = useRef<VariableRequests | undefined>(undefined);
@@ -119,6 +130,9 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string)
 
   const replace = useCallback((next?: DebugSession) => {
     active.current = next;
+    if (next?.status !== "paused" || next.variableRevision !== variableRequests.current?.revision) {
+      variableRequests.current = undefined;
+    }
     if (!isDebugActive(next)) readBreakpoints.current = undefined;
     setSession(next);
   }, []);
@@ -153,7 +167,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string)
       revealKey: current.revealKey + Number(paused),
       variableRevision: current.variableRevision + Number(paused),
     });
-    if (paused) onReveal(current.problemId);
+    if (paused) onReveal(current.problemId, sessionId);
   }
 
   const fail = useCallback((sessionId: number, error: unknown) => {
@@ -207,7 +221,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string)
       void stop(current);
       return;
     }
-    if (current.status !== "paused" || current.inspecting || current.readingVariables || current.stopping) return;
+    if (!canLoadDebugVariables(current) || current.readingVariables) return;
     const { sessionId } = current;
     replace({ ...current, status: "running", line: null, error: undefined, errorDetail: undefined, errorPhase: undefined });
     void runCommand(sessionId, () => invoke<DebugSnapshot>("debug_step", {
@@ -225,7 +239,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string)
 
   async function selectFrame(frameId: number) {
     const current = active.current;
-    if (!current || current.status !== "paused" || current.inspecting || current.readingVariables || current.stopping) return;
+    if (!current || !canLoadDebugVariables(current) || current.readingVariables) return;
     const frame = current.frames?.find(({ id }) => id === frameId);
     if (!frame) return;
     if (current.selectedFrame === frameId) {
@@ -263,20 +277,23 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string)
 
   const loadVariableChildren = useCallback((reference: number) => {
     const current = active.current;
-    if (!current || current.status !== "paused" || current.inspecting || current.stopping) {
+    if (!current || !canLoadDebugVariables(current)) {
       return Promise.reject(new Error("Variable data is unavailable at this stop."));
     }
     const { sessionId, variableRevision } = current;
     let queue = variableRequests.current;
     if (queue?.sessionId !== sessionId || queue.revision !== variableRevision) {
-      queue = { sessionId, revision: variableRevision, tail: Promise.resolve(), pending: new Map() };
+      queue = { sessionId, revision: variableRevision, tail: Promise.resolve(), pending: new Map(), resolved: new Map() };
       variableRequests.current = queue;
     }
-    const existing = queue.pending.get(reference);
+    // The variable tree and graph inspect the same immutable snapshot.
+    const { pending, resolved } = queue;
+    const cached = resolved.get(reference);
+    if (cached) return Promise.resolve(cached);
+    const existing = pending.get(reference);
     if (existing) return existing;
 
     // The native debugger reads one variable object at a time while the program is paused.
-    const pending = queue.pending;
     if (pending.size === 0) replace({ ...current, readingVariables: true });
     const result = queue.tail.then(() => {
       const latest = active.current;
@@ -289,6 +306,9 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string)
         if (failure.error !== "invalid_request" && failure.error !== "debug_busy") fail(sessionId, error);
         throw error;
       });
+    }).then((children) => {
+      resolved.set(reference, children);
+      return children;
     }).finally(() => {
       pending.delete(reference);
       const latest = active.current;

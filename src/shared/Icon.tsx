@@ -12,6 +12,7 @@ import fileCpp from "./icons/file-cpp.svg?no-inline";
 import fileGeneric from "./icons/file-generic.svg?no-inline";
 import fileMarkdown from "./icons/file-markdown.svg?no-inline";
 import filePython from "./icons/file-python.svg?no-inline";
+import graph from "./icons/graph.svg?no-inline";
 import info from "./icons/info.svg?no-inline";
 import maximize from "./icons/maximize.svg?no-inline";
 import minimize from "./icons/minimize.svg?no-inline";
@@ -45,6 +46,7 @@ const sources = {
   fileGeneric,
   fileMarkdown,
   filePython,
+  graph,
   info,
   maximize,
   minimize,

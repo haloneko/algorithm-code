@@ -6,10 +6,16 @@ export interface WorkspaceTarget {
   label?: Readonly<Partial<Record<string, string>>>;
 }
 
-export function workspaceTabId(target: WorkspaceTarget, singleton = false): string {
-  if (singleton) return target.id;
+export interface WorkspaceTabOptions {
+  singleton?: boolean;
+  // Only include parameters that identify the tab, excluding mutable view settings.
+  tabParams?: (params: WorkspaceParams) => WorkspaceParams;
+}
 
-  const params = new URLSearchParams(target.params);
+export function workspaceTabId(target: WorkspaceTarget, options: WorkspaceTabOptions = {}): string {
+  if (options.singleton) return target.id;
+
+  const params = new URLSearchParams(options.tabParams?.(target.params) ?? target.params);
   params.sort();
   const query = params.toString();
   return query ? `${target.id}?${query}` : target.id;
