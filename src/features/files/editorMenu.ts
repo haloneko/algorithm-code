@@ -18,6 +18,16 @@ export function menuEditor(documentId: string) {
   return editors.get(documentId);
 }
 
+// Reuse CodeMirror's selection ordering, line-wise copy and per-cursor paste.
+function editorClipboard(view: EditorView, action: "copy" | "cut" | "paste", text?: string) {
+  const clipboardData = new DataTransfer();
+  if (text !== undefined) clipboardData.setData("text/plain", text);
+  const event = new ClipboardEvent(action, { clipboardData, bubbles: true, cancelable: true });
+  view.contentDOM.dispatchEvent(event);
+  if (!event.defaultPrevented) throw new Error("Unhandled clipboard event");
+  return clipboardData.getData("text/plain");
+}
+
 export async function runEditorMenuCommand(documentId: string, command: EditorMenuCommand) {
   const view = menuEditor(documentId);
   if (!view) return;
@@ -26,29 +36,24 @@ export async function runEditorMenuCommand(documentId: string, command: EditorMe
     showEditorSearch(view, command === "replace");
     return;
   }
-  if (command === "copy" || command === "cut") {
-    const { from, to, empty, head } = view.state.selection.main;
-    if (command === "cut" && (readOnly || empty)) return;
-    const text = empty ? view.state.doc.lineAt(head).text : view.state.sliceDoc(from, to);
+  if (command === "copy" || command === "cut" || command === "paste") {
+    if (command !== "copy" && readOnly) return;
+    view.focus();
+    const { doc, selection } = view.state;
+    if (command === "cut" && selection.ranges.every((range) => range.empty)) return;
+    const canEdit = () => menuEditor(documentId) === view && !view.state.readOnly &&
+      view.state.doc === doc && view.state.selection.eq(selection);
     try {
-      await navigator.clipboard.writeText(text);
-      if (command === "cut") view.dispatch({ changes: { from, to, insert: "" },
-        selection: { anchor: from }, userEvent: "delete.cut" });
+      if (command === "paste") {
+        const text = await navigator.clipboard.readText();
+        if (canEdit()) editorClipboard(view, "paste", text);
+      } else {
+        await navigator.clipboard.writeText(editorClipboard(view, "copy"));
+        if (command === "cut" && canEdit()) editorClipboard(view, "cut");
+      }
     } catch {
       window.alert(t("editorClipboardUnavailable"));
     }
-    view.focus();
-    return;
-  }
-  if (command === "paste") {
-    if (readOnly) return;
-    try {
-      const text = await navigator.clipboard.readText();
-      view.dispatch({ ...view.state.replaceSelection(text), userEvent: "input.paste" });
-    } catch {
-      window.alert(t("editorClipboardUnavailable"));
-    }
-    view.focus();
     return;
   }
   if ((command === "undo" || command === "redo") && readOnly) return;

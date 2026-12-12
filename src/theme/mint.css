@@ -10,5 +10,6 @@
   --navigation-selected: light-dark(#cdebdc, #335448);
   --title-bar-hover: light-dark(#cfeadd, #2d4d41);
   --code-editor-caret: light-dark(#185b45, #bbf3df);
-  --editor-focused-selection-background: light-dark(#c2e7d5, #395d4f);
+  --editor-selection-background: light-dark(var(--navigation-selected), #223e34);
+  --editor-focused-selection-background: light-dark(#c2e7d5, #244c41);
 }

@@ -2,16 +2,18 @@ import {
   autocompletion, completeFromList, ifNotIn, snippetCompletion,
   type CompletionContext, type CompletionResult, type CompletionSource,
 } from "@codemirror/autocomplete";
-import { cpp, cppLanguage } from "@codemirror/lang-cpp";
-import { globalCompletion as pythonGlobalCompletions, pythonLanguage } from "@codemirror/lang-python";
+import { globalCompletion as pythonGlobalCompletions } from "@codemirror/lang-python";
 import { ensureSyntaxTree } from "@codemirror/language";
 import type { Diagnostic } from "@codemirror/lint";
 import type { EditorState, Extension } from "@codemirror/state";
 
 import type { CodeLanguage } from "../codeLanguages";
+import { pythonAnalysis } from "./analysis/python";
+import { pythonSignatureHelp } from "./analysis/python/signatureHelp";
 import { contestTemplates, cppCompletionCatalog, pythonCompletionCatalog } from "./completion/catalog";
 import { cppDirectiveCompletions, cppImportCompletions, pythonImportCompletions } from "./completion/imports";
-import { cppVariableCompletions, pythonForCompletion, pythonVariableCompletions } from "./completion/variables";
+import { cppVariableCompletions, pythonArgumentCompletion, pythonForCompletion, pythonVariableCompletions } from "./completion/variables";
+import { cppLanguage, pythonLanguage } from "./syntaxHighlighting";
 
 type ContextCompletion = (context: CompletionContext) => CompletionResult | null;
 
@@ -31,13 +33,19 @@ export const codeAutocomplete = autocompletion({
     ((pythonFollowUpKeywords.has(label) || label === "in") && apply === `${label} `) || displayLabel === "#include",
 });
 
+// CodeMirror expands snippets at the main cursor only.
+const cppNames = [
+  ...cppCompletionCatalog.keywords.map((label) => ({ label, type: "keyword" })),
+  ...cppCompletionCatalog.namespaces.map((label) => ({ label, type: "namespace" })),
+];
+const cppWords = completeFromList(cppNames);
+const cppWithSnippets = completeFromList([
+  ...cppNames,
+  ...cppCompletionCatalog.snippets.map(({ template, ...completion }) => snippetCompletion(template, { ...completion, type: "snippet" })),
+]);
 const cppCompletions = ifNotIn(
   ["LineComment", "BlockComment", "String", "RawString", "CharLiteral", "PreprocDirective", "ScopedIdentifier", "ScopedTypeIdentifier", "FieldExpression"],
-  completeFromList([
-    ...cppCompletionCatalog.keywords.map((label) => ({ label, type: "keyword" })),
-    ...cppCompletionCatalog.namespaces.map((label) => ({ label, type: "namespace" })),
-    ...cppCompletionCatalog.snippets.map(({ template, ...completion }) => snippetCompletion(template, { ...completion, type: "snippet" })),
-  ]),
+  (context) => context.state.selection.ranges.length > 1 ? cppWords(context) : cppWithSnippets(context),
 );
 
 const pythonCompletions: CompletionSource = async (context) => {
@@ -45,9 +53,11 @@ const pythonCompletions: CompletionSource = async (context) => {
   const result = await pythonGlobalCompletions(context);
   if (!result) return null;
   const existingLabels = new Set(result.options.map(({ label }) => label));
+  const bindings = pythonAnalysis(context)?.bindings;
   return {
     ...result,
     options: [...result.options, ...pythonKeywords.filter(({ label }) => !existingLabels.has(label))]
+      .filter(({ label }) => !bindings?.has(label))
       .map((option) => pythonFollowUpKeywords.has(option.label) ? { ...option, apply: `${option.label} ` } : option),
   };
 };
@@ -57,6 +67,7 @@ function contestSnippet({ label, detail, lines }: { label: string; detail: strin
 }
 
 function templateCompletion({ state, pos }: CompletionContext, language: CodeLanguage): CompletionResult | null {
+  if (state.selection.ranges.length > 1) return null;
   const line = state.doc.lineAt(pos);
   const prefix = /^[\t ]*(![\w-]*)$/.exec(state.sliceDoc(line.from, pos));
   if (!prefix) return null;
@@ -104,11 +115,12 @@ function completionSources(contextual: ContextCompletion, ...sources: Completion
 }
 
 const languageExtensions: Record<CodeLanguage, Extension> = {
-  cpp: [cpp(), completionSources((context) => templateCompletion(context, "cpp") ?? cppDirectiveCompletions(context),
+  cpp: [cppLanguage, completionSources((context) => templateCompletion(context, "cpp") ?? cppDirectiveCompletions(context),
     cppCompletions, cppImportCompletions, cppVariableCompletions)
     .map((autocomplete) => cppLanguage.data.of({ autocomplete }))],
-  python: [pythonLanguage, completionSources((context) =>
-    templateCompletion(context, "python") ?? pythonFunctionNameCompletion(context) ?? pythonForCompletion(context),
+  python: [pythonLanguage, pythonSignatureHelp, completionSources((context) =>
+    templateCompletion(context, "python") ?? pythonFunctionNameCompletion(context) ?? pythonForCompletion(context)
+      ?? pythonArgumentCompletion(context),
     pythonCompletions, pythonImportCompletions, pythonVariableCompletions)
     .map((autocomplete) => pythonLanguage.data.of({ autocomplete }))],
 };

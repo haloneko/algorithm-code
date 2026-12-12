@@ -1,7 +1,11 @@
 import {
-  addCursorAbove, addCursorBelow, defaultKeymap, historyKeymap, redo, selectAll, selectLine, selectParentSyntax, undo,
+  addCursorAbove, addCursorBelow, defaultKeymap, historyKeymap, redo, selectAll, selectLine, selectParentSyntax,
+  redoSelection, toggleTabFocusMode, undo, undoSelection,
 } from "@codemirror/commands";
+import { searchKeymap, selectNextOccurrence } from "@codemirror/search";
+import type { KeyBinding } from "@codemirror/view";
 import type { MessageKey } from "../i18n";
+import { columnSelectDown, columnSelectUp, cursorsAtLineEnds, selectAllOccurrences, selectionOnly } from "./editor/multiCursor";
 
 export const scopeLabels = {
   editor: "editor",
@@ -21,12 +25,29 @@ type CommandDefinition = {
 );
 
 const mac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
-const editorKeymap = [...historyKeymap, ...defaultKeymap];
+const undoCursor = selectionOnly(undoSelection);
+const redoCursor = selectionOnly(redoSelection);
+export const editorKeymap: KeyBinding[] = [
+  ...historyKeymap.map((binding) => {
+    if (binding.run === undoSelection) return { ...binding, run: undoCursor };
+    if (binding.run === redoSelection) return { ...binding, run: redoCursor };
+    return binding;
+  }),
+  ...searchKeymap.filter(({ run }) => run === selectNextOccurrence),
+  { key: "Mod-Shift-l", run: selectAllOccurrences, preventDefault: true },
+  { key: "Alt-Shift-i", run: cursorsAtLineEnds, preventDefault: true },
+  { key: "Ctrl-Alt-Shift-ArrowUp", run: columnSelectUp, preventDefault: true },
+  { key: "Ctrl-Alt-Shift-ArrowDown", run: columnSelectDown, preventDefault: true },
+  ...defaultKeymap.filter(({ run }) => run !== toggleTabFocusMode),
+  // An unhandled Escape would temporarily put CodeMirror into Tab-to-focus mode.
+  { key: "Escape", preventDefault: true },
+];
 
 // Look up the shortcut by the same command the menu executes.
 export const editorActions = {
   undo, redo, selectAll, selectLine, expandSelection: selectParentSyntax,
-  cursorAbove: addCursorAbove, cursorBelow: addCursorBelow,
+  cursorAbove: addCursorAbove, cursorBelow: addCursorBelow, cursorsAtLineEnds, undoSelection: undoCursor,
+  columnSelectUp, columnSelectDown, selectNextOccurrence, selectAllOccurrences,
 };
 
 function editorKey(action: keyof typeof editorActions) {
@@ -59,6 +80,12 @@ export const commands = {
   "editor.expandSelection": { scope: "editor", titleKey: "editorExpandSelection", defaultKey: editorKey("expandSelection") },
   "editor.cursorAbove": { scope: "editor", titleKey: "editorCursorAbove", defaultKey: editorKey("cursorAbove") },
   "editor.cursorBelow": { scope: "editor", titleKey: "editorCursorBelow", defaultKey: editorKey("cursorBelow") },
+  "editor.columnSelectUp": { scope: "editor", titleKey: "editorColumnSelectUp", defaultKey: editorKey("columnSelectUp") },
+  "editor.columnSelectDown": { scope: "editor", titleKey: "editorColumnSelectDown", defaultKey: editorKey("columnSelectDown") },
+  "editor.cursorsAtLineEnds": { scope: "editor", titleKey: "editorCursorsAtLineEnds", defaultKey: editorKey("cursorsAtLineEnds") },
+  "editor.undoSelection": { scope: "editor", titleKey: "editorUndoSelection", defaultKey: editorKey("undoSelection") },
+  "editor.selectNextOccurrence": { scope: "editor", titleKey: "editorSelectNextOccurrence", defaultKey: editorKey("selectNextOccurrence") },
+  "editor.selectAllOccurrences": { scope: "editor", titleKey: "editorSelectAllOccurrences", defaultKey: editorKey("selectAllOccurrences") },
   "editor.find": { scope: "editor", titleKey: "editorFind", configurable: true, defaultKey: "Ctrl+F" },
   "editor.replace": { scope: "editor", titleKey: "editorReplace", configurable: true, defaultKey: "Ctrl+H" },
   "editor.toggleBreakpoint": { scope: "editor", titleKey: "problemDebugToggleBreakpoint", configurable: true, defaultKey: "F9" },

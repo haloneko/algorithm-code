@@ -1,6 +1,8 @@
 import { ifNotIn, insertCompletionText, pickedCompletion, type Completion, type CompletionContext, type CompletionResult, type CompletionSource } from "@codemirror/autocomplete";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
+import { pythonAnalysis } from "../analysis/python";
+import { pythonImportBindings, pythonStatements } from "../analysis/python/symbols";
 import { completionWeights, cppCompletionCatalog, pythonCompletionCatalog } from "./catalog";
 
 type SyntaxNode = ReturnType<typeof syntaxTree>["topNode"];
@@ -201,95 +203,9 @@ function pythonImportCompletion(context: CompletionContext, statement: SyntaxNod
   };
 }
 
-function pythonImportedNames(state: EditorState, keyword: SyntaxNode) {
-  const names = new Map<string, string>();
-  for (let token = keyword.nextSibling; token;) {
-    if (token.name === "*") names.set("*", "*");
-    if (token.name !== "VariableName") {
-      token = token.nextSibling;
-      continue;
-    }
-
-    let end = token;
-    while (end.nextSibling?.name === "." && end.nextSibling.nextSibling?.name === "VariableName") {
-      end = end.nextSibling.nextSibling;
-    }
-    const name = state.sliceDoc(token.from, end.to);
-    const alias = end.nextSibling?.name === "as" ? end.nextSibling.nextSibling : null;
-    if (alias?.name === "VariableName") end = alias;
-    names.set(name, alias?.name === "VariableName" ? state.sliceDoc(alias.from, alias.to) : name);
-    token = end.nextSibling;
-  }
-  return names;
-}
-
-function* pythonStatements(root: SyntaxNode) {
-  for (let node = root.firstChild; node; node = node.nextSibling) {
-    if (node.name !== "StatementGroup") {
-      yield node;
-      continue;
-    }
-    for (let statement = node.firstChild; statement; statement = statement.nextSibling) {
-      if (statement.name !== ";") yield statement;
-    }
-  }
-}
-
-function pythonImportBindings(state: EditorState, statement: SyntaxNode) {
-  if (statement.name !== "ImportStatement") return undefined;
-  const head = statement.firstChild;
-  const keyword = statement.getChild("import");
-  if (!head || !keyword) return undefined;
-  const module = head.name === "from" ? state.sliceDoc(head.to, keyword.from).trim() : undefined;
-  return { module, names: pythonImportedNames(state, keyword) };
-}
-
-function pythonMemberPath(state: EditorState, member: SyntaxNode, receiver: string) {
-  const [root, ...properties] = receiver.split(".");
-  for (let scope: SyntaxNode | null = member; scope; scope = scope.parent) {
-    if (scope.name !== "Body" && !scope.type.isTop) continue;
-
-    let path: string | null | undefined;
-    for (const statement of pythonStatements(scope)) {
-      if (statement.to > member.from) break;
-      const target = statement.firstChild;
-      if (statement.name === "AssignStatement" && target?.name === "VariableName" && state.sliceDoc(target.from, target.to) === root) {
-        path = null;
-      }
-      const binding = pythonImportBindings(state, statement);
-      if (!binding) continue;
-
-      for (const [name, alias] of binding.names) {
-        if (binding.module !== undefined) {
-          if (alias === root) path = `${binding.module}.${name}`;
-          continue;
-        }
-        const local = name === alias ? name.split(".")[0] : alias;
-        if (local === root) path = name === alias ? local : name;
-      }
-    }
-    if (path === null) return undefined;
-    if (path !== undefined) return [path, ...properties].join(".");
-  }
-}
-
-function pythonMemberCompletion(context: CompletionContext, member: SyntaxNode, dot: SyntaxNode) {
-  const { state, pos } = context;
-  const receiver = state.sliceDoc(member.from, dot.from).replace(/\s/g, "");
-  if (!/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(receiver)) return null;
-  const path = pythonMemberPath(state, member, receiver);
-  const names = path && (pythonLibrary.get(path) ?? pythonMembers.get(path));
-  if (!names) return null;
-
-  const prefix = /^\s*(\w*)$/.exec(state.sliceDoc(dot.to, pos));
-  if (!prefix) return null;
-  const prop = member.getChild("PropertyName");
-  return {
-    from: pos - prefix[1].length,
-    to: Math.max(pos, prop?.to ?? pos),
-    validFor: /^\w*$/,
-    options: names.map(([label, type], index) => ({ label, type, detail: path, boost: contestBoost(index) })),
-  };
+export function pythonModuleMembers(path: string) {
+  const names = pythonLibrary.get(path) ?? pythonMembers.get(path);
+  return names?.map(([label, type], index) => ({ label, type, detail: path, boost: contestBoost(index) }));
 }
 
 function isPythonDocstring(statement: SyntaxNode) {
@@ -346,7 +262,9 @@ const pythonCodeCompletion = ifNotIn([...pythonExcluded, "PropertyName"], (conte
   const line = context.state.doc.lineAt(context.pos);
   if (/\.\s*$/.test(context.state.sliceDoc(line.from, word.from))) return null;
   const tail = /^\w*/.exec(context.state.sliceDoc(context.pos, line.to))?.[0] ?? "";
-  return { from: word.from, to: context.pos + tail.length, validFor: /^\w*$/, options: pythonSymbols };
+  const bindings = pythonAnalysis(context)?.bindings;
+  const options = pythonSymbols.filter(({ label }) => !bindings?.has(label));
+  return { from: word.from, to: context.pos + tail.length, validFor: /^\w*$/, options };
 });
 
 export const pythonImportCompletions: CompletionSource = ifNotIn(pythonExcluded, (context) => {
@@ -355,8 +273,5 @@ export const pythonImportCompletions: CompletionSource = ifNotIn(pythonExcluded,
   const node = tree.resolveInner(context.pos, -1);
   const statement = ancestor(node, "ImportStatement");
   if (statement) return pythonImportCompletion(context, statement);
-  const member = ancestor(node, "MemberExpression");
-  const dot = member?.getChild(".");
-  if (member && dot && context.pos >= dot.to) return pythonMemberCompletion(context, member, dot);
   return pythonCodeCompletion(context);
 });

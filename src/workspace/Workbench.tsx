@@ -348,7 +348,8 @@ export function Workbench() {
   }, []);
   const setEditorStatus = useCallback((tabId: string, status?: EditorStatus) => {
     setEditorStatusState((current) => {
-      if (status && current[tabId]?.line === status.line && current[tabId]?.column === status.column) return current;
+      const previous = current[tabId];
+      if (status && previous?.line === status.line && previous.column === status.column && previous.cursors === status.cursors) return current;
       if (!status && !current[tabId]) return current;
       const next = { ...current };
       if (status) next[tabId] = status;
@@ -618,9 +619,9 @@ export function Workbench() {
         {focusRegion === "page" && activeDocument && <div className="workbench-status__details">
           {activeDocument.error && <span role="alert" className="workbench-status__error">{activeDocument.error}</span>}
           {activeDocument.path && !activeDocument.language && <span>{t("fileUnsupportedLanguage")}</span>}
-          <span>{t("problemEditorPosition", {
-            line: focusedStatus?.line ?? 1, column: focusedStatus?.column ?? 1,
-          })}</span>
+          <span>{focusedStatus && focusedStatus.cursors > 1
+            ? t("editorCursorCount", { count: focusedStatus.cursors })
+            : t("problemEditorPosition", { line: focusedStatus?.line ?? 1, column: focusedStatus?.column ?? 1 })}</span>
           {activeDocument.language && <span>{activeDocument.language === "python" ? "Python" : "C++"}</span>}
           {(activeDocument.path || activeDocument.dirty) &&
             <span>{t(activeDocument.dirty ? "fileUnsaved" : "fileSaved")}</span>}

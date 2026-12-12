@@ -1,5 +1,5 @@
 import { closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
-import { historyKeymap, indentWithTab } from "@codemirror/commands";
+import { indentWithTab } from "@codemirror/commands";
 import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
 import { linter, lintKeymap } from "@codemirror/lint";
 import { Compartment, EditorState } from "@codemirror/state";
@@ -7,15 +7,14 @@ import { EditorView, keymap } from "@codemirror/view";
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
-import { shortcutFor } from "../../shared/commands";
+import { editorKeymap, shortcutFor } from "../../shared/commands";
 import { useSettings } from "../../shared/settings";
 import { codeLanguageExtensions, codeAutocomplete, syntaxDiagnostics } from "../../shared/editor/languageSupport";
 import { useFileSession } from "../../shared/fileSession";
 import { codeEditorBreakpointGutter, breakpointLines, debugLine as debugLineField,
   setDebugLine } from "../../shared/ui/codeEditorDebug";
 import { codeSyntaxHighlighting } from "../../shared/ui/codeEditorTheme";
-import { CodeEditorSurface, codeEditorContent, codeEditorDefaultKeymap,
-  codeEditorSurfaceExtensions } from "../../shared/ui/CodeEditorSurface";
+import { CodeEditorSurface, codeEditorContent, codeEditorSurfaceExtensions } from "../../shared/ui/CodeEditorSurface";
 import { EditorActionsContext } from "./editorActions";
 import { registerMenuEditor } from "./editorMenu";
 import { EditorPathBar } from "./EditorPathBar";
@@ -27,6 +26,7 @@ import { ExecutionPanelContext } from "../../workspace/executionPanelContext";
 import "./files.css";
 
 const FILE_ID = "file-editor";
+const initialPosition = { line: 1, column: 1, cursors: 1 };
 
 export const workspaceView = {
   id: FILE_ID,
@@ -56,7 +56,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   useLayoutEffect(() => view && registerMenuEditor(documentId, view), [documentId, view]);
   const breakpoints = useRef<readonly number[]>([]);
   const [running, setRunning] = useState(false);
-  const [position, setPosition] = useState({ line: 1, column: 1 });
+  const [position, setPosition] = useState(initialPosition);
   const [readOnly] = useState(() => new Compartment());
   const [breakpointGutter] = useState(() => new Compartment());
   const { settings } = useSettings();
@@ -69,7 +69,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   useLayoutEffect(() => {
     if (!mount.current) return;
     breakpoints.current = [];
-    setPosition({ line: 1, column: 1 });
+    setPosition(initialPosition);
     const instance = new EditorView({ parent: mount.current, state: EditorState.create({
       doc: filesRef.current.text,
       extensions: [
@@ -79,7 +79,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
         codeEditorContent(t("fileEditor")), breakpointGutter.of([]),
         breakpointLines, debugLineField, readOnly.of([]),
         indentOnInput(), indentUnit.of("    "), bracketMatching(), closeBrackets(), codeAutocomplete,
-        keymap.of([...closeBracketsKeymap, ...completionKeymap, ...historyKeymap, ...codeEditorDefaultKeymap, ...lintKeymap, indentWithTab]),
+        keymap.of([...closeBracketsKeymap, ...completionKeymap, ...editorKeymap, ...lintKeymap, indentWithTab]),
         linter((editor) => syntaxDiagnostics(editor.state, t("problemEditorSyntaxError")), { delay: 350 }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) filesRef.current.setText(update.state.doc.toString());
@@ -88,7 +88,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
           if (update.docChanged || update.selectionSet) {
             const head = update.state.selection.main.head;
             const line = update.state.doc.lineAt(head);
-            setPosition({ line: line.number, column: head - line.from + 1 });
+            setPosition({ line: line.number, column: head - line.from + 1, cursors: update.state.selection.ranges.length });
           }
         }),
       ],

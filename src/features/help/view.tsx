@@ -19,6 +19,7 @@ export const workspaceView = {
 
 const steps = [
   ["editor", "files", "helpFiles"],
+  ["plus", "helpMultiCursorTitle", "helpMultiCursor"],
   ["run", "problemRunLocal", "helpRun"],
   ["debug", "problemDebugStart", "helpDebug"],
   ["settings", "runDebugToolchain", "helpTools"],
