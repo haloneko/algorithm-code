@@ -11,7 +11,8 @@ export const codeEditorTheme = EditorView.theme({
   ".cm-scroller": { fontFamily: "var(--editor-font-family)", fontSize: "var(--editor-font-size)", lineHeight: "1.6" },
   ".cm-content": {
     fontWeight: "var(--editor-font-weight)",
-    padding: "var(--space-sm) 0", caretColor: "var(--code-editor-caret)", fontVariantLigatures: "contextual",
+    padding: "var(--code-editor-search-space) 0 var(--space-sm)",
+    caretColor: "var(--code-editor-caret)", fontVariantLigatures: "contextual",
   },
   "&.cm-editor .cm-cursorLayer .cm-cursor, &.cm-editor .cm-dropCursor": {
     borderLeft: "2px solid var(--code-editor-caret)", marginLeft: "-1px",

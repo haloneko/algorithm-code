@@ -14,9 +14,9 @@
   align-items: center;
   flex: none;
   min-inline-size: 0;
-  min-block-size: 16px;
+  min-block-size: 24px;
   padding-inline: var(--space-md) var(--space-sm);
-  background: var(--window-background);
+  background: var(--editor-background);
   color: var(--muted-color);
   font-size: var(--ui-font-size-caption);
 }
