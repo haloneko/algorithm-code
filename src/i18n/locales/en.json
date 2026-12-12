@@ -41,6 +41,8 @@
   "editorClipboardUnavailable": "Clipboard is unavailable.",
   "fileEditor": "Editor",
   "fileNew": "New File",
+  "fileNewPython": "New Python File (.py)",
+  "fileNewCpp": "New C++ File (.cpp)",
   "fileOpen": "Open File…",
   "fileOpenFolder": "Open Folder…",
   "fileUntitled": "Untitled.{{extension}}",

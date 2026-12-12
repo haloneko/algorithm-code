@@ -41,6 +41,8 @@
   "editorClipboardUnavailable": "無法存取剪貼簿。",
   "fileEditor": "編輯器",
   "fileNew": "新增檔案",
+  "fileNewPython": "新增 Python 檔案 (.py)",
+  "fileNewCpp": "新增 C++ 檔案 (.cpp)",
   "fileOpen": "開啟檔案…",
   "fileOpenFolder": "開啟資料夾…",
   "fileUntitled": "未命名.{{extension}}",

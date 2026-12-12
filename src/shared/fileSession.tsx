@@ -28,7 +28,7 @@ interface FileSessionContext {
   activate(id: string): void;
   closeDocuments(ids: string[]): boolean;
   setText(id: string, text: string): void;
-  newFile(): Promise<void>;
+  newFile(language?: CodeLanguage): Promise<void>;
   openFile(): Promise<void>;
   openFolder(): Promise<void>;
   openPath(path: string): Promise<string | undefined>;
@@ -36,6 +36,7 @@ interface FileSessionContext {
 }
 
 const Context = createContext<FileSessionContext | null>(null);
+const fallbackLanguage: CodeLanguage = "cpp";
 
 function message(error: unknown) {
   if (typeof error === "string") return error;
@@ -53,7 +54,7 @@ function documentName(doc: DocumentState) {
   });
 }
 
-function draft(id: string, language: CodeLanguage): DocumentState {
+function draft(id: string, language: CodeLanguage = fallbackLanguage): DocumentState {
   return { id, text: "", saved: "", draftLanguage: language };
 }
 
@@ -63,8 +64,9 @@ function reveal(id: string) {
 
 export function FileSessionProvider({ children }: PropsWithChildren) {
   const { settings } = useSettings();
+  const defaultLanguage = settings?.editorDefaultLanguage;
   const [documents, setDocumentsState] = useState<Record<string, DocumentState>>(() => ({
-    "doc-1": draft("doc-1", "cpp"),
+    "doc-1": draft("doc-1", defaultLanguage),
   }));
   const documentsRef = useRef(documents);
   const nextId = useRef(2);
@@ -103,16 +105,15 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
-    if (!settings?.editorDefaultLanguage || initialLanguageSynced.current) return;
+    if (!defaultLanguage || initialLanguageSynced.current) return;
     initialLanguageSynced.current = true;
     const first = documentsRef.current["doc-1"];
-    if (first && !first.file && !first.text &&
-      first.draftLanguage !== settings.editorDefaultLanguage) {
+    if (first && !first.file && !first.text && first.draftLanguage !== defaultLanguage) {
       updateDocuments((current) => ({ ...current,
-        "doc-1": { ...current["doc-1"], draftLanguage: settings.editorDefaultLanguage },
+        "doc-1": { ...current["doc-1"], draftLanguage: defaultLanguage },
       }));
     }
-  }, [settings?.editorDefaultLanguage]);
+  }, [defaultLanguage]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -147,9 +148,9 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
       ? { ...current, [id]: { ...current[id], text } } : current);
   }
 
-  async function newFile() {
+  async function newFile(language = defaultLanguage) {
     const id = `doc-${nextId.current++}`;
-    updateDocuments((current) => ({ ...current, [id]: draft(id, settings?.editorDefaultLanguage ?? "cpp") }));
+    updateDocuments((current) => ({ ...current, [id]: draft(id, language) }));
     activate(id);
     reveal(id);
   }
@@ -170,7 +171,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     const id = `doc-${nextId.current++}`;
     updateDocuments((current) => ({ ...current, [id]: {
       id, file: next, text: next.content, saved: next.content,
-      draftLanguage: languageForFileName(next.name) ?? "cpp",
+      draftLanguage: languageForFileName(next.name) ?? fallbackLanguage,
     } }));
     activate(id);
     reveal(id);
@@ -290,7 +291,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
 export function useFileSession(id?: string) {
   const context = useContext(Context);
   if (!context) throw new Error("FileSessionProvider is missing");
-  const doc = context.documents[id ?? context.activeId] ?? draft("doc-0", "cpp");
+  const doc = context.documents[id ?? context.activeId] ?? draft("doc-0");
   return {
     id: doc.id,
     activeId: context.activeId,

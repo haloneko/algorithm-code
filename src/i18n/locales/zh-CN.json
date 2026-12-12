@@ -41,6 +41,8 @@
   "editorClipboardUnavailable": "无法访问剪贴板。",
   "fileEditor": "编辑器",
   "fileNew": "新建文件",
+  "fileNewPython": "新建 Python 文件 (.py)",
+  "fileNewCpp": "新建 C++ 文件 (.cpp)",
   "fileOpen": "打开文件…",
   "fileOpenFolder": "打开文件夹…",
   "fileUntitled": "未命名.{{extension}}",

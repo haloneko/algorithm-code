@@ -45,6 +45,8 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
 
   const fileActions = {
     "file.new": files.newFile,
+    "file.newPython": () => files.newFile("python"),
+    "file.newCpp": () => files.newFile("cpp"),
     "file.open": desktopWindow ? files.openFile : undefined,
     "file.openFolder": desktopWindow ? files.openFolder : undefined,
     "file.save": desktopWindow ? () => files.saveFile() : undefined,

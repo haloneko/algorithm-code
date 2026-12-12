@@ -38,6 +38,8 @@ function editorKey(action: keyof typeof editorActions) {
 // Configurable command IDs are persisted in user profiles.
 export const commands = {
   "file.new": { scope: "window", titleKey: "fileNew", defaultKey: "Ctrl+N", alternateKey: "Meta+N" },
+  "file.newPython": { scope: "window", titleKey: "fileNewPython" },
+  "file.newCpp": { scope: "window", titleKey: "fileNewCpp" },
   "file.open": { scope: "window", titleKey: "fileOpen", defaultKey: "Ctrl+O", alternateKey: "Meta+O" },
   "file.openFolder": { scope: "window", titleKey: "fileOpenFolder" },
   "file.save": { scope: "window", titleKey: "fileSave", defaultKey: "Ctrl+S", alternateKey: "Meta+S" },
