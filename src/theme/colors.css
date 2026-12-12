@@ -40,11 +40,11 @@
   --floating-surface-border: var(--workbench-border);
   --context-menu-pressed-background: color-mix(in srgb, var(--title-bar-hover) 90%, var(--text-color));
 
-  /* 编辑器光标、选区、括号、补全、诊断和语法高亮 */
+  /* 编辑器光标、选区、括号、补全和诊断 */
   --code-editor-caret: light-dark(#214f6d, #eef5ff);
   --editor-active-line-background: color-mix(in srgb, var(--accent-color) 8%, transparent);
   --editor-selection-background: var(--navigation-selected);
-  --editor-focused-selection-background: #d7d4f0;
+  --editor-focused-selection-background: light-dark(#dad9f6, #344567);
   --editor-matching-bracket-background: #328c8252;
   --editor-nonmatching-bracket-background: #bb555544;
   --editor-snippet-background: #0002;
@@ -52,14 +52,26 @@
   --editor-completion-section-border: #c0c0c0;
   --editor-diagnostic-warning-color: #ffa500;
   --editor-active-diagnostic-background: #ffdd9980;
-  --code-syntax-keyword: light-dark(#784296, #d6a8ee);
-  --code-syntax-type: light-dark(#13687b, #81ced4);
-  --code-syntax-string: light-dark(#237343, #9bd6a7);
-  --code-syntax-number: light-dark(#945021, #efb081);
-  --code-syntax-function: light-dark(#245ca5, #9cbff7);
-  --code-syntax-comment: var(--muted-color);
-  --code-syntax-meta: var(--accent-color);
   --editor-problems-indicator: light-dark(#996511, #e3b766);
+
+  /* 语法高亮：关键字、符号、字面量与辅助信息 */
+  --code-syntax-keyword: light-dark(#7930ad, #d4a5ff);
+  --code-syntax-control: light-dark(#b02054, #ff91ad);
+  --code-syntax-modifier: light-dark(#5940ae, #b6adff);
+  --code-syntax-type: light-dark(#075d97, #78c8ff);
+  --code-syntax-class: light-dark(#006a67, #64dcc6);
+  --code-syntax-namespace: light-dark(#70468f, #cbb4eb);
+  --code-syntax-label: light-dark(#8b5000, #ffca76);
+  --code-syntax-function: light-dark(#194aca, #ffe49e);
+  --code-syntax-variable: light-dark(#223754, #dae6f8);
+  --code-syntax-property: light-dark(#145979, #93d5eb);
+  --code-syntax-constant: light-dark(#9b306d, #f9a6d5);
+  --code-syntax-number: light-dark(#a2400b, #ffb182);
+  --code-syntax-string: light-dark(#206931, #a2dc91);
+  --code-syntax-escape: light-dark(#aa3045, #ff9e90);
+  --code-syntax-operator: light-dark(#4f516b, #bfc4da);
+  --code-syntax-comment: light-dark(#4e625b, #a1bab1);
+  --code-syntax-meta: light-dark(#884079, #e8a6d3);
 
   /* 断点、暂停行、变量变化与运行调试自检 */
   --breakpoint-color: light-dark(#ba3b36, #ff8379);

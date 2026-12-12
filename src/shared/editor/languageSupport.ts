@@ -2,8 +2,7 @@ import {
   autocompletion, completeFromList, ifNotIn, snippetCompletion,
   type CompletionContext, type CompletionResult, type CompletionSource,
 } from "@codemirror/autocomplete";
-import { cpp, cppLanguage } from "@codemirror/lang-cpp";
-import { globalCompletion as pythonGlobalCompletions, pythonLanguage } from "@codemirror/lang-python";
+import { globalCompletion as pythonGlobalCompletions } from "@codemirror/lang-python";
 import { ensureSyntaxTree } from "@codemirror/language";
 import type { Diagnostic } from "@codemirror/lint";
 import type { EditorState, Extension } from "@codemirror/state";
@@ -12,6 +11,7 @@ import type { CodeLanguage } from "../codeLanguages";
 import { contestTemplates, cppCompletionCatalog, pythonCompletionCatalog } from "./completion/catalog";
 import { cppDirectiveCompletions, cppImportCompletions, pythonImportCompletions } from "./completion/imports";
 import { cppVariableCompletions, pythonForCompletion, pythonVariableCompletions } from "./completion/variables";
+import { cppLanguage, pythonLanguage } from "./syntaxHighlighting";
 
 type ContextCompletion = (context: CompletionContext) => CompletionResult | null;
 
@@ -104,7 +104,7 @@ function completionSources(contextual: ContextCompletion, ...sources: Completion
 }
 
 const languageExtensions: Record<CodeLanguage, Extension> = {
-  cpp: [cpp(), completionSources((context) => templateCompletion(context, "cpp") ?? cppDirectiveCompletions(context),
+  cpp: [cppLanguage, completionSources((context) => templateCompletion(context, "cpp") ?? cppDirectiveCompletions(context),
     cppCompletions, cppImportCompletions, cppVariableCompletions)
     .map((autocomplete) => cppLanguage.data.of({ autocomplete }))],
   python: [pythonLanguage, completionSources((context) =>
