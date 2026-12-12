@@ -99,13 +99,11 @@ impl ActiveDebug {
         if state.bytes + bytes > MAX_DRAFT_BYTES {
             return Err(DebugError::new("input_too_large", "Input exceeds 256 KiB."));
         }
-        if let Some(line) = text.as_deref() {
-            if line
-                .strip_suffix('\n')
-                .is_none_or(|body| body.contains(['\r', '\n']))
-            {
-                return Err(DebugError::invalid("Send one input line at a time."));
-            }
+        if text
+            .as_deref()
+            .is_some_and(|input| !input.ends_with('\n') || input.contains('\r'))
+        {
+            return Err(DebugError::invalid("Send complete lines ending in LF."));
         }
         let sender = state
             .pending
@@ -151,15 +149,18 @@ pub(super) mod tests {
         let worker_state = Arc::clone(&active);
         let worker = std::thread::spawn(move || {
             let root = directory.path();
-            assert_eq!(worker_state.request_input(root).unwrap().unwrap(), "ok\n");
+            assert_eq!(
+                worker_state.request_input(root).unwrap().unwrap(),
+                "a\n\nb\n"
+            );
             assert_eq!(worker_state.request_input(root).unwrap(), None);
             assert_eq!(worker_state.request_input(root).unwrap(), None);
         });
         requests.recv_timeout(DEBUG_TIMEOUT).unwrap();
-        assert!(active.submit_input(Some("missing newline".into())).is_err());
-        assert!(active.submit_input(Some("a\nb\n".into())).is_err());
-        assert!(active.submit_input(Some("a\rb\n".into())).is_err());
-        active.submit_input(Some("ok\n".into())).unwrap();
+        for invalid in ["", "missing newline", "a\nb", "a\rb\n", "a\r\nb\n"] {
+            assert!(active.submit_input(Some(invalid.into())).is_err());
+        }
+        active.submit_input(Some("a\n\nb\n".into())).unwrap();
         requests.recv_timeout(DEBUG_TIMEOUT).unwrap();
         let too_long = "x".repeat(MAX_DRAFT_BYTES - 1) + "\n";
         assert_eq!(

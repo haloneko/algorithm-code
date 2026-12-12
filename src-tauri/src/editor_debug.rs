@@ -1351,7 +1351,7 @@ mod tests {
         let source = "import sys\n\
             print('started', file=sys.stderr)\n\
             name = input('Name: ')\n\
-            print(name)\n\
+            print(name, repr(input()), input())\n\
             blank = sys.stdin.readline()\n\
             rest = sys.stdin.read()\n\
             print(repr(blank), len(rest), sys.stdin.read() == '')\n";
@@ -1378,9 +1378,11 @@ mod tests {
         assert_eq!(initial.session_id, 1);
         assert_eq!(initial.stdout, "Name: ");
         assert_eq!(initial.stderr.trim(), "started");
-        active.submit_input(Some("世界😀\n".into())).unwrap();
+        active
+            .submit_input(Some("世界😀\n\nlast\n".into()))
+            .unwrap();
         let next = prompts.recv_timeout(DEBUG_TIMEOUT).unwrap();
-        assert_eq!(next.stdout.trim(), "Name: 世界😀");
+        assert_eq!(next.stdout.trim(), "Name: 世界😀 '' last");
         active.submit_input(Some("\n".into())).unwrap();
         prompts.recv_timeout(DEBUG_TIMEOUT).unwrap();
         active.submit_input(Some("a".repeat(10000) + "\n")).unwrap();

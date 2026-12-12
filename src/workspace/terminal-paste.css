@@ -1,0 +1,63 @@
+.terminal-paste {
+  inline-size: min(440px, 92vw);
+  margin: auto;
+  padding: var(--space-lg);
+  box-shadow: 0 12px 40px #0003;
+}
+
+.terminal-paste::backdrop {
+  background: #0005;
+}
+
+.terminal-paste h2 {
+  font-size: var(--ui-font-size);
+  font-weight: 600;
+}
+
+.terminal-paste p {
+  margin-block-start: var(--space-sm);
+  color: var(--muted-color);
+  font-size: var(--ui-font-size-small);
+}
+
+.terminal-paste__preview {
+  max-block-size: min(25vh, 180px);
+  margin-block: var(--space-md);
+  border: 1px solid var(--workbench-border);
+  border-radius: 4px;
+  background: var(--editor-background);
+}
+
+.terminal-paste__preview pre {
+  padding: var(--space-sm);
+  font: var(--editor-font-size)/1.5 var(--editor-font-family);
+}
+
+.terminal-paste__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+}
+
+.terminal-paste__actions button {
+  inline-size: auto;
+  padding-inline: var(--space-md);
+  cursor: pointer;
+}
+
+.terminal-paste__actions button:hover {
+  background: var(--navigation-hover);
+}
+
+.terminal-paste__actions button:first-child {
+  background: var(--accent-color);
+  color: var(--window-background);
+}
+
+.terminal-paste__actions button:first-child:hover {
+  background: var(--accent-hover);
+}
+
+.terminal-paste__actions button:focus-visible {
+  box-shadow: 0 0 0 2px var(--window-background), 0 0 0 4px var(--accent-color);
+}

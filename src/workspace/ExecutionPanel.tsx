@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { useContext, useEffectEvent, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { t } from "../i18n";
 import { Icon } from "../shared/Icon";
 import { ScrollArea } from "../shared/ui/ScrollArea";
@@ -7,6 +7,8 @@ import { actionLabels, sessionStatus } from "../features/problem/debugLabels";
 import { canLoadDebugVariables, isDebugActive, ProblemDebugContext } from "../features/problem/localDebug";
 import { runErrorCode } from "../features/problem/localRun";
 import { commands, terminalCommand } from "./terminalCommands";
+import { multilineText, terminalPaste } from "./terminalPaste";
+import { TerminalPasteDialog } from "./TerminalPasteDialog";
 import type { useTerminal } from "./useTerminal";
 
 interface Props {
@@ -27,6 +29,8 @@ export function ExecutionPanel({ terminal, editor }: Props) {
   const panel = useRef<HTMLElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const recall = useRef<{ index: number; draft: string } | null>(null);
+  const [paste, setPaste] = useState<string>();
+  const pending = useRef<(ReturnType<typeof terminalPaste> & { inputOnly?: boolean }) | null>(null);
 
   useLayoutEffect(() => {
     recall.current = null;
@@ -42,9 +46,8 @@ export function ExecutionPanel({ terminal, editor }: Props) {
     else debug?.action("stop");
   }
 
-  async function sendInput(line: string | null) {
+  async function sendInput(text: string | null) {
     if (!stdin) return;
-    const text = line === null ? null : line + "\n";
     if (text !== null) write("input", text);
     try {
       if (program) await terminal.input(text);
@@ -55,7 +58,7 @@ export function ExecutionPanel({ terminal, editor }: Props) {
     }
   }
 
-  function execute(line: string) {
+  function execute(line: string): "resume" | void {
     const name = line.trim();
     if (!name) return;
     const list = history.current;
@@ -74,7 +77,7 @@ export function ExecutionPanel({ terminal, editor }: Props) {
       if (active) return write("error", t("terminalBusy"));
       if (!editor || editor.disabled) return write("error", t("terminalNoSource"));
       editor[command]();
-      return;
+      return "resume";
     }
     if (!debug || !paused) return write("error", t("terminalNotPaused"));
     if (command === "stop") return stop();
@@ -82,7 +85,53 @@ export function ExecutionPanel({ terminal, editor }: Props) {
       return write("status", t("problemDebugInspecting"));
     }
     debug.action(commands[command].action);
+    return "resume";
   }
+
+  function handlePaste(event: ClipboardEvent<HTMLInputElement>) {
+    const text = multilineText(event.clipboardData.getData("text/plain"));
+    if (!text) return;
+    event.preventDefault();
+    setPaste(text);
+  }
+
+  function applyPaste({ lines, draft, caret }: ReturnType<typeof terminalPaste>) {
+    const field = input.current;
+    if (!field) return;
+    recall.current = null;
+    if (stdin && lines) {
+      // Each debug input request gets a fresh field, possibly after a breakpoint.
+      if (debugging && draft) pending.current = { lines: "", draft, caret, inputOnly: true };
+      void sendInput(lines);
+    } else {
+      while (lines) {
+        const end = lines.indexOf("\n") + 1;
+        const result = execute(lines.slice(0, end));
+        lines = lines.slice(end);
+        if (result === "resume") {
+          if (lines || draft) pending.current = { lines, draft, caret };
+          return;
+        }
+      }
+    }
+    field.value = draft;
+    field.setSelectionRange(caret, caret);
+  }
+
+  const resumePaste = useEffectEvent(() => {
+    const rest = pending.current;
+    if (!rest) return;
+    if (!active) pending.current = null;
+    else if (stdin || (paused && !rest.inputOnly)) {
+      pending.current = null;
+      applyPaste(rest);
+    }
+  });
+
+  useLayoutEffect(() => {
+    setPaste(undefined);
+    resumePaste();
+  }, [mode, active, debug?.variableRevision]);
 
   function interrupt(event: KeyboardEvent<HTMLElement>) {
     if (!event.ctrlKey || event.key.toLowerCase() !== "c" || event.nativeEvent.isComposing) return;
@@ -119,7 +168,7 @@ export function ExecutionPanel({ terminal, editor }: Props) {
     const line = field.value;
     field.value = "";
     recall.current = null;
-    if (stdin) void sendInput(line);
+    if (stdin) void sendInput(line + "\n");
     else execute(line);
   }
 
@@ -149,9 +198,14 @@ export function ExecutionPanel({ terminal, editor }: Props) {
           <input key={mode} ref={input} className="workbench-terminal__editor" spellCheck={false}
             autoComplete="off" autoCapitalize="off" aria-label={t(stdin ? "executionInput" : "terminalCommand")}
             placeholder={t(stdin ? "terminalSend" : paused ? "terminalPausedHint" : "terminalHint")}
-            onKeyDown={handleKey} />
+            onKeyDown={handleKey} onPaste={handlePaste} />
         </span>}
       </pre>
     </ScrollArea>
+    {paste && <TerminalPasteDialog text={paste} onCancel={() => setPaste(undefined)}
+      onChoose={(multiline) => {
+        setPaste(undefined);
+        if (input.current) applyPaste(terminalPaste(paste, multiline, input.current));
+      }} />}
   </section>;
 }
