@@ -13,7 +13,7 @@ import { registerWindowShortcuts } from "../shared/keybindings";
 import { commandEntries, ContextMenu, type MenuEntry } from "../shared/ContextMenu";
 import { StatusMessage } from "../shared/StatusMessage";
 import { useFileSession } from "../shared/fileSession";
-import { openWorkspaceTarget, useCloseActiveFile } from "../workspace/navigation";
+import { openTerminal, openWorkspaceTarget, useCloseActiveFile } from "../workspace/navigation";
 
 const desktopWindow = isTauri() ? getCurrentWindow() : undefined;
 const topMenus = ["menu.file", "menu.edit", "menu.selection", "menu.help"] as const;
@@ -60,7 +60,7 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
 
   useLayoutEffect(() => {
     if (!sidebar) return;
-    const handlers: CommandHandlers<"window"> = { ...fileActions };
+    const handlers: CommandHandlers<"window"> = { ...fileActions, "window.openTerminal": openTerminal };
     for (const id of topMenus) handlers[id] = () => menuButtons.current[id]?.click();
     return registerWindowShortcuts(handlers);
   });
@@ -88,6 +88,7 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
         ...commandEntries(fileActions, "file.save"),
         { command: "workbench.closeActiveTab", label: t("fileClose"), separated: true, run: closeActiveFile },
         { command: "file.closeFolder", run: files.folder && !files.busy ? files.closeFolder : undefined },
+        { command: "window.openTerminal", separated: true, run: openTerminal },
       ];
       case "menu.edit": return editorMenuItems(editItems);
       case "menu.selection": return editorMenuItems(selectionItems);

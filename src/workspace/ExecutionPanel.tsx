@@ -1,99 +1,157 @@
-import { useContext, useEffect, useRef } from "react";
-import { isDebugActive, ProblemDebugContext } from "../features/problem/localDebug";
-import type { ProblemRunResult } from "../features/problem/localRun";
+import { useContext, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { t } from "../i18n";
 import { Icon } from "../shared/Icon";
 import { ScrollArea } from "../shared/ui/ScrollArea";
+import type { EditorActions } from "../features/files/editorActions";
+import { actionLabels, sessionStatus } from "../features/problem/debugLabels";
+import { canLoadDebugVariables, isDebugActive, ProblemDebugContext } from "../features/problem/localDebug";
+import { runErrorCode } from "../features/problem/localRun";
+import { commands, terminalCommand } from "./terminalCommands";
+import type { useTerminal } from "./useTerminal";
 
-export type ExecutionPanelMode = "run" | "debug";
+interface Props {
+  terminal: ReturnType<typeof useTerminal>;
+  editor?: EditorActions;
+}
 
-const runStatus = {
-  success: "problemRunSuccess",
-  compile_error: "problemRunCompileError",
-  runtime_error: "problemRunRuntimeError",
-  compile_timeout: "problemRunCompileTimeout",
-  runtime_timeout: "problemRunRuntimeTimeout",
-  output_limit: "problemRunOutputLimit",
-  stopped: "problemRunStopped",
-} as const;
-
-export function ExecutionPanel({ mode, run, output, ready, inputClosed, inputError, sequence,
-  onInput, onCloseInput, onStop, onClose }: {
-  mode: ExecutionPanelMode;
-  run?: ProblemRunResult;
-  output: { stream: "stdout" | "stderr" | "input"; text: string }[];
-  ready: boolean;
-  inputClosed: boolean;
-  inputError?: string;
-  sequence: number;
-  onInput: (value: string) => Promise<void>;
-  onCloseInput: () => void;
-  onStop: () => void;
-  onClose: () => void;
-}) {
-  const viewport = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLSpanElement>(null);
+export function ExecutionPanel({ terminal, editor }: Props) {
+  const { output, program, history, actions: { write } } = terminal;
   const debug = useContext(ProblemDebugContext)?.state;
-  const acceptingInput = mode === "run" && run?.state === "running" && ready && !inputClosed;
-  const active = mode === "run" ? run?.state === "running" : isDebugActive(debug);
+  const debugging = isDebugActive(debug);
+  const active = Boolean(program) || debugging;
+  const paused = debug?.status === "paused" && !debug.stopping;
+  const stdin = program ? program.ready && program.session && !program.inputClosed
+    : debug?.waitingForInput && !debug.stopping;
+  const mode = stdin ? "input" : !active || paused ? "command" : "busy";
+  const input = useRef<HTMLInputElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const recall = useRef<{ index: number; draft: string } | null>(null);
 
-  useEffect(() => {
-    if (input.current) input.current.textContent = "";
-  }, [sequence]);
-  useEffect(() => {
-    if (acceptingInput) input.current?.focus({ preventScroll: true });
-  }, [acceptingInput, sequence]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    recall.current = null;
+    (input.current ?? panel.current)?.focus({ preventScroll: true });
+  }, [mode, terminal.focus]);
+
+  useLayoutEffect(() => {
     if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
-  }, [output, run, debug?.stdout, debug?.stderr, debug?.status, mode]);
+  }, [output, mode, terminal.focus]);
 
-  return <section className="workbench-execution" aria-label={t("executionPanel")}>
+  function stop() {
+    if (program) terminal.stop();
+    else debug?.action("stop");
+  }
+
+  async function sendInput(line: string | null) {
+    if (!stdin) return;
+    const text = line === null ? null : line + "\n";
+    if (text !== null) write("input", text);
+    try {
+      if (program) await terminal.input(text);
+      else await debug?.sendInput(text);
+    } catch (error) {
+      const code = runErrorCode(error);
+      write("error", code === "input_too_large" ? t("terminalInputLimit") : t("terminalInputFailed", { code }));
+    }
+  }
+
+  function execute(line: string) {
+    const name = line.trim();
+    if (!name) return;
+    const list = history.current;
+    if (list.at(-1) !== name) list.push(name);
+    if (list.length > 100) list.shift();
+    const command = terminalCommand(name);
+    if (command === "clear") return terminal.clear();
+    write("command", `› ${name}`);
+    if (!command) return write("error", t("terminalUnknown"));
+    if (command === "help") {
+      const rows = Object.entries(commands).map(([key, entry]) =>
+        key.padEnd(11) + t("label" in entry ? entry.label : actionLabels[entry.action]));
+      return write("help", [...rows, t("terminalInputHint")].join("\n"));
+    }
+    if (command === "run" || command === "debug") {
+      if (active) return write("error", t("terminalBusy"));
+      if (!editor || editor.disabled) return write("error", t("terminalNoSource"));
+      editor[command]();
+      return;
+    }
+    if (!debug || !paused) return write("error", t("terminalNotPaused"));
+    if (command === "stop") return stop();
+    if (!canLoadDebugVariables(debug) || debug.readingVariables) {
+      return write("status", t("problemDebugInspecting"));
+    }
+    debug.action(commands[command].action);
+  }
+
+  function interrupt(event: KeyboardEvent<HTMLElement>) {
+    if (!event.ctrlKey || event.key.toLowerCase() !== "c" || event.nativeEvent.isComposing) return;
+    const field = input.current;
+    if (field?.selectionStart !== field?.selectionEnd || !window.getSelection()?.isCollapsed) return;
+    event.preventDefault();
+    if (active) stop();
+    else if (field) {
+      field.value = "";
+      recall.current = null;
+    }
+  }
+
+  function handleKey(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) return;
+    const field = event.currentTarget;
+    if (stdin && event.ctrlKey && event.key.toLowerCase() === "d") {
+      event.preventDefault();
+      void sendInput(null);
+      return;
+    }
+    if (mode === "command" && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      event.preventDefault();
+      const list = history.current;
+      const cursor = recall.current ?? { index: list.length, draft: field.value };
+      cursor.index = Math.max(0, Math.min(list.length, cursor.index + (event.key === "ArrowUp" ? -1 : 1)));
+      field.value = list[cursor.index] ?? cursor.draft;
+      recall.current = cursor;
+      return;
+    }
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    if (event.repeat) return;
+    const line = field.value;
+    field.value = "";
+    recall.current = null;
+    if (stdin) void sendInput(line);
+    else execute(line);
+  }
+
+  const status = program ? t(stdin ? "executionInput" : "problemRunRunning")
+    : debugging && debug ? sessionStatus(debug) : undefined;
+
+  return <section className="workbench-execution" aria-label={t("executionPanel")}
+    ref={panel} tabIndex={-1} onKeyDown={interrupt}>
     <div className="workbench-execution__toolbar">
       <span className="workbench-execution__title">{t("executionTerminal")}</span>
-      {acceptingInput && <button type="button" aria-label={t("executionEndInput")}
-        title={t("executionEndInput")} onClick={onCloseInput}>EOF</button>}
+      <span className="workbench-terminal__status" role="status">{status}</span>
+      {stdin && <button type="button" aria-label={t("executionEndInput")}
+        title={t("executionEndInput")} onClick={() => void sendInput(null)}>EOF</button>}
       {active && <button type="button" aria-label={t("problemDebugStop")}
-        title={t("problemDebugStop")} onClick={mode === "debug" ? () => debug?.action("stop") : onStop}>
+        title={t("problemDebugStop")} onClick={stop}>
         <Icon name="stop" size={14} />
       </button>}
       <button type="button" className="workbench-execution__close" aria-label={t("close")}
-        title={t("close")} onClick={onClose}><Icon name="close" size={14} /></button>
+        title={t("close")} onClick={terminal.close}><Icon name="close" size={14} /></button>
     </div>
-    <ScrollArea className="workbench-terminal" viewportRef={viewport} orientation="vertical">
-      <pre data-selectable>{mode === "run" ? <>
-        {output.map((chunk, index) => <span key={index} data-stream={chunk.stream}>{chunk.text}</span>)}
-        {run?.state === "running" && !ready && <span>{`${t("problemRunRunning")}\n`}</span>}
-        {run?.state === "complete" && <span className="workbench-terminal__status">
-          {t(runStatus[run.result.status])} · {t("problemRunDuration", { duration: run.result.durationMs })}
+    <ScrollArea className="workbench-terminal" viewportRef={viewport} orientation="vertical"
+      onClick={() => { if (window.getSelection()?.isCollapsed) input.current?.focus(); }}>
+      <pre data-selectable>
+        {output.map(({ stream, text }, index) => <span key={index} data-stream={stream}>{text}</span>)}
+        {mode !== "busy" && <span className="workbench-terminal__line">
+          <span className="workbench-terminal__prompt" aria-hidden="true">{stdin ? "stdin" : paused ? "debug" : ""}› </span>
+          <input key={mode} ref={input} className="workbench-terminal__editor" spellCheck={false}
+            autoComplete="off" autoCapitalize="off" aria-label={t(stdin ? "executionInput" : "terminalCommand")}
+            placeholder={t(stdin ? "terminalSend" : paused ? "terminalPausedHint" : "terminalHint")}
+            onKeyDown={handleKey} />
         </span>}
-        {run?.state === "failed" && <span className="workbench-terminal__status">
-          {t("problemRunFailed")} ({run.error})
-        </span>}
-        {inputError && <span className="workbench-terminal__error" role="alert">{inputError}</span>}
-        {acceptingInput && <><span className="workbench-terminal__prompt" aria-hidden="true">› </span>
-          <span ref={input} className="workbench-terminal__editor" role="textbox"
-          aria-label={t("executionInput")} contentEditable suppressContentEditableWarning spellCheck={false}
-          onKeyDown={(event) => {
-            if (event.key.toLowerCase() === "d" && event.ctrlKey) {
-              event.preventDefault();
-              onCloseInput();
-              return;
-            }
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            const value = event.currentTarget.textContent ?? "";
-            event.currentTarget.textContent = "";
-            void onInput(value);
-          }} /></>}
-      </> : <>
-        {debug?.stdout && <span data-stream="stdout">{debug.stdout}</span>}
-        {debug?.stderr && <span data-stream="stderr">{debug.stderr}</span>}
-        {debug?.errorDetail && <span className="workbench-terminal__error">{debug.errorDetail}</span>}
-        {debug && <span className="workbench-terminal__status">
-          {t(debug.status === "starting" ? "problemDebugStarting" : debug.status === "running" ? "problemDebugRunning"
-            : debug.status === "paused" ? "problemDebugPaused" : debug.status === "failed" ? "problemDebugFailed" : "problemDebugFinished")}
-        </span>}
-      </>}</pre>
+      </pre>
     </ScrollArea>
   </section>;
 }

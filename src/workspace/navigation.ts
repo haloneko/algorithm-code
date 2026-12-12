@@ -14,6 +14,15 @@ export function onOpenWorkspaceTarget(open: (target: WorkspaceTarget) => void) {
   return () => navigation.removeEventListener("open", handle);
 }
 
+export function openTerminal() {
+  navigation.dispatchEvent(new Event("open-terminal"));
+}
+
+export function onOpenTerminal(open: () => void) {
+  navigation.addEventListener("open-terminal", open);
+  return () => navigation.removeEventListener("open-terminal", open);
+}
+
 let closeActiveFile: (() => void) | undefined;
 
 export function registerCloseActiveFile(close: () => void) {

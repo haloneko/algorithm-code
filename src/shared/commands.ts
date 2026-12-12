@@ -95,6 +95,7 @@ export const commands = {
   "workbench.closeTabsToLeft": { scope: "workspace", titleKey: "closeTabsToLeft", configurable: true },
   "workbench.closeOtherTabs": { scope: "workspace", titleKey: "closeOtherTabs", configurable: true },
   "workbench.closePaneTabs": { scope: "workspace", titleKey: "closeAllTabs", configurable: true, defaultKey: "Ctrl+K" },
+  "window.openTerminal": { scope: "window", titleKey: "executionOpenTerminal", configurable: true, defaultKey: "Ctrl+Backquote" },
   "window.toggleFullscreen": { scope: "window", titleKey: "windowToggleFullscreen", configurable: true, defaultKey: "F11" },
   "tabs.previous": { scope: "navigation", defaultKey: "ArrowLeft", repeat: true },
   "tabs.next": { scope: "navigation", defaultKey: "ArrowRight", repeat: true },

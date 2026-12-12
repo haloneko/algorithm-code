@@ -87,6 +87,7 @@ pub fn run() {
             editor_debug::warm_cpp_debugger,
             editor_debug::debug_start,
             editor_debug::debug_step,
+            editor_debug::debug_input,
             editor_debug::debug_inspect,
             editor_debug::debug_variables,
             editor_debug::debug_stop,

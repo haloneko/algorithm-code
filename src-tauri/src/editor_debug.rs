@@ -20,6 +20,7 @@ use crate::editor::{
 };
 
 mod cpp;
+mod input;
 mod python;
 mod variable_history;
 
@@ -250,7 +251,7 @@ pub(crate) struct EditorDebugState {
 }
 
 impl EditorDebugState {
-    fn reserve(&self, id: u64) -> Result<Arc<ActiveDebug>> {
+    fn reserve(&self, id: u64, input: Option<input::DebugInput>) -> Result<Arc<ActiveDebug>> {
         let mut slot = self
             .active
             .lock()
@@ -260,8 +261,8 @@ impl EditorDebugState {
         }
         let active = Arc::new(ActiveDebug {
             id,
-            cancelled: AtomicBool::new(false),
-            session: Mutex::new(None),
+            input,
+            ..Default::default()
         });
         *slot = Some(Arc::clone(&active));
         Ok(active)
@@ -281,6 +282,7 @@ struct ActiveDebug {
     id: u64,
     cancelled: AtomicBool,
     session: Mutex<Option<DebugSession>>,
+    input: Option<input::DebugInput>,
 }
 
 fn stop_active(active: &ActiveDebug, pool: Option<&cpp::Pool>) {
@@ -354,8 +356,13 @@ pub(crate) async fn warm_cpp_debugger(state: tauri::State<'_, EditorDebugState>)
 #[tauri::command]
 pub(crate) async fn debug_start(
     state: tauri::State<'_, EditorDebugState>,
+    webview: tauri::Webview,
     mut request: DebugStartRequest,
+    on_input: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<DebugSnapshot> {
+    let input = on_input
+        .map(|id| input::DebugInput::new(id.channel_on(webview)))
+        .filter(|_| request.stdin.is_empty());
     if !cfg!(desktop) {
         return Err(DebugError::new(
             "tool_unavailable",
@@ -374,7 +381,7 @@ pub(crate) async fn debug_start(
     normalize_breakpoints(&mut request.breakpoints)?;
     let slot = Arc::clone(&state.active);
     let pool = Arc::clone(&state.cpp);
-    let active = state.reserve(request.session_id)?;
+    let active = state.reserve(request.session_id, input)?;
 
     tauri::async_runtime::spawn_blocking(move || {
         let result = (|| {
@@ -407,7 +414,7 @@ pub(crate) fn verify_debug_fixture(
 ) -> Result<()> {
     // Editor sessions use positive IDs. This reservation keeps diagnostics
     // from starting a second debugger while an editor owns the active slot.
-    let active = state.reserve(0)?;
+    let active = state.reserve(0, None)?;
     let result = (|| {
         let _running = active.lock_session()?;
         let (mut session, paused) = DebugSession::start(
@@ -532,6 +539,15 @@ async fn load_variables<T: Send + 'static>(
     })
     .await
     .map_err(|error| DebugError::failed(error.to_string()))?
+}
+
+#[tauri::command]
+pub(crate) fn debug_input(
+    state: tauri::State<'_, EditorDebugState>,
+    session_id: u64,
+    text: Option<String>,
+) -> Result<()> {
+    get_active(&state, session_id)?.submit_input(text)
 }
 
 #[tauri::command]
@@ -788,16 +804,26 @@ impl Transport {
 
     fn receive(
         &self,
-        deadline: Instant,
+        mut deadline: Instant,
         active: &ActiveDebug,
         phase: DebugPhase,
+    ) -> Result<String> {
+        self.receive_poll(&mut deadline, active, phase, || Ok(()))
+    }
+
+    fn receive_poll(
+        &self,
+        deadline: &mut Instant,
+        active: &ActiveDebug,
+        phase: DebugPhase,
+        mut poll: impl FnMut() -> Result<()>,
     ) -> Result<String> {
         loop {
             active.check_cancelled()?;
             if let Some(directory) = &self.directory {
                 check_output_size(directory)?;
             }
-            if Instant::now() >= deadline {
+            if Instant::now() >= *deadline {
                 return Err(DebugError::timeout(phase, phase.timeout_message()));
             }
             match self.output.recv_timeout(CANCEL_POLL) {
@@ -807,7 +833,12 @@ impl Transport {
                     }
                     return Ok(result?);
                 }
-                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Timeout) => {
+                    // Waiting for terminal input does not consume the program's execution budget.
+                    let started = Instant::now();
+                    poll()?;
+                    *deadline += started.elapsed();
+                }
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err(DebugError::failed("The debugger exited unexpectedly."))
                 }
@@ -890,12 +921,12 @@ mod tests {
 
     use super::*;
 
-    static GDB_TEST: Mutex<()> = Mutex::new(());
+    pub(super) static GDB_TEST: Mutex<()> = Mutex::new(());
 
     #[test]
     fn diagnostic_fixture_does_not_replace_an_editor_debug_session() {
         let state = EditorDebugState::default();
-        let original = state.reserve(1).unwrap();
+        let original = state.reserve(1, None).unwrap();
         let result = verify_debug_fixture(&state, EditorLanguage::Python, "", "", 1, "42");
         assert_eq!(result.unwrap_err().code, "debug_busy");
         assert!(Arc::ptr_eq(&get_active(&state, 1).unwrap(), &original));
@@ -904,8 +935,7 @@ mod tests {
     fn active() -> ActiveDebug {
         ActiveDebug {
             id: 1,
-            cancelled: AtomicBool::new(false),
-            session: Mutex::new(None),
+            ..Default::default()
         }
     }
 
@@ -1310,6 +1340,77 @@ mod tests {
                 .code,
             "invalid_request"
         );
+    }
+
+    #[test]
+    fn python_interactive_input_before_breakpoint_and_after_continue() {
+        if find_python().is_none() {
+            return;
+        }
+        let (active, prompts) = input::tests::interactive();
+        let source = "import sys\n\
+            print('started', file=sys.stderr)\n\
+            name = input('Name: ')\n\
+            print(name)\n\
+            blank = sys.stdin.readline()\n\
+            rest = sys.stdin.read()\n\
+            print(repr(blank), len(rest), sys.stdin.read() == '')\n";
+        let mut start = request(EditorLanguage::Python, source, &[4]);
+        start.stdin.clear();
+        let worker_state = Arc::clone(&active);
+        let worker = thread::spawn(move || {
+            // As in debug_start and debug_step, the session stays locked during input.
+            let _guard = worker_state.lock_session().unwrap();
+            let (mut session, paused) = start_session(start, &worker_state).unwrap();
+            assert_eq!(paused.location.line, Some(4));
+            session
+                .step(
+                    &DebugStepRequest {
+                        session_id: 1,
+                        action: DebugAction::Continue,
+                        breakpoints: vec![],
+                    },
+                    &worker_state,
+                )
+                .unwrap()
+        });
+        let initial = prompts.recv_timeout(DEBUG_TIMEOUT).unwrap();
+        assert_eq!(initial.session_id, 1);
+        assert_eq!(initial.stdout, "Name: ");
+        assert_eq!(initial.stderr.trim(), "started");
+        active.submit_input(Some("世界😀\n".into())).unwrap();
+        let next = prompts.recv_timeout(DEBUG_TIMEOUT).unwrap();
+        assert_eq!(next.stdout.trim(), "Name: 世界😀");
+        active.submit_input(Some("\n".into())).unwrap();
+        prompts.recv_timeout(DEBUG_TIMEOUT).unwrap();
+        active.submit_input(Some("a".repeat(10000) + "\n")).unwrap();
+        prompts.recv_timeout(DEBUG_TIMEOUT).unwrap();
+        active.submit_input(None).unwrap();
+        let done = worker.join().unwrap();
+        assert!(matches!(done.location.reason, DebugReason::Exited));
+        assert!(
+            done.stdout.trim().ends_with("'\\n' 10001 True"),
+            "{}",
+            done.stdout
+        );
+    }
+
+    #[test]
+    fn python_stop_interrupts_input_wait() {
+        if find_python().is_none() {
+            return;
+        }
+        let (active, prompts) = input::tests::interactive();
+        let worker_state = Arc::clone(&active);
+        let worker = thread::spawn(move || {
+            let _guard = worker_state.lock_session().unwrap();
+            let mut start = request(EditorLanguage::Python, "x = input()\nprint(x)\n", &[2]);
+            start.stdin.clear();
+            start_session(start, &worker_state).err().unwrap()
+        });
+        prompts.recv_timeout(DEBUG_TIMEOUT).unwrap();
+        stop_active(&active, None);
+        assert_eq!(worker.join().unwrap().code, "debug_cancelled");
     }
 
     #[test]

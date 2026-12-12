@@ -302,7 +302,6 @@
 }
 
 .workbench-execution {
-  --problem-detail-gutter: var(--space-md);
   display: grid;
   grid-template-rows: 32px minmax(0, 1fr);
   block-size: 100%;
@@ -356,19 +355,47 @@
   overflow-wrap: anywhere;
 }
 
-.workbench-terminal [data-stream="input"] { color: var(--workbench-accent); }
-.workbench-terminal__prompt { color: var(--workbench-accent); }
+.workbench-terminal [data-stream="command"],
+.workbench-terminal [data-stream="help"],
+.workbench-terminal [data-stream="error"],
+.workbench-terminal [data-stream="status"] {
+  display: block;
+}
+
+.workbench-terminal [data-stream="command"],
+.workbench-terminal [data-stream="input"],
+.workbench-terminal__prompt {
+  color: var(--workbench-accent);
+}
+
+.workbench-terminal [data-stream="error"],
+.workbench-terminal [data-stream="stderr"] {
+  color: var(--error-color);
+}
+
 .workbench-terminal__status,
-.workbench-terminal__error { display: block; }
-.workbench-terminal__status { color: var(--muted-color); }
-.workbench-terminal__error { color: var(--error-color); }
+.workbench-terminal [data-stream="status"],
+.workbench-terminal__editor::placeholder {
+  color: var(--muted-color);
+}
+
+.workbench-terminal__status {
+  font-size: var(--ui-font-size-caption);
+}
+
+.workbench-terminal__line {
+  display: flex;
+  align-items: baseline;
+}
+
 .workbench-terminal__editor {
-  display: inline-block;
-  min-inline-size: 1ch;
-  min-block-size: 1.5em;
-  outline: none;
-  caret-color: var(--text-color);
-  color: var(--text-color);
+  flex: 1;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
 }
 
 :is(.workbench-pane, .pane-drop-preview) {

@@ -28,7 +28,7 @@ impl Debugger {
             .args(["-I", "-B", "-u", "-X", "utf8", "debugger.py"]);
         let mut debugger = Self(Transport::spawn(command, Some(root))?);
         let location = debugger.request(
-            json!({ "breakpoints": breakpoints }),
+            json!({ "breakpoints": breakpoints, "interactive": active.interactive() }),
             active,
             DebugPhase::ProgramStop,
         )?;
@@ -75,11 +75,24 @@ impl Debugger {
         phase: DebugPhase,
     ) -> Result<T> {
         self.0.send(&message.to_string(), active)?;
-        let response = self
-            .0
-            .receive(Instant::now() + DEBUG_TIMEOUT, active, phase)?;
-        let json: Value = serde_json::from_str(&response)
-            .map_err(|error| DebugError::failed(error.to_string()))?;
+        let mut deadline = Instant::now() + DEBUG_TIMEOUT;
+        let json = loop {
+            let response = self.0.receive(deadline, active, phase)?;
+            let reply: Value = serde_json::from_str(&response)
+                .map_err(|error| DebugError::failed(error.to_string()))?;
+            if reply.get("input") != Some(&Value::Bool(true)) {
+                break reply;
+            }
+            let root =
+                self.0.directory.as_deref().ok_or_else(|| {
+                    DebugError::failed("The Python debug directory is unavailable.")
+                })?;
+            let started = Instant::now();
+            let input = active.request_input(root)?;
+            deadline += started.elapsed();
+            self.0
+                .send(&json!({ "input": input }).to_string(), active)?;
+        };
         if let Some(message) = json.get("compileError").and_then(Value::as_str) {
             return Err(DebugError::new("compile_failed", message));
         }

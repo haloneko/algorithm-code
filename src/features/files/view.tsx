@@ -55,7 +55,6 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   const [view, setView] = useState<EditorView>();
   useLayoutEffect(() => view && registerMenuEditor(documentId, view), [documentId, view]);
   const breakpoints = useRef<readonly number[]>([]);
-  const [running, setRunning] = useState(false);
   const [position, setPosition] = useState(initialPosition);
   const [readOnly] = useState(() => new Compartment());
   const [breakpointGutter] = useState(() => new Compartment());
@@ -126,26 +125,24 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     const current = filesRef.current;
     const source = editor.current?.state.doc.toString() ?? current.text;
     if (!workspace || !current.language || !source.trim()) return;
-    executionPanel.debug(tabId);
     workspace.start(debugId, { language: current.language, source,
       breakpoints: breakpoints.current, readBreakpoints: () => breakpoints.current }, "");
-  }, [debugId, executionPanel, tabId]);
+  }, [debugId]);
   const registerLaunch = debuggerWorkspace?.registerLaunch;
-  const canExecute = Boolean(isTauri() && view && !running && !debugging && files.language && files.text.trim());
+  const canExecute = Boolean(isTauri() && view && !executionPanel.running && !isDebugActive(debuggerWorkspace?.state)
+    && files.language && files.text.trim());
   useLayoutEffect(() => registerLaunch?.(debugId, {
     start: startDebug,
     disabled: !canExecute,
   }), [registerLaunch, startDebug, canExecute, debugId]);
 
-  const run = useCallback(async () => {
+  const run = useCallback(() => {
     if (!canExecute || !view || !files.language) return;
-    setRunning(true);
-    try { await executionPanel.run(tabId, files.language, view.state.doc.toString()); }
-    finally { setRunning(false); }
-  }, [canExecute, view, files.language, executionPanel, tabId]);
+    void executionPanel.run(files.language, view.state.doc.toString());
+  }, [canExecute, view, files.language, executionPanel]);
 
   useLayoutEffect(() => {
-    setEditorActions(tabId, { run: () => void run(), debug: startDebug, disabled: !canExecute });
+    setEditorActions(tabId, { run, debug: startDebug, disabled: !canExecute });
     return () => setEditorActions(tabId);
   }, [setEditorActions, tabId, run, startDebug, canExecute]);
 

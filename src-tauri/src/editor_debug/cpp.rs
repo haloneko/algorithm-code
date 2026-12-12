@@ -124,7 +124,7 @@ impl Debugger {
             // Older MinGW GDB can stall when it launches the program itself.
             let attach = format!("-target-attach {}", inferior.id());
             debugger.inferior = Some(inferior);
-            debugger.execute(&attach, Instant::now() + DEBUG_TIMEOUT, active)?;
+            debugger.execute(&attach, &mut (Instant::now() + DEBUG_TIMEOUT), active)?;
         }
         #[cfg(not(windows))]
         debugger.load_symbols(&binary, active)?;
@@ -144,7 +144,7 @@ impl Debugger {
         };
         #[cfg(not(windows))]
         let launch = "-exec-run";
-        let stopped = debugger.execute(launch, Instant::now() + DEBUG_TIMEOUT, active)?;
+        let stopped = debugger.execute(launch, &mut (Instant::now() + DEBUG_TIMEOUT), active)?;
         let location = debugger.location(stopped, at_entry, active)?;
         Ok((debugger, location))
     }
@@ -235,8 +235,8 @@ impl Debugger {
             DebugAction::StepInto => "-exec-step",
             DebugAction::StepOut => "-exec-finish",
         };
-        let execution_deadline = Instant::now() + DEBUG_TIMEOUT;
-        let mut stopped = self.execute(command, execution_deadline, active)?;
+        let mut execution_deadline = Instant::now() + DEBUG_TIMEOUT;
+        let mut stopped = self.execute(command, &mut execution_deadline, active)?;
         // A single step can enter the C++ runtime or a standard library header.
         // Step back to the nearest caller in the draft before exposing the next stop.
         while matches!(
@@ -252,7 +252,7 @@ impl Debugger {
             } else {
                 "-exec-finish"
             };
-            stopped = self.execute(command, execution_deadline, active)?;
+            stopped = self.execute(command, &mut execution_deadline, active)?;
         }
         self.location(stopped, false, active)
     }
@@ -397,7 +397,7 @@ impl Debugger {
     fn execute(
         &mut self,
         command: &str,
-        deadline: Instant,
+        deadline: &mut Instant,
         active: &ActiveDebug,
     ) -> Result<mi::Value> {
         let token = self.send(command, active)?;
@@ -407,7 +407,15 @@ impl Debugger {
             } else {
                 phase
             };
-            self.transport.receive(deadline, active, phase)
+            self.transport.receive_poll(deadline, active, phase, || {
+                #[cfg(windows)]
+                if matches!(phase, DebugPhase::ProgramStop) {
+                    if let Some(inferior) = &mut self.inferior {
+                        inferior.poll_input(active)?;
+                    }
+                }
+                Ok(())
+            })
         })
         .map_err(|error| command_error(command, error))
     }
@@ -526,7 +534,95 @@ fn is_draft_file(filename: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    use super::super::{
+        input, tests::GDB_TEST, DebugSession, DebugStartRequest, DebugStepRequest, EditorLanguage,
+    };
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires local GDB, g++ and permission to attach to the compiled draft"]
+    fn interactive_cpp_stdin_waits_across_breakpoints_and_accepts_eof() {
+        let _gdb = GDB_TEST.lock().unwrap();
+        let (active, requests) = input::tests::interactive();
+        let request = DebugStartRequest {
+            session_id: active.id,
+            language: EditorLanguage::Cpp,
+            source: concat!(
+                "#include <iostream>\n",
+                "#include <cstdio>\n",
+                "#include <windows.h>\n",
+                "int main() {\n",
+                "  int a, b, c;\n",
+                "  Sleep(220);\n",
+                "  for (DWORD t = GetTickCount(); GetTickCount() - t < 220;) {}\n",
+                "  std::printf(\"a? \"); std::scanf(\"%d\", &a);\n",
+                "  std::cout << \"b? \"; std::cin >> b;\n",
+                "  std::ios::sync_with_stdio(false);\n",
+                "  std::cout << \"c? \"; std::cin >> c;\n",
+                "  std::cout << a+b+c << std::endl;\n",
+                "  std::string tail; std::cin >> tail;\n",
+                "  if (tail.size() != 131072) return 2;\n",
+                "  if (std::cin >> c) return 1;\n",
+                "}\n"
+            )
+            .into(),
+            stdin: String::new(),
+            breakpoints: vec![9],
+        };
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let (mut session, paused) =
+                    DebugSession::start(request, &active, &Pool::default()).unwrap();
+                assert_eq!(paused.location.line, Some(9));
+                let resume = DebugStepRequest {
+                    session_id: active.id,
+                    action: DebugAction::Continue,
+                    breakpoints: vec![12],
+                };
+                // Pause with more bytes left in the line than fit in a pipe.
+                let paused = session.step(&resume, &active).unwrap();
+                assert_eq!(paused.location.line, Some(12));
+                session.step(&resume, &active).unwrap()
+            });
+            let mut prompts = vec![];
+            let long_line = format!("16 {}\n", "x".repeat(131072));
+            for line in [Some("12\n"), Some("14\n"), Some(long_line.as_str()), None] {
+                let event = requests.recv_timeout(DEBUG_TIMEOUT * 4).unwrap();
+                prompts.push(event.stdout);
+                active.submit_input(line.map(str::to_owned)).unwrap();
+            }
+            let result = worker.join().unwrap();
+            assert!(matches!(result.location.reason, DebugReason::Exited));
+            assert_eq!(result.stdout.trim(), "a? b? c? 42");
+            assert_eq!(&prompts[..3], &["a? ", "a? b? ", "a? b? c? "]);
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires local GDB, g++ and permission to attach to the compiled draft"]
+    fn interactive_cpp_stdin_can_cancel_a_pending_read() {
+        let _gdb = GDB_TEST.lock().unwrap();
+        let (active, requests) = input::tests::interactive();
+        let request = DebugStartRequest {
+            session_id: active.id,
+            language: EditorLanguage::Cpp,
+            source: "#include <cstdio>\nint main() {\n std::getchar();\n return 0;\n}\n".into(),
+            stdin: String::new(),
+            breakpoints: vec![4],
+        };
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| DebugSession::start(request, &active, &Pool::default()));
+            let waiting = requests.recv_timeout(DEBUG_TIMEOUT * 4);
+            active.cancel();
+            assert!(waiting.is_ok());
+            assert!(
+                matches!(worker.join().unwrap(), Err(error) if error.code == "debug_cancelled")
+            );
+        });
+    }
 
     #[test]
     fn execution_keeps_an_early_stop_before_the_command_reply() {

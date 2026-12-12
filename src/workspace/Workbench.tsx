@@ -2,9 +2,9 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReduce
 import { PanelHost } from "./PanelHost";
 import { EditorActionsContext, type EditorActions } from "../features/files/editorActions";
 import { EditorStatusContext, type EditorStatus } from "./editorStatus";
-import { ExecutionPanelContext, type ExecutionPanelActions } from "./executionPanelContext";
-import { ExecutionPanel, type ExecutionPanelMode } from "./ExecutionPanel";
-import { runErrorCode, startInteractiveRun, type InteractiveRunSession, type ProblemRunResult } from "../features/problem/localRun";
+import { ExecutionPanelContext } from "./executionPanelContext";
+import { ExecutionPanel } from "./ExecutionPanel";
+import { useTerminal } from "./useTerminal";
 import { SplitSeparator } from "../shared/ui/SplitSeparator";
 import { useFileSession } from "../shared/fileSession";
 import { FileTypeIcon } from "../shared/FileTypeIcon";
@@ -293,18 +293,10 @@ export function Workbench() {
   const [layout, rawDispatch] = useReducer(workspaceReducer, initialLayout);
   const [editorActions, setEditorActionsState] = useState<Record<string, EditorActions>>({});
   const [editorStatus, setEditorStatusState] = useState<Record<string, EditorStatus>>({});
-  const [execution, setExecution] = useState<{
-    open: boolean; mode: ExecutionPanelMode; run?: ProblemRunResult;
-    output: { stream: "stdout" | "stderr" | "input"; text: string }[];
-    ready: boolean; inputClosed: boolean; inputError?: string;
-    session?: InteractiveRunSession; sequence: number;
-  }>({
-    open: false, mode: "run", output: [], ready: false, inputClosed: false, sequence: 0,
-  });
+  const terminal = useTerminal();
   const [executionHeight, setExecutionHeight] = useState(260);
   const [editorAreaHeight, setEditorAreaHeight] = useState(0);
   const editorArea = useRef<HTMLDivElement>(null);
-  const runSequence = useRef(0);
   useLayoutEffect(() => {
     const area = editorArea.current;
     if (!area) return;
@@ -314,29 +306,6 @@ export function Workbench() {
     observer.observe(area);
     return () => observer.disconnect();
   }, []);
-  const executionActions = useMemo<ExecutionPanelActions>(() => ({
-    async run(_tabId, language, source) {
-      const sequence = ++runSequence.current;
-      setExecution({ open: true, mode: "run", run: { state: "running" }, output: [],
-        ready: false, inputClosed: false, sequence });
-      try {
-        const session = await startInteractiveRun(language, source, (event) => {
-          if (sequence !== runSequence.current) return;
-          if (event.type === "ready") setExecution((current) => ({ ...current, ready: true }));
-          if (event.type === "output") setExecution((current) => ({ ...current,
-            output: [...current.output, { stream: event.stream, text: event.text }] }));
-        });
-        if (sequence !== runSequence.current) { void session.stop(); return; }
-        setExecution((current) => ({ ...current, session }));
-        const result = await session.finished;
-        setExecution((current) => ({ ...current, run: result, session: undefined, ready: false }));
-      } catch (error) {
-        if (sequence === runSequence.current) setExecution((current) => ({ ...current,
-          run: { state: "failed", error: runErrorCode(error) }, ready: false }));
-      }
-    },
-    debug() { setExecution((current) => ({ ...current, open: true, mode: "debug" })); },
-  }), []);
   const [focusRegion, setFocusRegion] = useState<"page" | "sidebar">("page");
   const setEditorActions = useCallback((tabId: string, actions?: EditorActions) => {
     setEditorActionsState((current) => {
@@ -540,7 +509,7 @@ export function Workbench() {
           onLostPointerCapture={sidebarResize.stop} onKeyDown={sidebarResize.handleKeyDown} />
       )}
       <div ref={editorArea} className="workbench-editor-area"
-        data-execution-open={execution.open}
+        data-execution-open={terminal.open}
         style={{ "--execution-height": `${visibleExecutionHeight}px` } as CSSProperties}>
       {layout.root ? (
         <div ref={canvas} className="workbench-panes"
@@ -584,29 +553,14 @@ export function Workbench() {
           <PaneDropPreview destination={drag.destination} frames={frameByPane} />
         </div>
       ) : null}
-      {execution.open && <>
+      {terminal.open && <>
         <SplitSeparator className="workbench-execution-resizer" orientation="horizontal"
           label={t("resizeExecutionPanel")} controls="workbench-execution"
           value={editorAreaHeight - visibleExecutionHeight} min={120} max={Math.max(120, editorAreaHeight - 160)}
           onResize={(editorHeight) => setExecutionHeight(editorAreaHeight - editorHeight)} />
-        <div id="workbench-execution"><ExecutionPanel mode={execution.mode} run={execution.run}
-          output={execution.output} ready={execution.ready && Boolean(execution.session)} inputClosed={execution.inputClosed}
-          inputError={execution.inputError} sequence={execution.sequence}
-          onInput={async (value) => {
-            if (!execution.session) return;
-            try {
-              await execution.session.input(`${value}\n`);
-              setExecution((current) => ({ ...current, inputError: undefined,
-                output: [...current.output, { stream: "input", text: `› ${value}\n` }] }));
-            } catch (error) { setExecution((current) => ({ ...current, inputError: String(error) })); }
-          }}
-          onCloseInput={() => {
-            if (!execution.session) return;
-            void execution.session.closeInput().then(() => setExecution((current) => ({ ...current, inputClosed: true })))
-              .catch((error) => setExecution((current) => ({ ...current, inputError: String(error) })));
-          }}
-          onStop={() => { if (execution.session) void execution.session.stop(); }}
-          onClose={() => setExecution((current) => ({ ...current, open: false }))} /></div>
+        <div id="workbench-execution">
+          <ExecutionPanel terminal={terminal} editor={focusedPane && editorActions[focusedPane.active]} />
+        </div>
       </>}
       </div>
       {tabMenu && tabMenuPane?.tabs.includes(tabMenu.tabId) && (
@@ -630,11 +584,10 @@ export function Workbench() {
     </main>
   );
 
-  return workspaceProviders.reduceRight<ReactNode>((children, Provider) => (
+  const workspace = workspaceProviders.reduceRight<ReactNode>((children, Provider) => (
     <Provider activeTarget={activeTarget} openSidebar={openSidebar} revealTarget={revealTarget}>{children}</Provider>
   ), <EditorActionsContext value={setEditorActions}>
-    <EditorStatusContext value={setEditorStatus}>
-      <ExecutionPanelContext value={executionActions}>{workbench}</ExecutionPanelContext>
-    </EditorStatusContext>
+    <EditorStatusContext value={setEditorStatus}>{workbench}</EditorStatusContext>
   </EditorActionsContext>);
+  return <ExecutionPanelContext value={terminal.actions}>{workspace}</ExecutionPanelContext>;
 }
