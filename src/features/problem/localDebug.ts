@@ -60,6 +60,7 @@ interface DebugSession {
   resultMarker?: string;
   sourceLines?: number;
   waitingForInput?: boolean;
+  resuming?: boolean;
   inspecting?: boolean;
   readingVariables?: boolean;
   stopping?: boolean;
@@ -186,6 +187,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
       ...snapshot,
       frames,
       waitingForInput: false,
+      resuming: false,
       line: snapshot.line ?? frames[0]?.line ?? null,
       globalsReference: snapshot.globalsReference,
       selectedFrame: frames[0]?.id,
@@ -232,7 +234,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
       const current = active.current;
       if (current?.sessionId !== sessionId || output.sessionId !== sessionId || current.stopping
         || (current.status !== "starting" && current.status !== "running")) return;
-      replace({ ...current, ...output, status: "running", waitingForInput: true });
+      replace({ ...current, ...output, status: "running", waitingForInput: true, resuming: false });
     };
     void runCommand(sessionId, () => invoke<DebugSnapshot>("debug_start", {
       request: { sessionId, language, source, stdin: sample?.stdin ?? "", breakpoints, pythonImports: sample?.pythonImports }, onInput,
@@ -286,7 +288,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     }
     if (!canLoadDebugVariables(current) || current.readingVariables) return;
     const { sessionId } = current;
-    replace({ ...current, status: "running", line: null, error: undefined, errorDetail: undefined, errorPhase: undefined });
+    replace({ ...current, status: "running", resuming: true, line: null, error: undefined, errorDetail: undefined, errorPhase: undefined });
     void runCommand(sessionId, () => step(sessionId, action));
   }
 

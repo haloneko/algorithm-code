@@ -92,6 +92,24 @@
   font-size: 13px;
 }
 
+.variable-graph__pointers path {
+  fill: currentColor;
+  stroke: var(--graph-surface);
+  stroke-width: 3px;
+  paint-order: stroke;
+}
+
+.variable-graph__pointers rect {
+  fill: color-mix(in srgb, currentColor 15%, var(--graph-surface));
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+
+.variable-graph__pointers text {
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .variable-graph [data-vertex] circle {
   fill: color-mix(in srgb, var(--accent-color) 11%, var(--window-background));
   stroke: var(--accent-color);

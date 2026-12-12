@@ -127,8 +127,14 @@ function GraphGuide() {
       <h2>{t("helpGraph")}</h2>
       <p>{t("helpGraphIntro")}</p>
       <Example kind="graph" />
-      <p>{t("helpGraphTry")}</p>
+      <ol>
+        <li>{t("helpGraphTry")}</li>
+        <li>{t("helpGraphColor")}</li>
+        <li>{t("helpGraphPointer")}</li>
+      </ol>
       <p>{t("helpGraphView")}</p>
+      <h3>{t("helpGraphFormats")}</h3>
+      <p>{t("helpGraphPreview")}</p>
       <div className="help-graph">
         <div>
           {formats.map(([name, value, body]) => (

@@ -12,14 +12,14 @@ import { editorKeymap, shortcutFor } from "../../shared/commands";
 import { useSettings } from "../../shared/settings";
 import { codeLanguageExtensions, codeAutocomplete, syntaxDiagnostics } from "../../shared/editor/languageSupport";
 import { useFileSession } from "../../shared/fileSession";
-import { codeEditorBreakpointGutter, breakpointLines, debugLine as debugLineField,
-  setDebugLine } from "../../shared/ui/codeEditorDebug";
+import { codeEditorBreakpointGutter, breakpointLines, debugLine, showDebugLine } from "../../shared/ui/codeEditorDebug";
 import { codeSyntaxHighlighting } from "../../shared/ui/codeEditorTheme";
 import { CodeEditorSurface, codeEditorContent, codeEditorSurfaceExtensions } from "../../shared/ui/CodeEditorSurface";
 import { EditorActionsContext } from "./editorActions";
 import { editorClipboardTarget, registerMenuEditor } from "./editorMenu";
 import { EditorPathBar } from "./EditorPathBar";
 import { isDebugActive, ProblemDebugContext, type DebugSample } from "../problem/localDebug";
+import { useDelayedBusy } from "../problem/useDelayedBusy";
 import type { WorkspaceViewOptions, WorkspaceViewProps } from "../../workspace/views";
 import { workspaceTabId } from "../../workspace/layout";
 import { EditorStatusContext } from "../../workspace/editorStatus";
@@ -51,6 +51,10 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   debuggerRef.current = debuggerWorkspace;
   const debug = debuggerWorkspace?.state?.problemId === debugId ? debuggerWorkspace.state : undefined;
   const debugging = isDebugActive(debug);
+  const resuming = debug?.status === "running" && !!debug.resuming && !debug.stopping;
+  const showRunning = useDelayedBusy(resuming);
+  const keepPosition = resuming && !showRunning;
+  const pausedLine = debug?.status === "paused" && !debug.stopping ? debug.line ?? undefined : undefined;
   const editor = useRef<EditorView | null>(null);
   const mount = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<EditorView>();
@@ -79,7 +83,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
         ...(filesRef.current.language ? [codeLanguageExtensions(filesRef.current.language)] : []),
         codeSyntaxHighlighting,
         codeEditorContent(t("fileEditor")), breakpointGutter.of([]),
-        breakpointLines, debugLineField, readOnly.of([]),
+        breakpointLines, debugLine, readOnly.of([]),
         indentOnInput(), indentUnit.of("    "), bracketMatching(), closeBrackets(), codeAutocomplete,
         keymap.of([...closeBracketsKeymap, ...completionKeymap, ...editorKeymap, ...lintKeymap, indentWithTab]),
         linter((editor) => syntaxDiagnostics(editor.state, t("problemEditorSyntaxError")), { delay: 350 }),
@@ -110,12 +114,9 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   }, [debugging, readOnly]);
 
   useLayoutEffect(() => {
-    const instance = editor.current;
-    if (!instance) return;
-    const line = debug?.status === "paused" ? debug.line ?? undefined : undefined;
-    instance.dispatch({ effects: [setDebugLine.of(line),
-      ...(line && line <= instance.state.doc.lines ? [EditorView.scrollIntoView(instance.state.doc.line(line).from)] : [])] });
-  }, [debug?.line, debug?.revealKey, debug?.status]);
+    if (!view || keepPosition) return;
+    showDebugLine(view, pausedLine, debug?.sourceRevealKey !== undefined && debug.sourceRevealKey === debug.revealKey);
+  }, [view, keepPosition, pausedLine, debug?.sourceRevealKey, debug?.revealKey]);
 
   useEffect(() => {
     debuggerRef.current?.release(debugId);

@@ -4,7 +4,7 @@ import { useClipboardMenu } from "../shared/ClipboardMenu";
 import { Icon } from "../shared/Icon";
 import { ScrollArea } from "../shared/ui/ScrollArea";
 import type { EditorActions } from "../features/files/editorActions";
-import { sessionStatus } from "../features/problem/debugLabels";
+import { useDebugFeedback } from "../features/problem/useDebugFeedback";
 import { canLoadDebugVariables, isDebugActive, ProblemDebugContext } from "../features/problem/localDebug";
 import { runErrorCode } from "../features/problem/localRun";
 import { terminalClipboardTarget } from "./terminalClipboard";
@@ -28,11 +28,16 @@ export function ExecutionPanel({ terminal, editor }: Props) {
   const stdin = program ? program.ready && program.session && !program.inputClosed
     : debug?.waitingForInput && !debug.stopping;
   const mode = stdin ? "input" : !active || paused ? "command" : "busy";
+  const { holdPause, text } = useDebugFeedback(debug);
+  // A short step keeps the same input, selection and scroll position. Commands
+  // and pending pastes still follow the debugger's real state.
+  const promptMode = holdPause ? "command" : mode;
   const input = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
+  const focusRequest = useRef<number>(undefined);
   const recall = useRef<{ index: number; draft: string } | null>(null);
-  const [paste, setPaste] = useState<string>();
+  const [paste, setPaste] = useState<{ text: string; start: number; end: number }>();
   const pending = useRef<(ReturnType<typeof terminalPaste> & { inputOnly?: boolean }) | null>(null);
   const clipboard = useClipboardMenu(() => input.current ?? panel.current, (origin) =>
     viewport.current ? terminalClipboardTarget(origin, viewport.current, input.current, (text) => {
@@ -41,12 +46,19 @@ export function ExecutionPanel({ terminal, editor }: Props) {
 
   useLayoutEffect(() => {
     recall.current = null;
-    (input.current ?? panel.current)?.focus({ preventScroll: true });
-  }, [mode, terminal.focus]);
+    const requested = focusRequest.current !== terminal.focus;
+    focusRequest.current = terminal.focus;
+    // Removing a focused input leaves focus on the body. Preserve keyboard
+    // control of the terminal in that case, but don't steal it from other panes.
+    const focused = document.activeElement;
+    if (requested || promptMode === "input" || focused === panel.current || focused === document.body) {
+      (input.current ?? panel.current)?.focus({ preventScroll: true });
+    }
+  }, [promptMode, terminal.focus]);
 
   useLayoutEffect(() => {
     if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
-  }, [output, mode, terminal.focus]);
+  }, [output, promptMode, terminal.focus]);
 
   function stop() {
     if (program) terminal.stop();
@@ -95,19 +107,21 @@ export function ExecutionPanel({ terminal, editor }: Props) {
   }
 
   function previewPaste(text: string) {
+    const field = input.current;
     const multiline = multilineText(text);
-    if (!multiline) return false;
-    setPaste(multiline);
+    if (!multiline || !field || field.readOnly) return false;
+    // The modal can reset the selection when it returns focus to the input.
+    setPaste({ text: multiline, start: field.selectionStart ?? field.value.length, end: field.selectionEnd ?? field.value.length });
     return true;
   }
 
   function handlePaste(event: ClipboardEvent<HTMLInputElement>) {
-    if (previewPaste(event.clipboardData.getData("text/plain"))) event.preventDefault();
+    if (event.currentTarget.readOnly || previewPaste(event.clipboardData.getData("text/plain"))) event.preventDefault();
   }
 
   function applyPaste({ lines, draft, caret }: ReturnType<typeof terminalPaste>) {
     const field = input.current;
-    if (!field) return;
+    if (!field || field.readOnly) return;
     recall.current = null;
     if (stdin && lines) {
       // Each debug input request gets a fresh field, possibly after a breakpoint.
@@ -119,6 +133,7 @@ export function ExecutionPanel({ terminal, editor }: Props) {
         const result = execute(lines.slice(0, end));
         lines = lines.slice(end);
         if (result === "resume") {
+          field.value = "";
           if (lines || draft) pending.current = { lines, draft, caret };
           return;
         }
@@ -158,6 +173,10 @@ export function ExecutionPanel({ terminal, editor }: Props) {
   function handleKey(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing) return;
     const field = event.currentTarget;
+    if (field.readOnly) {
+      if (event.key === "Enter") event.preventDefault();
+      return;
+    }
     if (stdin && event.ctrlKey && event.key.toLowerCase() === "d") {
       event.preventDefault();
       void sendInput(null);
@@ -183,7 +202,7 @@ export function ExecutionPanel({ terminal, editor }: Props) {
   }
 
   const status = program ? t(stdin ? "executionInput" : "problemRunRunning")
-    : debugging && debug ? sessionStatus(debug) : undefined;
+    : debugging ? text : undefined;
 
   return <section className="workbench-execution" aria-label={t("executionPanel")}
     ref={panel} tabIndex={-1} onKeyDown={interrupt}>
@@ -205,20 +224,23 @@ export function ExecutionPanel({ terminal, editor }: Props) {
       onClick={() => { if (window.getSelection()?.isCollapsed) input.current?.focus(); }}>
       <pre data-selectable>
         {output.map(({ stream, text }, index) => <span key={index} data-stream={stream}>{text}</span>)}
-        {mode !== "busy" && <span className="workbench-terminal__line">
-          <span className="workbench-terminal__prompt" aria-hidden="true">{stdin ? "stdin" : paused ? "debug" : ""}› </span>
-          <input key={mode} ref={input} className="workbench-terminal__editor" spellCheck={false}
+        {promptMode !== "busy" && <span className="workbench-terminal__line">
+          <span className="workbench-terminal__prompt" aria-hidden="true">{stdin ? "stdin" : paused || holdPause ? "debug" : ""}› </span>
+          <input key={promptMode} ref={input} readOnly={mode === "busy"} className="workbench-terminal__editor" spellCheck={false}
             autoComplete="off" autoCapitalize="off" aria-label={t(stdin ? "executionInput" : "terminalCommand")}
-            placeholder={t(stdin ? "terminalSend" : paused ? "terminalPausedHint" : "terminalHint")}
+            placeholder={t(stdin ? "terminalSend" : paused || holdPause ? "terminalPausedHint" : "terminalHint")}
             onKeyDown={handleKey} onPaste={handlePaste} />
         </span>}
       </pre>
     </ScrollArea>
     {clipboard.menu}
-    {paste && <TerminalPasteDialog text={paste} onCancel={() => setPaste(undefined)}
+    {paste && <TerminalPasteDialog text={paste.text} onCancel={() => setPaste(undefined)}
       onChoose={(multiline) => {
         setPaste(undefined);
-        if (input.current) applyPaste(terminalPaste(paste, multiline, input.current));
+        const field = input.current;
+        if (!field || field.readOnly) return;
+        field.setSelectionRange(paste.start, paste.end);
+        applyPaste(terminalPaste(paste.text, multiline, field));
       }} />}
   </section>;
 }

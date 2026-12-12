@@ -1,0 +1,156 @@
+.variable-graph.workbench-page {
+  container: graph / inline-size;
+}
+
+.graph-stage {
+  display: flex;
+  position: relative;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+.graph-stage > .variable-graph__body { flex: 1; }
+.graph-stage .variable-graph__message button { cursor: pointer; }
+
+.graph-refresh {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-start: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--workbench-border);
+  border-radius: 5px;
+  background: var(--graph-surface);
+  color: var(--muted-color);
+  font-size: var(--ui-font-size-caption);
+  pointer-events: none;
+}
+
+/* Short steps temporarily lock these controls. Don't flash the disabled state. */
+.variable-graph .ui-select:disabled { transition: opacity 0s 200ms; }
+
+.graph-snapshot,
+.graph-settings code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-settings-toggle.ui-icon-button {
+  display: inline-flex;
+  gap: 5px;
+  inline-size: auto;
+  padding-inline: 6px;
+  font: inherit;
+}
+
+.graph-settings-toggle[aria-expanded="true"] {
+  background: var(--navigation-selected);
+  color: var(--accent-color);
+}
+
+.graph-settings {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  flex: none;
+  inline-size: min(288px, 100%);
+  border-inline-start: 1px solid var(--workbench-border);
+  background: var(--sidebar-background);
+  color: var(--text-color);
+  font-size: var(--ui-font-size-small);
+}
+
+.graph-settings__heading,
+.graph-settings__row,
+.graph-pointer,
+.graph-settings__colors label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.graph-settings__heading {
+  padding: 7px 8px 7px 14px;
+  border-block-end: 1px solid var(--workbench-border);
+}
+
+.graph-settings__reset {
+  margin-inline-start: auto;
+  padding: 5px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent-color);
+  font: inherit;
+  cursor: pointer;
+}
+
+.graph-settings__group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 14px;
+}
+
+.graph-settings__group + .graph-settings__group { border-block-start: 1px solid var(--workbench-border); }
+.graph-settings__row { justify-content: space-between; }
+.graph-settings__row strong { flex: none; }
+.graph-settings__row :last-child,
+.graph-settings p {
+  font-size: var(--ui-font-size-caption);
+  line-height: 1.5;
+  color: var(--muted-color);
+}
+
+.graph-settings code { font-family: var(--editor-font-family); }
+.graph-settings .ui-select { inline-size: 100%; block-size: 32px; color: var(--text-color); }
+.graph-settings .ui-select + .graph-settings__row { margin-block-start: 6px; }
+.graph-settings input:focus-visible { box-shadow: 0 0 0 2px var(--accent-color); }
+.graph-settings input[type="range"] {
+  inline-size: 100%;
+  accent-color: var(--accent-color);
+  cursor: pointer;
+}
+
+.graph-pointer code { flex: 1; }
+.graph-pointer span[data-missing] { color: var(--warning-color); }
+.graph-pointer > span { font-size: var(--ui-font-size-caption); }
+.graph-settings__colors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(105px, 100%), 1fr));
+  gap: 8px;
+}
+
+.graph-settings__colors label { cursor: pointer; }
+.graph-swatch {
+  flex: none;
+  padding: 0;
+  inline-size: 20px;
+  block-size: 20px;
+  border: 1px solid var(--control-border);
+  background: transparent;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.graph-swatch::-webkit-color-swatch-wrapper { padding: 2px; }
+.graph-swatch::-webkit-color-swatch { border: none; border-radius: 3px; }
+
+@container graph (max-width: 600px) {
+  .graph-settings {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: 1;
+    box-shadow: -5px 0 16px #0001;
+  }
+}
+
+@container graph (max-width: 420px) {
+  .graph-settings-toggle > span:last-child,
+  .variable-graph header > span:first-child,
+  .variable-graph header > .app-icon { display: none; }
+}
