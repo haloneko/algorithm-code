@@ -1,5 +1,6 @@
 .workbench {
   --workspace-rail-width: 52px;
+  --pane-tabs-height: 38px;
   --workspace-motion: 180ms cubic-bezier(0.2, 0.75, 0.25, 1);
   display: grid;
   grid-template-columns: var(--workspace-rail-width) var(--sidebar-width) minmax(0, 1fr);
@@ -251,7 +252,6 @@
 }
 
 .workbench-panes {
-  --pane-tabs-height: 38px;
   grid-row: 1;
   position: relative;
   min-block-size: 0;
