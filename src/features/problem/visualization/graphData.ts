@@ -12,6 +12,10 @@ export class GraphDataError extends Error {
   }
 }
 
+export function isGraphContainer({ reference, type }: DebugVariable) {
+  return reference != null || type === "list" || type === "tuple";
+}
+
 function scalar({ value, reference }: DebugVariable, vertex = false) {
   if (reference != null) throw new GraphDataError("invalid");
   const text = value.trim();
@@ -42,7 +46,7 @@ export async function loadGraph(
   loadChildren: (reference: number) => Promise<readonly DebugVariable[]>,
   signal: AbortSignal,
 ): Promise<GraphData> {
-  async function children({ reference, type, value }: DebugVariable, edgeRow = false) {
+  async function children({ reference, type, value }: DebugVariable, allowPair = false) {
     signal.throwIfAborted();
     if (reference == null) {
       // Python's inspector doesn't allocate references for empty containers.
@@ -53,8 +57,8 @@ export async function loadGraph(
     const items = await loadChildren(reference);
     signal.throwIfAborted();
     if (items.some(({ name }) => name === "…" || name === "...")) throw new GraphDataError("truncated");
-    // GDB exposes vector<pair<int, int>> entries by member name rather than index.
-    if (edgeRow && /^(?:const )?std::pair</.test(type) && items.length === 2 &&
+    // GDB exposes std::pair by member name for both edges and weighted neighbors.
+    if (allowPair && /^(?:const )?std::pair</.test(type) && items.length === 2 &&
         items[0].name === "first" && items[1].name === "second") return items;
     if (items.some(({ name }, i) => name !== `[${i}]`)) throw new GraphDataError("invalid");
     return items;
@@ -64,6 +68,7 @@ export async function loadGraph(
   if (!rows.length) throw new GraphDataError("empty");
   const edges: GraphEdge[] = [];
   const vertices = new Set<number>();
+  let hasWeightedNeighbors = false;
   // The debugger services one reference at a time. Don't enqueue the remaining rows after cancellation.
   for (const [i, row] of rows.entries()) {
     const cells = await children(row, format === "edges");
@@ -75,9 +80,18 @@ export async function loadGraph(
       }
     } else if (format === "list") {
       for (const cell of cells) {
-        const to = scalar(cell, true);
+        let neighbor = cell;
+        let weight = 1;
+        if (isGraphContainer(cell)) {
+          const pair = await children(cell, true);
+          if (pair.length !== 2) throw new GraphDataError("invalid");
+          neighbor = pair[0];
+          weight = scalar(pair[1]);
+          hasWeightedNeighbors = true;
+        }
+        const to = scalar(neighbor, true);
         if (to >= rows.length) throw new GraphDataError("invalid");
-        edges.push({ from: i, to, weight: 1 });
+        edges.push({ from: i, to, weight });
       }
     } else {
       if (cells.length !== 2 && cells.length !== 3) throw new GraphDataError("invalid");
@@ -92,6 +106,6 @@ export async function loadGraph(
     nodes: format === "edges" ? [...vertices].sort((a, b) => a - b) : [...rows.keys()],
     edges: directed ? edges : edges.filter(({ from, to }) => from <= to),
     directed,
-    weighted: edges.some(({ weight }) => weight !== 1),
+    weighted: hasWeightedNeighbors || edges.some(({ weight }) => weight !== 1),
   };
 }

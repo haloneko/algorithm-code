@@ -9,6 +9,7 @@ import { ScrollArea } from "../../shared/ui/ScrollArea";
 import "../../shared/ui/floating-surface.css";
 import { openWorkspaceTarget } from "../../workspace/navigation";
 import { canLoadDebugVariables, debugVariableScope, type DebugVariable, type LocalDebug } from "./localDebug";
+import { isGraphContainer } from "./visualization/graphData";
 import { graphFormats, graphWorkspaceTarget, type GraphTarget } from "./visualization/graphTarget";
 import "./problem-debug-variables.css";
 
@@ -161,7 +162,7 @@ function VariableRow({ variable, context }: { variable: DebugVariable; context: 
   const visible = reference != null && expanded;
   const canToggle = reference != null && context.canInspect;
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const canPlot = context.canInspect && (reference != null || type === "list" || type === "tuple");
+  const canPlot = context.canInspect && isGraphContainer(variable);
   const openMenu = useEffectEvent((anchor: HTMLElement, x: number, y: number) => {
     context.openMenu({ target: context.target, anchor, x, y });
   });

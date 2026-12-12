@@ -5,15 +5,16 @@ import { GraphDataError, loadGraph } from "../src/features/problem/visualization
 function inspector(rows) {
   const variable = { name: "graph", type: "list", value: "[[…], …]", reference: 1 };
   const refs = new Map();
-  refs.set(1, rows.map((row, i) => {
+  let nextReference = 2;
+  function entry(value, i, type = "list") {
     const name = `[${i}]`;
-    if (!row.length) return { name, type: "list", value: "[]" };
-    const reference = i + 2;
-    refs.set(reference, row.map((value, j) => ({
-      name: `[${j}]`, type: "int", value: String(value),
-    })));
-    return { name, type: "list", value: "[…]", reference };
-  }));
+    if (!Array.isArray(value)) return { name, type: "int", value: String(value) };
+    if (!value.length) return { name, type, value: type === "list" ? "[]" : "()" };
+    const reference = nextReference++;
+    refs.set(reference, value.map((item, j) => entry(item, j, "tuple")));
+    return { name, type, value: "…", reference };
+  }
+  refs.set(1, rows.map((row, i) => entry(row, i)));
   const controller = new AbortController();
   return {
     refs, controller,
@@ -49,6 +50,38 @@ test("Adjacency lists support empty rows, repeated edges and aliased children", 
   assert.equal((await load("list")).directed, true);
 });
 
+test("Weighted adjacency lists read (neighbor, weight) tuples and distinguish reverse weights", async () => {
+  const { load } = inspector([[[1, 1]], [[2, 3]], [[1, 5]]]);
+  assert.deepEqual(await load("list"), {
+    nodes: [0, 1, 2], directed: true, weighted: true,
+    edges: [{ from: 0, to: 1, weight: 1 }, { from: 1, to: 2, weight: 3 }, { from: 2, to: 1, weight: 5 }],
+  });
+});
+
+test("Weighted neighbors coexist with plain IDs and preserve zero, negative and unit weights", async () => {
+  const { load } = inspector([[1, [1, 0], [0, -2.5]], [[0, 0], 0], []]);
+  assert.deepEqual(await load("list"), {
+    nodes: [0, 1, 2], directed: false, weighted: true,
+    edges: [{ from: 0, to: 1, weight: 1 }, { from: 0, to: 1, weight: 0 }, { from: 0, to: 0, weight: -2.5 }],
+  });
+  assert.equal((await inspector([[[0, 1]]]).load("list")).weighted, true);
+});
+
+test("Weighted neighbors accept C++ pairs but reject malformed or truncated pairs", async () => {
+  const { refs, load } = inspector([[[0, 5]]]);
+  const pair = refs.get(2)[0];
+  pair.type = "std::pair<int, int>";
+  const members = refs.get(pair.reference);
+  members[0].name = "first";
+  members[1].name = "second";
+  assert.deepEqual((await load("list")).edges, [{ from: 0, to: 0, weight: 5 }]);
+  members.push({ name: "…", value: "", type: "" });
+  await assert.rejects(load("list"), { code: "truncated" });
+  for (const invalid of [[], [0], [0, 1, 2], [1, 3], [-1, 4], [0.5, 1], [0, "nan"]]) {
+    await assert.rejects(inspector([[invalid]]).load("list"), { code: "invalid" });
+  }
+});
+
 test("Edge lists retain actual vertex numbers and optional weights", async () => {
   assert.deepEqual(await inspector([[17, 3], [0, 17, -4]]).load("edges"), {
     nodes: [0, 3, 17], directed: true, weighted: true,
@@ -56,7 +89,7 @@ test("Edge lists retain actual vertex numbers and optional weights", async () =>
   });
 });
 
-test("Only edge list rows may use C++ std::pair member names", async () => {
+test("C++ std::pair is a valid edge row but cannot replace an entire adjacency row", async () => {
   const { refs, load } = inspector([[0, 1], [1, 0]]);
   refs.get(1)[0].type = "std::pair<int, int>";
   refs.get(2)[0].name = "first";
