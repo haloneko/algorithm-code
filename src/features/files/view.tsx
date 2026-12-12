@@ -16,6 +16,7 @@ import { CodeEditorSurface, codeEditorContent, codeEditorDefaultKeymap,
   codeEditorSurfaceExtensions } from "../../shared/ui/CodeEditorSurface";
 import { EditorActionsContext } from "./editorActions";
 import { registerMenuEditor } from "./editorMenu";
+import { EditorPathBar } from "./EditorPathBar";
 import { isDebugActive, ProblemDebugContext } from "../problem/localDebug";
 import type { WorkspaceViewOptions, WorkspaceViewProps } from "../../workspace/views";
 import { workspaceTabId } from "../../workspace/layout";
@@ -139,6 +140,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   }, [setEditorActions, tabId, run, startDebug, canExecute]);
 
   return <section className="file-editor-view workbench-page" aria-label={t("fileEditor")}>
+    <EditorPathBar path={files.path} name={files.name} folderPath={files.folder?.path} />
     <div className="file-editor-view__editor"><CodeEditorSurface mount={mount} editor={view} /></div>
   </section>;
 }
