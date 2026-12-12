@@ -147,6 +147,12 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             .window(MAIN_WINDOW)
             .permission("core:window:allow-destroy"),
     )?;
+    #[cfg(desktop)]
+    app.add_capability(
+        CapabilityBuilder::new("paste-text")
+            .window(MAIN_WINDOW)
+            .permission("clipboard-manager:allow-read-text"),
+    )?;
     let main_window = build_window(
         app.handle(),
         MAIN_WINDOW,

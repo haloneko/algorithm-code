@@ -1,11 +1,13 @@
 import { useContext, useEffectEvent, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { t } from "../i18n";
+import { useClipboardMenu } from "../shared/ClipboardMenu";
 import { Icon } from "../shared/Icon";
 import { ScrollArea } from "../shared/ui/ScrollArea";
 import type { EditorActions } from "../features/files/editorActions";
 import { actionLabels, sessionStatus } from "../features/problem/debugLabels";
 import { canLoadDebugVariables, isDebugActive, ProblemDebugContext } from "../features/problem/localDebug";
 import { runErrorCode } from "../features/problem/localRun";
+import { terminalClipboardTarget } from "./terminalClipboard";
 import { commands, terminalCommand } from "./terminalCommands";
 import { multilineText, terminalPaste } from "./terminalPaste";
 import { TerminalPasteDialog } from "./TerminalPasteDialog";
@@ -31,6 +33,10 @@ export function ExecutionPanel({ terminal, editor }: Props) {
   const recall = useRef<{ index: number; draft: string } | null>(null);
   const [paste, setPaste] = useState<string>();
   const pending = useRef<(ReturnType<typeof terminalPaste> & { inputOnly?: boolean }) | null>(null);
+  const clipboard = useClipboardMenu(() => input.current ?? panel.current, (origin) =>
+    viewport.current ? terminalClipboardTarget(origin, viewport.current, input.current, (text) => {
+      if (!previewPaste(text) && input.current) applyPaste(terminalPaste(text, false, input.current));
+    }) : undefined, viewport);
 
   useLayoutEffect(() => {
     recall.current = null;
@@ -88,11 +94,15 @@ export function ExecutionPanel({ terminal, editor }: Props) {
     return "resume";
   }
 
+  function previewPaste(text: string) {
+    const multiline = multilineText(text);
+    if (!multiline) return false;
+    setPaste(multiline);
+    return true;
+  }
+
   function handlePaste(event: ClipboardEvent<HTMLInputElement>) {
-    const text = multilineText(event.clipboardData.getData("text/plain"));
-    if (!text) return;
-    event.preventDefault();
-    setPaste(text);
+    if (previewPaste(event.clipboardData.getData("text/plain"))) event.preventDefault();
   }
 
   function applyPaste({ lines, draft, caret }: ReturnType<typeof terminalPaste>) {
@@ -190,6 +200,8 @@ export function ExecutionPanel({ terminal, editor }: Props) {
         title={t("close")} onClick={terminal.close}><Icon name="close" size={14} /></button>
     </div>
     <ScrollArea className="workbench-terminal" viewportRef={viewport} orientation="vertical"
+      onContextMenu={clipboard.onContextMenu}
+      onMouseDown={(event) => { if (event.button === 2) event.preventDefault(); }}
       onClick={() => { if (window.getSelection()?.isCollapsed) input.current?.focus(); }}>
       <pre data-selectable>
         {output.map(({ stream, text }, index) => <span key={index} data-stream={stream}>{text}</span>)}
@@ -202,6 +214,7 @@ export function ExecutionPanel({ terminal, editor }: Props) {
         </span>}
       </pre>
     </ScrollArea>
+    {clipboard.menu}
     {paste && <TerminalPasteDialog text={paste} onCancel={() => setPaste(undefined)}
       onChoose={(multiline) => {
         setPaste(undefined);

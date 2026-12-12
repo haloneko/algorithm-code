@@ -7,6 +7,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
+import { useClipboardMenu } from "../../shared/ClipboardMenu";
 import { editorKeymap, shortcutFor } from "../../shared/commands";
 import { useSettings } from "../../shared/settings";
 import { codeLanguageExtensions, codeAutocomplete, syntaxDiagnostics } from "../../shared/editor/languageSupport";
@@ -16,7 +17,7 @@ import { codeEditorBreakpointGutter, breakpointLines, debugLine as debugLineFiel
 import { codeSyntaxHighlighting } from "../../shared/ui/codeEditorTheme";
 import { CodeEditorSurface, codeEditorContent, codeEditorSurfaceExtensions } from "../../shared/ui/CodeEditorSurface";
 import { EditorActionsContext } from "./editorActions";
-import { registerMenuEditor } from "./editorMenu";
+import { editorClipboardTarget, registerMenuEditor } from "./editorMenu";
 import { EditorPathBar } from "./EditorPathBar";
 import { isDebugActive, ProblemDebugContext } from "../problem/localDebug";
 import type { WorkspaceViewOptions, WorkspaceViewProps } from "../../workspace/views";
@@ -54,6 +55,8 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   const mount = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<EditorView>();
   useLayoutEffect(() => view && registerMenuEditor(documentId, view), [documentId, view]);
+  const clipboard = useClipboardMenu(() => view?.contentDOM ?? null, (origin) =>
+    origin instanceof Node && view?.contentDOM.contains(origin) ? editorClipboardTarget(documentId) : undefined);
   const breakpoints = useRef<readonly number[]>([]);
   const [position, setPosition] = useState(initialPosition);
   const [readOnly] = useState(() => new Compartment());
@@ -103,7 +106,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
 
   useLayoutEffect(() => {
     editor.current?.dispatch({ effects: readOnly.reconfigure(debugging
-      ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) });
+      ? [EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ tabindex: "0" })] : []) });
   }, [debugging, readOnly]);
 
   useLayoutEffect(() => {
@@ -148,6 +151,17 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
 
   return <section className="file-editor-view workbench-page" aria-label={t("fileEditor")}>
     <EditorPathBar path={files.path} name={files.name} folderPath={files.folder?.path} />
-    <div className="file-editor-view__editor"><CodeEditorSurface mount={mount} editor={view} /></div>
+    <div className="file-editor-view__editor" onContextMenu={clipboard.onContextMenu}
+      onMouseDown={(event) => {
+        if (event.button !== 2 || !(event.target instanceof Node) || !view?.contentDOM.contains(event.target)) return;
+        event.preventDefault();
+        const { ranges, main } = view.state.selection;
+        if (ranges.length !== 1 || !main.empty) return;
+        const pos = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+        view.dispatch({ selection: { anchor: pos } });
+      }}>
+      <CodeEditorSurface mount={mount} editor={view} />
+    </div>
+    {clipboard.menu}
   </section>;
 }

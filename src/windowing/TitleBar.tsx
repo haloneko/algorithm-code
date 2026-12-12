@@ -6,7 +6,8 @@ import appIcon from "../../src-tauri/app-icon.svg?no-inline";
 import { locale, t } from "../i18n";
 import { workspaceView as helpView } from "../features/help/view";
 import { workspaceView as aboutView } from "../features/settings/about/view";
-import { menuEditor, runEditorMenuCommand, type EditorMenuCommand } from "../features/files/editorMenu";
+import { editorClipboardTarget, menuEditor, runEditorMenuCommand, type EditorMenuCommand } from "../features/files/editorMenu";
+import { clipboardCommands, focusedClipboardTarget, type ClipboardTarget } from "../shared/ClipboardMenu";
 import { Icon } from "../shared/Icon";
 import { commands, type CommandHandlers } from "../shared/commands";
 import { registerWindowShortcuts } from "../shared/keybindings";
@@ -18,7 +19,6 @@ import { openTerminal, openWorkspaceTarget, useCloseActiveFile } from "../worksp
 const desktopWindow = isTauri() ? getCurrentWindow() : undefined;
 const topMenus = ["menu.file", "menu.edit", "menu.selection", "menu.help"] as const;
 type TopMenu = typeof topMenus[number];
-const editItems: EditorMenuCommand[] = ["undo", "redo", "cut", "copy", "paste", "find", "replace"];
 const selectionItems: EditorMenuCommand[] = [
   "selectAll", "selectLine", "expandSelection",
   "cursorAbove", "cursorBelow", "columnSelectUp", "columnSelectDown", "cursorsAtLineEnds", "undoSelection",
@@ -34,7 +34,9 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
   const files = useFileSession();
   const closeActiveFile = useCloseActiveFile();
   const menuButtons = useRef<Partial<Record<TopMenu, HTMLButtonElement>>>({});
-  const [openMenu, setOpenMenu] = useState<{ id: TopMenu; x: number; y: number; anchor: HTMLElement } | null>(null);
+  const [openMenu, setOpenMenu] = useState<{
+    id: TopMenu; x: number; y: number; anchor: HTMLElement; clipboard?: ClipboardTarget;
+  } | null>(null);
   const activeEditor = menuEditor(files.activeId);
   const [maximized, setMaximized] = useState(false);
   const [actionState, setActionState] = useState<"idle" | "loading" | "error">("idle");
@@ -67,19 +69,20 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
 
   function editorMenuItems(items: EditorMenuCommand[]): MenuEntry[] {
     return items.map((command) => {
-      const disabled = !activeEditor || ((command === "undo" || command === "redo" || command === "cut" || command === "paste") && activeEditor.state.readOnly)
+      const disabled = !activeEditor || ((command === "undo" || command === "redo") && activeEditor.state.readOnly)
         || command === "undo" && undoDepth(activeEditor.state) === 0
         || command === "redo" && redoDepth(activeEditor.state) === 0
-        || (command === "cut" || command === "cursorsAtLineEnds") && activeEditor.state.selection.ranges.every((range) => range.empty);
-      return { command: `editor.${command}`, separated: ["cut", "find", "cursorAbove", "selectNextOccurrence"].includes(command),
-        run: disabled ? undefined : () => { void runEditorMenuCommand(files.activeId, command); } };
+        || command === "cursorsAtLineEnds" && activeEditor.state.selection.ranges.every((range) => range.empty);
+      return { command: `editor.${command}`, separated: ["find", "cursorAbove", "selectNextOccurrence"].includes(command),
+        run: disabled ? undefined : () => runEditorMenuCommand(files.activeId, command) };
     });
   }
 
   function toggleMenu(event: MouseEvent<HTMLButtonElement>, id: TopMenu) {
     const anchor = event.currentTarget;
     const { left, bottom } = anchor.getBoundingClientRect();
-    setOpenMenu((current) => current?.id === id ? null : { id, x: left, y: bottom, anchor });
+    const clipboard = id === "menu.edit" ? focusedClipboardTarget() : undefined;
+    setOpenMenu((current) => current?.id === id ? null : { id, x: left, y: bottom, anchor, clipboard });
   }
 
   function menuEntries(id: TopMenu): MenuEntry[] {
@@ -90,7 +93,11 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
         { command: "file.closeFolder", run: files.folder && !files.busy ? files.closeFolder : undefined },
         { command: "window.openTerminal", separated: true, run: openTerminal },
       ];
-      case "menu.edit": return editorMenuItems(editItems);
+      case "menu.edit": return [
+        ...editorMenuItems(["undo", "redo"]),
+        ...commandEntries(clipboardCommands(openMenu?.clipboard ?? editorClipboardTarget(files.activeId)), "editor.cut"),
+        ...editorMenuItems(["find", "replace"]),
+      ];
       case "menu.selection": return editorMenuItems(selectionItems);
       case "menu.help": return [
         ...Object.values(helpView.variants).map(({ title, params }) => ({
@@ -164,6 +171,7 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
           return (
             <button key={id} ref={(button) => { menuButtons.current[id] = button ?? undefined; }}
               type="button" role="menuitem" aria-haspopup="menu" aria-expanded={openMenu?.id === id}
+              onMouseDown={(event) => { if (id === "menu.edit") event.preventDefault(); }}
               aria-keyshortcuts={defaultKey} onClick={(event) => toggleMenu(event, id)}>
               {t(titleKey)}
               {locale.startsWith("zh") && <span aria-hidden="true">({defaultKey.slice(-1)})</span>}
