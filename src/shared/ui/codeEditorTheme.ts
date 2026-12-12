@@ -30,6 +30,8 @@ export const codeEditorTheme = EditorView.theme({
     border: "0",
   },
   ".cm-activeLineGutter, .cm-activeLine": { backgroundColor: "var(--editor-active-line-background)" },
+  ".cm-lineNumbers .cm-activeLineGutter": { color: "var(--editor-active-line-number)", fontWeight: "600" },
+  ".cm-indentGuide": { backgroundColor: "var(--editor-indent-guide)" },
   ".cm-selectionLayer .cm-selectionBackground": { display: "none" },
   ".cm-selectionBackground": { backgroundColor: "var(--editor-selection-background)" },
   "&.cm-editor.cm-focused .code-editor-selection .cm-selectionBackground": {

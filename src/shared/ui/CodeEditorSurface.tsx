@@ -3,6 +3,7 @@ import {
   drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, layer, lineNumbers, RectangleMarker,
 } from "@codemirror/view";
 import type { ReactNode, RefObject } from "react";
+import { codeEditorIndentGuides } from "./codeEditorIndentGuides";
 import { CodeEditorScrollbars } from "./CodeEditorScrollbars";
 import { codeEditorSearch } from "./codeEditorSearch";
 import { codeEditorTheme } from "./codeEditorTheme";
@@ -34,7 +35,7 @@ const fullHeightSelection = layer({
 
 export const codeEditorSurfaceExtensions = [
   EditorView.cspNonce.of(document.head.querySelector<HTMLMetaElement>('meta[name="csp-style-nonce"]')?.nonce ?? ""),
-  lineNumbers(), highlightActiveLine(), highlightActiveLineGutter(), drawSelection(), fullHeightSelection,
+  lineNumbers(), highlightActiveLine(), highlightActiveLineGutter(), drawSelection(), fullHeightSelection, codeEditorIndentGuides,
   history(), codeEditorTheme, codeEditorSearch,
 ];
 
