@@ -1,4 +1,5 @@
 import bdb
+import io
 import json
 import os
 import sys
@@ -37,6 +38,37 @@ def redirect_program_streams():
     sys.stdout = open(1, "w", encoding="utf-8", errors="backslashreplace", buffering=1, closefd=False)
     sys.stderr = open(2, "w", encoding="utf-8", errors="backslashreplace", buffering=1, closefd=False)
     return commands, responses
+
+
+class ProgramInput(io.RawIOBase):
+    """Request input only when the draft reads beyond its buffered bytes."""
+
+    def __init__(self, commands, responses):
+        self.commands = commands
+        self.responses = responses
+        self.pending = memoryview(b"")
+        self.eof = False
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        if self.eof or not buffer:
+            return 0
+        if not self.pending:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            self.responses.write('{"input":true}\n')
+            reply = self.commands.readline()
+            text = json.loads(reply)["input"] if reply else None
+            if text is None:
+                self.eof = True
+                return 0
+            self.pending = memoryview(text.encode("utf-8"))
+        size = min(len(buffer), len(self.pending))
+        buffer[:size] = self.pending[:size]
+        self.pending = self.pending[size:]
+        return size
 
 
 def is_class(kind):
@@ -326,8 +358,12 @@ def main():
     startup = commands.readline()
     if not startup:
         return
+    options = json.loads(startup)
+    if options.get("interactive"):
+        stream = io.BufferedReader(ProgramInput(commands, responses))
+        sys.stdin = sys.__stdin__ = io.TextIOWrapper(stream, encoding="utf-8")
     # The relative filename also keeps temporary workspace paths out of program tracebacks.
-    debugger = Debugger("solution.py", commands, responses, json.loads(startup)["breakpoints"])
+    debugger = Debugger("solution.py", commands, responses, options["breakpoints"])
     sys.argv = ["solution.py"]
     script = types.ModuleType("__main__")
     script.__file__ = source

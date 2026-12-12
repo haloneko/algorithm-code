@@ -1,13 +1,41 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import type { WorkspaceProviderProps } from "../../workspace/sidebarMenu";
-import { ProblemDebugContext, useLocalDebug, type ProblemDebugLaunch } from "./localDebug";
+import { ExecutionPanelContext } from "../../workspace/executionPanelContext";
+import { sessionStatus } from "./debugLabels";
+import { isDebugActive, ProblemDebugContext, useLocalDebug, type LocalDebug, type ProblemDebugLaunch } from "./localDebug";
 import { isSessionGraph } from "./visualization/graphTarget";
 
 export const problemDebugSidebarId = "debug";
 
+// Debug snapshots contain all output so far. Append just the new text between
+// prompts, input lines and stops, even when the terminal panel is hidden.
+function useDebugTerminal(state?: LocalDebug) {
+  const { show, write } = useContext(ExecutionPanelContext);
+  const previous = useRef<LocalDebug | undefined>(undefined);
+  useLayoutEffect(() => {
+    const last = previous.current;
+    previous.current = state;
+    if (!state) {
+      if (isDebugActive(last)) write("status", t("problemRunStopped"));
+      return;
+    }
+    const sameSession = last?.sessionId === state.sessionId;
+    for (const stream of ["stdout", "stderr"] as const) {
+      const output = state[stream] ?? "";
+      const prefix = sameSession ? last[stream] ?? "" : "";
+      if (output !== prefix) write(stream, output.startsWith(prefix) ? output.slice(prefix.length) : output);
+    }
+    if (state.waitingForInput && !last?.waitingForInput) show();
+    if (sameSession && state.status === last.status) return;
+    if (state.status === "finished") write("status", sessionStatus(state));
+    if (state.status === "failed") write("error", state.errorDetail || sessionStatus(state));
+  }, [state, show, write]);
+}
+
 export function ProblemDebugProvider({ activeTarget, openSidebar, revealTarget, children }: WorkspaceProviderProps) {
+  const { show } = useContext(ExecutionPanelContext);
   const currentTarget = useRef(activeTarget);
   currentTarget.current = activeTarget;
   const activeProblemId = activeTarget?.id === "file-editor" && activeTarget.params.document
@@ -26,13 +54,14 @@ export function ProblemDebugProvider({ activeTarget, openSidebar, revealTarget, 
   const launch = !isTauri() ? { message: t("problemDebugDesktop") }
     : activeProblemId ? registeredLaunch[activeProblemId] : undefined;
   const debug = useLocalDebug(
-    () => openSidebar(problemDebugSidebarId),
+    () => { show(); openSidebar(problemDebugSidebarId); },
     (problemId, pausedSessionId) => {
       // Stepping refreshes the graph in place. An explicit reveal still selects the source.
       if (pausedSessionId !== undefined && isSessionGraph(currentTarget.current, pausedSessionId)) return;
       revealTarget({ id: "file-editor", params: { document: problemId.slice("file-editor:".length) } });
     },
   );
+  useDebugTerminal(debug.state);
 
   return <ProblemDebugContext value={{ ...debug, activeProblemId, registerLaunch, launch }}>{children}</ProblemDebugContext>;
 }

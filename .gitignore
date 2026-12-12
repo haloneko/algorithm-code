@@ -6,6 +6,7 @@ server/data/
 
 *.png
 /src-tauri/icons/
+/src-tauri/gen/schemas/
 
 debug
 target

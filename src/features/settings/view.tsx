@@ -8,6 +8,7 @@ import EditorSection from "./editor/section";
 import RunDebugSection from "./run-debug/section";
 import ShortcutsSection from "./shortcuts/section";
 import { SettingsPage } from "./SettingsPage";
+import TerminalSection from "./terminal/section";
 import { useSettingsForm } from "./useSettingsForm";
 
 export type SettingsSectionProps = Pick<ReturnType<typeof useSettingsForm>, "saving" | "saveChanges"> & {
@@ -27,6 +28,7 @@ export const workspaceView = {
   variants: {
     appearance: { params: { group: "appearance" }, title: "appearance", icon: "appearance", Section: AppearanceSection },
     editor: { params: { group: "editor" }, title: "editor", icon: "editor", Section: EditorSection },
+    terminal: { params: { group: "terminal" }, title: "executionTerminal", icon: "terminal", Section: TerminalSection },
     shortcuts: { params: { group: "shortcuts" }, title: "shortcutSettings", Section: ShortcutsSection },
     runDebug: { params: { group: "run-debug" }, title: "runAndDebug", icon: "run", Section: RunDebugSection },
     diagnostics: { params: { group: "diagnostics" }, title: "dataAndDiagnostics", icon: "activity", Section: DiagnosticsSection },

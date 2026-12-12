@@ -3,10 +3,10 @@ use std::{
     io::{self, Read, Seek, Write},
     mem,
     path::Path,
-    process::{ChildStdin, Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus, Stdio},
     sync::{
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc, Arc, Mutex,
     },
     thread,
     time::{Duration, Instant},
@@ -92,12 +92,57 @@ pub(crate) struct InteractiveRunState {
 
 struct InteractiveRunSession {
     id: u64,
-    input: Mutex<Option<ChildStdin>>,
-    input_bytes: AtomicUsize,
+    input: Mutex<Option<ProgramInput>>,
     cancelled: AtomicBool,
 }
 
+struct ProgramInput {
+    sender: mpsc::Sender<String>,
+    bytes: usize,
+}
+
+impl ProgramInput {
+    fn start(mut writer: impl Write + Send + 'static) -> Self {
+        let (sender, receiver) = mpsc::channel::<String>();
+        // A full pipe must never hold the session lock or block the UI. Dropping
+        // the sole sender delivers EOF after the queued input has been written.
+        thread::spawn(move || {
+            for text in receiver {
+                if writer.write_all(text.as_bytes()).is_err() || writer.flush().is_err() {
+                    break;
+                }
+            }
+        });
+        Self { sender, bytes: 0 }
+    }
+
+    fn enqueue(&mut self, text: String) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let size = text.len();
+        if size > MAX_INPUT_BYTES - self.bytes {
+            return Err(RunError::new("input_too_large", "Input exceeds 256 KiB"));
+        }
+        self.sender
+            .send(text)
+            .map_err(|_| RunError::new("run_not_ready", "Program input is closed"))?;
+        self.bytes += size;
+        Ok(())
+    }
+}
+
 impl InteractiveRunState {
+    fn session(&self, id: u64) -> Result<Arc<InteractiveRunSession>> {
+        self.current
+            .lock()
+            .expect("run state lock")
+            .as_ref()
+            .filter(|session| session.id == id)
+            .cloned()
+            .ok_or_else(|| RunError::new("run_not_found", "The program is no longer running"))
+    }
+
     pub(crate) fn cancel_all(&self) {
         if let Ok(current) = self.current.lock() {
             if let Some(session) = current.as_ref() {
@@ -124,7 +169,6 @@ pub(crate) async fn interactive_run_start(
     let session = Arc::new(InteractiveRunSession {
         id: state.next_id.fetch_add(1, Ordering::Relaxed) + 1,
         input: Mutex::new(None),
-        input_bytes: AtomicUsize::new(0),
         cancelled: AtomicBool::new(false),
     });
     {
@@ -166,26 +210,14 @@ pub(crate) fn interactive_run_input(
     session_id: u64,
     text: String,
 ) -> Result<()> {
-    let session = {
-        let current = state.current.lock().expect("run state lock");
-        current
-            .as_ref()
-            .filter(|session| session.id == session_id)
-            .cloned()
-            .ok_or_else(|| RunError::new("run_not_found", "The program is no longer running"))?
-    };
-    let mut input = session.input.lock().expect("run input lock");
-    let writer = input
+    state
+        .session(session_id)?
+        .input
+        .lock()
+        .expect("run input lock")
         .as_mut()
-        .ok_or_else(|| RunError::new("run_not_ready", "Program input is not ready"))?;
-    let total = session.input_bytes.fetch_add(text.len(), Ordering::SeqCst) + text.len();
-    if total > MAX_INPUT_BYTES {
-        session.input_bytes.fetch_sub(text.len(), Ordering::SeqCst);
-        return Err(RunError::new("input_too_large", "Input exceeds 256 KiB"));
-    }
-    writer.write_all(text.as_bytes())?;
-    writer.flush()?;
-    Ok(())
+        .ok_or_else(|| RunError::new("run_not_ready", "Program input is not ready"))?
+        .enqueue(text)
 }
 
 #[tauri::command]
@@ -193,11 +225,7 @@ pub(crate) fn interactive_run_close_input(
     state: State<'_, Arc<InteractiveRunState>>,
     session_id: u64,
 ) -> Result<()> {
-    let current = state.current.lock().expect("run state lock");
-    let session = current
-        .as_ref()
-        .filter(|session| session.id == session_id)
-        .ok_or_else(|| RunError::new("run_not_found", "The program is no longer running"))?;
+    let session = state.session(session_id)?;
     session.input.lock().expect("run input lock").take();
     Ok(())
 }
@@ -207,11 +235,7 @@ pub(crate) fn interactive_run_stop(
     state: State<'_, Arc<InteractiveRunState>>,
     session_id: u64,
 ) -> Result<()> {
-    let current = state.current.lock().expect("run state lock");
-    let session = current
-        .as_ref()
-        .filter(|session| session.id == session_id)
-        .ok_or_else(|| RunError::new("run_not_found", "The program is no longer running"))?;
+    let session = state.session(session_id)?;
     session.cancelled.store(true, Ordering::SeqCst);
     Ok(())
 }
@@ -600,7 +624,8 @@ fn run_interactive_process(
         .spawn()?;
     #[cfg(windows)]
     let job = windows_job::Job::attach(&child);
-    *session.input.lock().expect("run input lock") = child.stdin.take();
+    let stdin = child.stdin.take().expect("stdin is piped");
+    *session.input.lock().expect("run input lock") = Some(ProgramInput::start(stdin));
     let stdout = Capture::start_stream(
         child.stdout.take().expect("stdout is piped"),
         channel.clone(),
@@ -785,6 +810,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn blocked_input_still_accepts_lines_and_closes_in_order() {
+        struct BlockingPipe(mpsc::SyncSender<Vec<u8>>);
+
+        impl Write for BlockingPipe {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.0.send(data.to_vec()).unwrap();
+                Ok(data.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        // No reader is available until both lines and EOF have been submitted.
+        let (writer, reader) = mpsc::sync_channel(0);
+        let mut input = ProgramInput::start(BlockingPipe(writer));
+        let first = "a".repeat(MAX_INPUT_BYTES - "界\n".len());
+        input.enqueue(first.clone()).unwrap();
+        input.enqueue("界\n".into()).unwrap();
+        assert_eq!(
+            input.enqueue("\n".into()).unwrap_err().code,
+            "input_too_large"
+        );
+        drop(input);
+        let timeout = Duration::from_secs(2);
+        assert_eq!(reader.recv_timeout(timeout).unwrap(), first.as_bytes());
+        assert_eq!(reader.recv_timeout(timeout).unwrap(), "界\n".as_bytes());
+        assert_eq!(
+            reader.recv_timeout(timeout),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+
+    #[test]
     fn streamed_utf8_waits_for_the_rest_of_a_split_character() {
         let bytes = "界".as_bytes();
         assert_eq!(complete_utf8_prefix(&bytes[..1]), 0);
@@ -809,6 +869,91 @@ mod tests {
                 .unwrap_err()
                 .code,
             "input_too_large"
+        );
+    }
+
+    #[cfg(desktop)]
+    fn check_interactive_input(language: EditorLanguage, source: &str) {
+        use tauri::ipc::InvokeResponseBody;
+
+        let session = InteractiveRunSession {
+            id: 1,
+            input: Mutex::new(None),
+            cancelled: AtomicBool::new(false),
+        };
+        let (output, prompts) = mpsc::channel();
+        let channel = Channel::new(move |body| {
+            let InvokeResponseBody::Json(json) = body else {
+                panic!("Expected an interactive run event");
+            };
+            let event: serde_json::Value = serde_json::from_str(&json).unwrap();
+            if event["stream"] == "stdout" {
+                output
+                    .send(event["text"].as_str().unwrap().to_owned())
+                    .unwrap();
+            }
+            Ok(())
+        });
+
+        thread::scope(|scope| {
+            let session = &session;
+            let worker =
+                scope.spawn(move || run_interactive_draft(language, source, session, &channel));
+            for (prompt, line) in [("1", Some("界😀\n")), ("2", Some("\n")), ("3", None)] {
+                if prompts
+                    .recv_timeout(COMPILE_TIMEOUT + RUN_TIMEOUT)
+                    .as_deref()
+                    != Ok(prompt)
+                    || prompts.recv_timeout(Duration::from_millis(50))
+                        != Err(mpsc::RecvTimeoutError::Timeout)
+                {
+                    session.cancelled.store(true, Ordering::SeqCst);
+                    break;
+                }
+                let mut input = session.input.lock().unwrap();
+                if let Some(line) = line {
+                    input.as_mut().unwrap().enqueue(line.into()).unwrap();
+                } else {
+                    input.take();
+                }
+            }
+            if prompts.recv_timeout(RUN_TIMEOUT) == Err(mpsc::RecvTimeoutError::Timeout) {
+                session.cancelled.store(true, Ordering::SeqCst);
+            }
+            let result = worker.join().unwrap().unwrap();
+            assert_eq!(result.status, RunStatus::Success, "{result:?}");
+            assert_eq!(result.stdout, "123界😀[]");
+        });
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    #[ignore = "requires a local Python interpreter"]
+    fn interactive_python_waits_for_input_and_eof() {
+        check_interactive_input(
+            EditorLanguage::Python,
+            "a = input('1')\nb = input('2')\ntry: input('3')\nexcept EOFError: print(a + '[' + b + ']', end='')",
+        );
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    #[ignore = "requires a local C++ compiler"]
+    fn interactive_cpp_waits_for_input_and_eof() {
+        check_interactive_input(
+            EditorLanguage::Cpp,
+            r#"#include <iostream>
+#include <string>
+int main() {
+    std::string a, b;
+    std::cout << '1';
+    if (!std::getline(std::cin, a)) return 1;
+    std::cout << '2';
+    if (!std::getline(std::cin, b)) return 2;
+    std::cout << '3';
+    if (std::cin.get() != EOF) return 3;
+    std::cout << a << '[' << b << ']';
+}"#,
         );
     }
 

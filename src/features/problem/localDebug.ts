@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import { debugTimeoutMessages, type DebugTimeoutPhase } from "../../shared/debugDiagnostics";
 import type { CodeLanguage } from "../../shared/codeLanguages";
@@ -25,14 +25,17 @@ interface DebugFrameVariables {
   globalsReference?: number;
 }
 
-interface DebugSnapshot extends DebugFrameVariables {
+interface DebugOutput {
   sessionId: number;
+  stdout: string;
+  stderr: string;
+}
+
+interface DebugSnapshot extends DebugFrameVariables, DebugOutput {
   status: "paused" | "finished";
   reason: string;
   line: number | null;
   frames: DebugFrame[];
-  stdout: string;
-  stderr: string;
 }
 
 interface DebugSession {
@@ -54,6 +57,7 @@ interface DebugSession {
   errorPhase?: DebugTimeoutPhase;
   stdout?: string;
   stderr?: string;
+  waitingForInput?: boolean;
   inspecting?: boolean;
   readingVariables?: boolean;
   stopping?: boolean;
@@ -69,6 +73,7 @@ interface VariableRequests {
 
 export interface LocalDebug extends DebugSession {
   action(action: DebugAction | "stop"): void;
+  sendInput(text: string | null): Promise<void>;
   selectFrame(id: number): void;
   reveal(): void;
   loadVariableChildren(reference: number): Promise<readonly DebugVariable[]>;
@@ -161,6 +166,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     replace({
       ...current,
       ...snapshot,
+      waitingForInput: false,
       line: snapshot.line ?? snapshot.frames[0]?.line ?? null,
       globalsReference: snapshot.globalsReference,
       selectedFrame: snapshot.frames[0]?.id,
@@ -173,7 +179,8 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
   const fail = useCallback((sessionId: number, error: unknown) => {
     const current = active.current;
     if (!current || current.sessionId !== sessionId || current.stopping) return;
-    replace({ ...current, ...debugError(error), status: "failed", line: null, frames: [], variables: [], globalsReference: undefined });
+    replace({ ...current, ...debugError(error), status: "failed", waitingForInput: false,
+      line: null, frames: [], variables: [], globalsReference: undefined });
     void invoke("debug_stop", { sessionId }).catch(() => {});
   }, [replace]);
 
@@ -192,9 +199,30 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     readBreakpoints.current = draft.readBreakpoints;
     replace({ sessionId, problemId, language, status: "starting", revealKey: 0, variableRevision: 0 });
     onStart();
+    const onInput = new Channel<DebugOutput>();
+    onInput.onmessage = (output) => {
+      const current = active.current;
+      if (current?.sessionId !== sessionId || output.sessionId !== sessionId || current.stopping
+        || (current.status !== "starting" && current.status !== "running")) return;
+      replace({ ...current, ...output, status: "running", waitingForInput: true });
+    };
     void runCommand(sessionId, () => invoke<DebugSnapshot>("debug_start", {
-      request: { sessionId, language, source, stdin, breakpoints },
+      request: { sessionId, language, source, stdin, breakpoints }, onInput,
     }));
+  }
+
+  async function sendInput(text: string | null) {
+    const current = active.current;
+    if (!current?.waitingForInput || current.stopping) return;
+    const pending = { ...current, waitingForInput: false };
+    replace(pending);
+    try {
+      await invoke("debug_input", { sessionId: current.sessionId, text });
+    } catch (error) {
+      // A subsequent input request or breakpoint can arrive before the IPC reply.
+      if (active.current === pending) replace(current);
+      throw error;
+    }
   }
 
   async function stop(current: DebugSession) {
@@ -321,5 +349,5 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     return result;
   }, [fail, replace]);
 
-  return { state: session && { ...session, action, selectFrame, reveal, loadVariableChildren }, start, release };
+  return { state: session && { ...session, action, sendInput, selectFrame, reveal, loadVariableChildren }, start, release };
 }

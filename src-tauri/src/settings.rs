@@ -86,6 +86,14 @@ const RULES: &[(&str, Rule)] = &[
         },
     ),
     (
+        "terminalScrollbackLines",
+        Rule::Integer {
+            default: 1_000,
+            min: 1,
+            max: 100_000,
+        },
+    ),
+    (
         LOG_MAX_SIZE_KEY,
         Rule::Integer {
             default: DEFAULT_LOG_MAX_SIZE_MIB,
@@ -232,6 +240,7 @@ mod tests {
                 "uiFont": "monospace",
                 "editorFont": "monospace",
                 "editorDefaultLanguage": "python",
+                "terminalScrollbackLines": 2_500,
                 "editorPrefs": { "wordWrap": true, "extra": null },
             }))?,
             |log_limit| assert_eq!(log_limit, None),
@@ -250,6 +259,7 @@ mod tests {
         assert_eq!(settings["editorFont"], "monospace");
         assert_eq!(settings["uiFontSize"], 18);
         assert_eq!(settings[EDITOR_DEFAULT_LANGUAGE_KEY], "python");
+        assert_eq!(settings["terminalScrollbackLines"], 2_500);
         assert_eq!(
             settings["editorPrefs"],
             json!({ "wordWrap": true, "extra": null })
@@ -280,6 +290,7 @@ mod tests {
         assert_eq!(loaded["editorFontSize"], 13);
         assert_eq!(loaded["editorFontSizeMode"], "custom");
         assert_eq!(loaded[EDITOR_DEFAULT_LANGUAGE_KEY], "cpp");
+        assert_eq!(loaded["terminalScrollbackLines"], 1_000);
         assert_eq!(log_max_size(&loaded), DEFAULT_LOG_MAX_SIZE_MIB);
 
         save_settings(
@@ -313,6 +324,7 @@ mod tests {
                 "editorFontSize": 41,
                 "editorFontSizeMode": false,
                 "editorDefaultLanguage": "javascript",
+                "terminalScrollbackLines": 100_001,
                 "logMaxSizeMib": "12",
             }))?,
             |log_limit| assert_eq!(log_limit, Some(DEFAULT_LOG_MAX_SIZE_MIB)),
@@ -327,6 +339,7 @@ mod tests {
         assert_eq!(saved["editorFontSize"], 13);
         assert_eq!(saved["editorFontSizeMode"], "custom");
         assert_eq!(saved[EDITOR_DEFAULT_LANGUAGE_KEY], "cpp");
+        assert_eq!(saved["terminalScrollbackLines"], 1_000);
         assert_eq!(saved[LOG_MAX_SIZE_KEY], DEFAULT_LOG_MAX_SIZE_MIB);
         Ok(())
     }

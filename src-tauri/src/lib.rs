@@ -27,7 +27,9 @@ pub fn run() {
         windowing::focus_main_window(app);
     }));
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_dialog::init());
+    let builder = builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init());
 
     builder
         .manage(editor_debug::EditorDebugState::default())
@@ -87,6 +89,7 @@ pub fn run() {
             editor_debug::warm_cpp_debugger,
             editor_debug::debug_start,
             editor_debug::debug_step,
+            editor_debug::debug_input,
             editor_debug::debug_inspect,
             editor_debug::debug_variables,
             editor_debug::debug_stop,

@@ -15,8 +15,6 @@ export type LocalRun =
   | { state: "complete"; language: CodeLanguage; result: RunResult }
   | { state: "failed"; error: string };
 
-export type ProblemRunResult = LocalRun | { state: "running" };
-
 export type InteractiveRunEvent =
   | { type: "ready" }
   | { type: "output"; stream: "stdout" | "stderr"; text: string }
