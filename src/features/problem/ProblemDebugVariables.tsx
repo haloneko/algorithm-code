@@ -1,26 +1,33 @@
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
+import { ContextMenu } from "../../shared/ContextMenu";
+import { registerShortcutScope } from "../../shared/keybindings";
 import { RetryButton } from "../../shared/ui/RetryButton";
 import { Icon } from "../../shared/Icon";
 import { ScrollArea } from "../../shared/ui/ScrollArea";
 import "../../shared/ui/floating-surface.css";
-import type { DebugVariable } from "./localDebug";
+import { openWorkspaceTarget } from "../../workspace/navigation";
+import { canLoadDebugVariables, debugVariableScope, type DebugVariable, type LocalDebug } from "./localDebug";
+import { graphFormats, graphWorkspaceTarget, type GraphTarget } from "./visualization/graphTarget";
 import "./problem-debug-variables.css";
+
+interface VariableMenu {
+  target: GraphTarget;
+  anchor: HTMLElement;
+  x: number;
+  y: number;
+}
 
 interface VariableContext {
   revision: number;
-  valueRevision: number;
-  scope: string;
-  collapsedAt: number;
   canInspect: boolean;
-  loadChildren(reference: number): Promise<readonly DebugVariable[]>;
-}
-
-interface VariablesProps extends Omit<VariableContext, "scope" | "collapsedAt" | "valueRevision"> {
-  variables?: readonly DebugVariable[];
-  globalsReference?: number;
-  scope?: string;
+  loadChildren: LocalDebug["loadVariableChildren"];
+  scope: string;
+  valueRevision: number;
+  collapsedAt: number;
+  target: GraphTarget;
+  openMenu(menu: VariableMenu): void;
 }
 
 interface ChildRequest {
@@ -53,7 +60,8 @@ function variableRows(variables: readonly DebugVariable[], context: VariableCont
   return variables.map((variable) => {
     const occurrence = occurrences.get(variable.name) ?? 0;
     occurrences.set(variable.name, occurrence + 1);
-    return <VariableRow key={`${occurrence}:${variable.name}`} variable={variable} context={context} />;
+    const target = { ...context.target, path: [...context.target.path, { name: variable.name, occurrence }] };
+    return <VariableRow key={`${occurrence}:${variable.name}`} variable={variable} context={{ ...context, target }} />;
   });
 }
 
@@ -152,10 +160,30 @@ function VariableRow({ variable, context }: { variable: DebugVariable; context: 
   const { expanded, toggle } = useVariableExpansion(context);
   const visible = reference != null && expanded;
   const canToggle = reference != null && context.canInspect;
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const canPlot = context.canInspect && (reference != null || type === "list" || type === "tuple");
+  const openMenu = useEffectEvent((anchor: HTMLElement, x: number, y: number) => {
+    context.openMenu({ target: context.target, anchor, x, y });
+  });
+  useLayoutEffect(() => {
+    const anchor = toggleRef.current;
+    if (!canPlot || !anchor) return;
+    return registerShortcutScope(anchor, "navigation", {
+      "navigation.openContextMenu": () => {
+        const { left, bottom } = anchor.getBoundingClientRect();
+        openMenu(anchor, left, bottom);
+      },
+    });
+  }, [canPlot, reference != null]);
 
   return (
     <li className="problem-debug__variable">
       <div className="problem-debug-variable__row" data-expandable={canToggle || undefined}
+        onContextMenu={canPlot ? (event) => {
+          event.preventDefault();
+          context.openMenu({ target: context.target, anchor: toggleRef.current ?? event.currentTarget,
+            x: event.clientX, y: event.clientY });
+        } : undefined}
         onClick={canToggle ? (event) => {
           const arrow = event.target instanceof Element && event.target.closest("button");
           if (event.detail > 0 && !arrow) {
@@ -165,7 +193,7 @@ function VariableRow({ variable, context }: { variable: DebugVariable; context: 
           toggle();
         } : undefined}>
         {reference != null ? (
-          <button type="button" className="problem-debug-variable__toggle"
+          <button ref={toggleRef} type="button" className="problem-debug-variable__toggle" aria-haspopup={canPlot ? "menu" : undefined}
             aria-label={t("problemDebugToggleVariable", { name })}
             aria-expanded={visible} aria-controls={childrenId} aria-disabled={!canToggle || undefined}>
             <Icon name="chevronRight" size={13} />
@@ -310,13 +338,18 @@ function VariableTooltip({ hover, close, hold, dismissSoon }: {
   );
 }
 
-export function ProblemDebugVariables({ variables, globalsReference, revision, scope = "", canInspect, loadChildren }: VariablesProps) {
+export function ProblemDebugVariables({ state }: { state: LocalDebug }) {
+  const { variables, globalsReference, variableRevision: revision, loadVariableChildren: loadChildren } = state;
+  const canInspect = canLoadDebugVariables(state);
+  const scope = debugVariableScope(state);
+  const globalScope = debugVariableScope(state, true);
   const controls = useId();
   const [expanded, setExpanded] = useState(true);
   const [localsOpen, setLocalsOpen] = useState(true);
   const [globalsOpen, setGlobalsOpen] = useState(false);
   const [collapsedAt, setCollapsedAt] = useState(0);
   const [hover, setHover] = useState<VariableHover>();
+  const [menu, setMenu] = useState<VariableMenu>();
   const timer = useRef<number | undefined>(undefined);
   const hold = useCallback(() => window.clearTimeout(timer.current), []);
   const close = useCallback(() => { hold(); setHover(undefined); }, [hold]);
@@ -325,9 +358,10 @@ export function ProblemDebugVariables({ variables, globalsReference, revision, s
     timer.current = window.setTimeout(close, 140);
   }, [close, hold]);
   useEffect(() => hold, [hold]);
+  useEffect(() => { setMenu(undefined); }, [revision, scope, canInspect]);
 
   function startHover(event: PointerEvent<HTMLDivElement>) {
-    if (event.pointerType === "touch" || !(event.target instanceof HTMLElement)) return;
+    if (menu || event.pointerType === "touch" || !(event.target instanceof HTMLElement)) return;
     const anchor = event.target.closest<HTMLElement>("[data-variable-text]");
     if (!anchor) return;
     if (hover?.anchor === anchor && hover.revision === revision && hover.scope === scope) {
@@ -351,7 +385,11 @@ export function ProblemDebugVariables({ variables, globalsReference, revision, s
     if (event.target instanceof HTMLElement && event.target.closest("[data-variable-text]")) dismissSoon();
   }
 
-  const context = { revision, valueRevision: revision, scope, collapsedAt, canInspect: expanded && canInspect, loadChildren };
+  const context: VariableContext = {
+    revision, valueRevision: revision, scope, collapsedAt, canInspect: expanded && canInspect, loadChildren,
+    target: { global: false, path: [] },
+    openMenu(menu) { close(); setMenu(menu); },
+  };
 
   function collapseAll() {
     close();
@@ -379,13 +417,20 @@ export function ProblemDebugVariables({ variables, globalsReference, revision, s
         {globalsReference != null && (
           <ScopeGroup label={t("problemDebugVariableGlobals")} expanded={globalsOpen} id={`${controls}-globals`}
             toggle={() => { close(); setGlobalsOpen(!globalsOpen); }}>
-            <VariableChildren grouped reference={globalsReference} expanded={globalsOpen} context={context} />
+            <VariableChildren grouped reference={globalsReference} expanded={globalsOpen}
+              context={{ ...context, scope: globalScope, target: { global: true, path: [] } }} />
           </ScopeGroup>
         )}
       </div>
       {hover?.revision === revision && hover.scope === scope && hover.anchor.isConnected && (
         <VariableTooltip hover={hover} close={close} hold={hold} dismissSoon={dismissSoon} />
       )}
+      {menu && canInspect && <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} label={t("debugGraphInterpret")}
+        entries={graphFormats.map(({ value, menuKey }) => ({
+          id: value, label: t(menuKey),
+          run: () => openWorkspaceTarget(graphWorkspaceTarget(menu.target.global ? globalScope : scope, menu.target, value)),
+        }))}
+        onDismiss={(restore) => { if (restore) menu.anchor.focus(); setMenu(undefined); }} />}
     </div>
   );
 }

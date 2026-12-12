@@ -2,7 +2,8 @@ import { useContext, useId } from "react";
 import { t, type MessageKey } from "../../i18n";
 import { debugTimeoutMessages } from "../../shared/debugDiagnostics";
 import { Icon, type IconName } from "../../shared/Icon";
-import { isDebugActive, ProblemDebugContext, type DebugAction, type LocalDebug, type ProblemDebugLaunch } from "./localDebug";
+import { canLoadDebugVariables, isDebugActive, ProblemDebugContext,
+  type DebugAction, type LocalDebug, type ProblemDebugLaunch } from "./localDebug";
 import { ProblemDebugVariables } from "./ProblemDebugVariables";
 import "./problem-debug.css";
 
@@ -77,14 +78,11 @@ export function ProblemDebugPanel() {
     </section>
   );
 
-  const { status, frames, variables, globalsReference, selectedFrame, inspecting, readingVariables, stopping,
+  const { status, frames, selectedFrame, inspecting, readingVariables, stopping,
     error, errorDetail, errorPhase } = state;
-  const paused = status === "paused";
   const active = isDebugActive(state);
-  const canLoadVariables = paused && !inspecting && !stopping;
-  const canInspect = canLoadVariables && !readingVariables;
+  const canInspect = canLoadDebugVariables(state) && !readingVariables;
   const snapshotPending = status === "starting" || status === "running";
-  const variableScope = `${state.sessionId}:${selectedFrame ?? 0}:${frames?.find(({ id }) => id === selectedFrame)?.name ?? ""}`;
   const errorKey = error && Object.hasOwn(errorLabels, error) ? errorLabels[error] : undefined;
   const errorText = error && t(errorPhase ? debugTimeoutMessages[errorPhase] : errorKey ?? "problemDebugOperationFailed");
 
@@ -130,9 +128,7 @@ export function ProblemDebugPanel() {
       {active && (
         <>
           <section className="problem-debug__section" aria-busy={snapshotPending || inspecting || undefined}>
-            <ProblemDebugVariables variables={variables} globalsReference={globalsReference} revision={state.variableRevision}
-              scope={variableScope} canInspect={canLoadVariables}
-              loadChildren={state.loadVariableChildren} />
+            <ProblemDebugVariables state={state} />
           </section>
           <section className="problem-debug__section" aria-busy={snapshotPending || undefined}>
             <h3>{t("problemDebugCallStack")}</h3>

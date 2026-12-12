@@ -1,0 +1,159 @@
+.variable-graph {
+  --graph-surface: var(--editor-background);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  background: var(--graph-surface);
+  font-size: var(--ui-font-size-small);
+}
+
+.variable-graph header,
+.variable-graph footer {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 8px 4px 14px;
+  color: var(--muted-color);
+  white-space: nowrap;
+}
+
+.variable-graph header {
+  border-block-end: 1px solid var(--workbench-border);
+  font-size: var(--ui-font-size-caption);
+}
+
+.variable-graph h3 {
+  flex: 1;
+  min-inline-size: 0;
+  color: var(--text-color);
+  font: 600 var(--ui-font-size-control) var(--editor-font-family);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.variable-graph .ui-select {
+  font-size: inherit;
+  color: var(--muted-color);
+}
+
+.variable-graph button:enabled:hover { background: var(--navigation-hover); }
+.variable-graph button:disabled { opacity: 0.5; }
+.variable-graph button:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-color); }
+
+.variable-graph__body {
+  position: relative;
+  display: grid;
+  min-block-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.variable-graph__canvas {
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 0;
+  cursor: grab;
+  touch-action: none;
+  background: radial-gradient(circle, color-mix(in srgb, var(--muted-color) 16%, transparent) 0.8px, transparent 1px)
+    center / 18px 18px;
+}
+
+.variable-graph__canvas:active { cursor: grabbing; }
+
+.variable-graph__canvas text {
+  dominant-baseline: central;
+  text-anchor: middle;
+  font: 550 14px var(--editor-font-family);
+  fill: var(--text-color);
+  pointer-events: none;
+}
+
+.variable-graph__edges {
+  fill: none;
+  stroke: var(--muted-color);
+  stroke-width: 1.6;
+}
+
+.variable-graph__edges [data-active] {
+  stroke: var(--accent-color);
+  stroke-width: 2.4;
+}
+
+.variable-graph__weights text {
+  paint-order: stroke;
+  stroke: var(--graph-surface);
+  stroke-width: 6px;
+  stroke-linejoin: round;
+  fill: var(--code-syntax-number);
+  font-size: 13px;
+}
+
+.variable-graph [data-vertex] circle {
+  fill: color-mix(in srgb, var(--accent-color) 11%, var(--window-background));
+  stroke: var(--accent-color);
+  stroke-width: 1.8;
+}
+
+.variable-graph [data-state="neighbor"] circle {
+  fill: color-mix(in srgb, var(--accent-color) 24%, var(--window-background));
+  stroke-width: 2.6;
+}
+
+.variable-graph [data-state="active"] circle { fill: var(--accent-color); }
+.variable-graph [data-state="active"] text { fill: var(--window-background); }
+
+.variable-graph footer {
+  border-block-start: 1px solid var(--workbench-border);
+  background: var(--window-background);
+}
+
+.variable-graph__details {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex: 1;
+  min-inline-size: 0;
+  font-size: var(--ui-font-size-caption);
+}
+
+.variable-graph__details span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.variable-graph__details strong {
+  color: var(--accent-color);
+  font-weight: 600;
+}
+
+.variable-graph footer .ui-icon-button { font-size: 18px; }
+
+.variable-graph__reset {
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: var(--ui-font-size-caption) var(--editor-font-family);
+  min-inline-size: 48px;
+  block-size: 26px;
+}
+
+.variable-graph__message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: var(--space-lg);
+  background: color-mix(in srgb, var(--graph-surface) 92%, transparent);
+  color: var(--muted-color);
+  text-align: center;
+  line-height: 1.6;
+}

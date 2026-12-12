@@ -444,7 +444,7 @@ export function Workbench() {
   function revealTarget(target: WorkspaceTarget) {
     const view = workspaceViews.get(target.id);
     if (!view) return;
-    const id = workspaceTabId(target, view.singleton);
+    const id = workspaceTabId(target, view);
     revealTab(id);
     dispatch({ type: "select", tabId: id });
   }
@@ -452,7 +452,7 @@ export function Workbench() {
   const changeTarget = useCallback((target: WorkspaceTarget, type: "open" | "updateTarget") => {
     const view = workspaceViews.get(target.id);
     if (!view) return;
-    const id = workspaceTabId(target, view.singleton);
+    const id = workspaceTabId(target, view);
     if (type === "open") revealTab(id);
     rawDispatch({ type, tabId: id, target });
   }, []);
@@ -570,7 +570,7 @@ export function Workbench() {
                   role="tabpanel" aria-labelledby={`workbench-tab-${id}`} tabIndex={0}
                   hidden={pane.active !== id} onFocusCapture={() => dispatch({ type: "focus", pane: pane.id })}
                   onPointerDown={() => dispatch({ type: "focus", pane: pane.id })}>
-                  <Page {...target} title={tabDetails(view, target).title} open={openTarget} />
+                  <Page {...target} visible={pane.active === id} title={tabDetails(view, target).title} open={openTarget} />
                 </ScrollArea>
               </PanePanelHost>
             );
