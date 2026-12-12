@@ -2,16 +2,14 @@ import { useId, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { Icon } from "../../shared/Icon";
 import { Select } from "../../shared/ui/Fields";
-import { registerTabCommands } from "../../shared/ui/tabCommands";
 import { SidebarDisclosure } from "../../workspace/SidebarDisclosure";
 import { runStatus } from "../problem/localRun";
 import { argumentHint } from "./core";
+import { SampleModes, type SampleMode } from "./SampleModes";
 import { firstSample, isPending, sampleVerdict, type Sample } from "./samples";
 import { useSamples } from "./useSamples";
 import "./samples.css";
 
-const modes = ["core", "acm"] as const;
-type Mode = (typeof modes)[number];
 type Suite = ReturnType<typeof useSamples>;
 
 const verdictLabels = {
@@ -25,16 +23,6 @@ const verdictLabels = {
   passed: "samplePassed",
   wrong: "sampleWrong",
 } as const;
-
-function registerModeTabs(list: HTMLDivElement | null) {
-  if (!list) return;
-  return registerTabCommands(list, {
-    select(tab) {
-      tab.click();
-      tab.focus();
-    },
-  });
-}
 
 interface SampleCaseProps {
   suite: Suite;
@@ -163,8 +151,7 @@ function SampleList({ suite }: { suite: Suite }) {
 }
 
 export function SamplePanel() {
-  const [mode, setMode] = useState<Mode>("core");
-  const id = useId();
+  const [mode, setMode] = useState<SampleMode>("core");
   const suite = useSamples(mode);
   const { entry, running, canRun } = suite;
   const action = t(running ? "problemDebugStop" : "sampleRunAll");
@@ -179,17 +166,8 @@ export function SamplePanel() {
           <span>{action}</span>
         </button>
       </header>
-      <div ref={registerModeTabs} className="samples__modes" role="tablist" aria-label={t("sampleMode")}>
-        {modes.map((value) => (
-          <button key={value} type="button" className="pane-tab" role="tab" id={`${id}-${value}-tab`}
-            aria-controls={id} aria-selected={mode === value} tabIndex={mode === value ? 0 : -1}
-            onClick={() => setMode(value)}>
-            {t(value === "core" ? "sampleCoreMode" : "sampleAcmMode")}
-          </button>
-        ))}
-      </div>
-      {suite.stopError && <p role="alert">{suite.stopError}</p>}
-      <div id={id} role="tabpanel" aria-labelledby={`${id}-${mode}-tab`}>
+      <SampleModes mode={mode} onChange={setMode}>
+        {suite.stopError && <p role="alert">{suite.stopError}</p>}
         {entry && (
           <label className="samples__entry" title={t("sampleEntryHint")}>
             {t("sampleEntry")}
@@ -201,7 +179,7 @@ export function SamplePanel() {
         {mode === "core" && !entry
           ? <p className="samples__empty">{t("sampleNoEntry")}</p>
           : <SampleList key={suite.id} suite={suite} />}
-      </div>
+      </SampleModes>
     </section>
   );
 }

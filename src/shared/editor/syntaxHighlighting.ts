@@ -50,7 +50,7 @@ export const codeHighlighter = tagHighlighter([
 
 const languages = { cpp: cppLanguage, python: pythonLanguage };
 
-export async function highlightCode(source: string, language: CodeLanguage) {
+export function highlightCode(source: string, language: CodeLanguage) {
   const parser = languages[language].parser;
   const parts: { from: number; to: number; className?: string }[] = [];
   let position = 0;
