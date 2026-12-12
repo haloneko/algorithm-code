@@ -82,6 +82,8 @@ pub fn run() {
             settings::get_system_languages,
             settings::get_settings,
             settings::update_settings,
+            editor_run::run_samples,
+            editor_run::stop_samples,
             editor_run::interactive_run_start,
             editor_run::interactive_run_input,
             editor_run::interactive_run_close_input,

@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 use crate::editor::toolchain::find_python;
 
 use super::{
-    hidden_command, ActiveDebug, DebugAction, DebugError, DebugFrameVariables, DebugLocation,
-    DebugPhase, DebugVariable, Result, Transport, DEBUG_TIMEOUT,
+    ActiveDebug, DebugAction, DebugError, DebugFrameVariables, DebugLocation, DebugPhase,
+    DebugVariable, Result, Transport, DEBUG_TIMEOUT,
 };
 
 pub(super) struct Debugger(Transport);
@@ -22,10 +22,8 @@ impl Debugger {
             DebugError::new("tool_unavailable", "Install Python 3 and add it to PATH.")
         })?;
         fs::write(root.join("debugger.py"), include_str!("python_driver.py"))?;
-        let mut command = hidden_command(&python);
-        command
-            .current_dir(root)
-            .args(["-I", "-B", "-u", "-X", "utf8", "debugger.py"]);
+        let mut command = crate::editor::python_command(&python, root);
+        command.arg("debugger.py");
         let mut debugger = Self(Transport::spawn(command, Some(root))?);
         let location = debugger.request(
             json!({ "breakpoints": breakpoints, "interactive": active.interactive() }),

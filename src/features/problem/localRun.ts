@@ -3,6 +3,16 @@ import type { CodeLanguage } from "../../shared/codeLanguages";
 
 export type RunStatus = "success" | "compile_error" | "runtime_error" | "compile_timeout" | "runtime_timeout" | "output_limit" | "stopped";
 
+export const runStatus = {
+  success: "problemRunSuccess",
+  compile_error: "problemRunCompileError",
+  runtime_error: "problemRunRuntimeError",
+  compile_timeout: "problemRunCompileTimeout",
+  runtime_timeout: "problemRunRuntimeTimeout",
+  output_limit: "problemRunOutputLimit",
+  stopped: "problemRunStopped",
+} as const satisfies Record<RunStatus, string>;
+
 export interface RunResult {
   status: RunStatus;
   stdout: string;
@@ -31,6 +41,23 @@ export interface InteractiveRunSession {
 export function runErrorCode(error: unknown) {
   return error && typeof error === "object" && "code" in error && typeof error.code === "string"
     ? error.code : "run_failed";
+}
+
+export async function runSamples(
+  language: CodeLanguage, source: string, inputs: string[], report: (result: RunResult) => void,
+  pythonImports?: string,
+) {
+  const onResult = new Channel<RunResult | null>();
+  // Large channel messages can arrive after the command has returned.
+  const delivered = new Promise<void>((resolve) => {
+    onResult.onmessage = (result) => result === null ? resolve() : report(result);
+  });
+  await invoke("run_samples", { language, source, inputs, onResult, pythonImports });
+  await delivered;
+}
+
+export function stopSamples() {
+  return invoke<void>("stop_samples");
 }
 
 export async function startInteractiveRun(

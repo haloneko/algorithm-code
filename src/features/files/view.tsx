@@ -19,7 +19,7 @@ import { CodeEditorSurface, codeEditorContent, codeEditorSurfaceExtensions } fro
 import { EditorActionsContext } from "./editorActions";
 import { editorClipboardTarget, registerMenuEditor } from "./editorMenu";
 import { EditorPathBar } from "./EditorPathBar";
-import { isDebugActive, ProblemDebugContext } from "../problem/localDebug";
+import { isDebugActive, ProblemDebugContext, type DebugSample } from "../problem/localDebug";
 import type { WorkspaceViewOptions, WorkspaceViewProps } from "../../workspace/views";
 import { workspaceTabId } from "../../workspace/layout";
 import { EditorStatusContext } from "../../workspace/editorStatus";
@@ -123,13 +123,13 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
 
   useEffect(() => () => { debuggerRef.current?.release(debugId); }, [debugId]);
 
-  const startDebug = useCallback(() => {
+  const startDebug = useCallback((sample?: DebugSample) => {
     const workspace = debuggerRef.current;
     const current = filesRef.current;
     const source = editor.current?.state.doc.toString() ?? current.text;
     if (!workspace || !current.language || !source.trim()) return;
-    workspace.start(debugId, { language: current.language, source,
-      breakpoints: breakpoints.current, readBreakpoints: () => breakpoints.current }, "");
+    return workspace.start(debugId, { language: current.language, source,
+      breakpoints: breakpoints.current, readBreakpoints: () => breakpoints.current }, sample);
   }, [debugId]);
   const registerLaunch = debuggerWorkspace?.registerLaunch;
   const canExecute = Boolean(isTauri() && view && !executionPanel.running && !isDebugActive(debuggerWorkspace?.state)
@@ -145,7 +145,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   }, [canExecute, view, files.language, executionPanel]);
 
   useLayoutEffect(() => {
-    setEditorActions(tabId, { run, debug: startDebug, disabled: !canExecute });
+    setEditorActions(tabId, { run, debug: () => startDebug(), disabled: !canExecute });
     return () => setEditorActions(tabId);
   }, [setEditorActions, tabId, run, startDebug, canExecute]);
 

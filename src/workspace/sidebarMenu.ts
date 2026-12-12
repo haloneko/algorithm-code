@@ -4,6 +4,7 @@ import type { IconName } from "../shared/Icon";
 import type { WorkspaceTarget } from "./layout";
 import files from "../features/files/sidebar";
 import debug from "../features/problem/sidebar";
+import samples from "../features/samples/sidebar";
 import settings from "../features/settings/sidebar";
 
 export interface SidebarNavigationProps {
@@ -48,4 +49,4 @@ export type SidebarSection = SidebarMenuSection | (SidebarSectionInfo & {
   children?: never;
 });
 
-export const workspaceSections: SidebarSection[] = [files, debug, settings].sort((a, b) => a.order - b.order);
+export const workspaceSections: SidebarSection[] = [files, samples, debug, settings].sort((a, b) => a.order - b.order);

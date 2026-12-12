@@ -57,6 +57,8 @@ interface DebugSession {
   errorPhase?: DebugTimeoutPhase;
   stdout?: string;
   stderr?: string;
+  resultMarker?: string;
+  sourceLines?: number;
   waitingForInput?: boolean;
   inspecting?: boolean;
   readingVariables?: boolean;
@@ -81,14 +83,22 @@ export interface LocalDebug extends DebugSession {
 
 type DebugSource = { language: CodeLanguage; source: string; breakpoints: readonly number[]; readBreakpoints(): readonly number[] };
 
+export interface DebugSample {
+  stdin: string;
+  source: string;
+  pythonImports?: string;
+  entryLine?: number;
+  marker?: string;
+}
+
 interface DebugWorkspace {
   state?: LocalDebug;
-  start(problemId: string, draft: DebugSource, stdin: string): void;
+  start(problemId: string, draft: DebugSource, sample?: DebugSample): number | undefined;
   release(problemId: string): void;
 }
 
 export interface ProblemDebugLaunch {
-  start?: () => void;
+  start?: (sample?: DebugSample) => number | undefined;
   disabled?: boolean;
   message?: string;
 }
@@ -163,13 +173,22 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     }
     if (current.stopping) return;
     const paused = snapshot.status === "paused";
+    // An appended sample driver is outside the editable document. Stepping
+    // out of the last user frame should finish the call instead of revealing it.
+    const lines = current.sourceLines;
+    const frames = lines ? snapshot.frames.filter((frame) => frame.line <= lines) : snapshot.frames;
+    if (paused && lines && snapshot.line && snapshot.line > lines) {
+      void runCommand(sessionId, () => step(sessionId, "continue"));
+      return;
+    }
     replace({
       ...current,
       ...snapshot,
+      frames,
       waitingForInput: false,
-      line: snapshot.line ?? snapshot.frames[0]?.line ?? null,
+      line: snapshot.line ?? frames[0]?.line ?? null,
       globalsReference: snapshot.globalsReference,
-      selectedFrame: snapshot.frames[0]?.id,
+      selectedFrame: frames[0]?.id,
       revealKey: current.revealKey + Number(paused),
       variableRevision: current.variableRevision + Number(paused),
     });
@@ -192,23 +211,33 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     }
   }
 
-  function start(problemId: string, draft: DebugSource, stdin: string) {
+  function start(problemId: string, draft: DebugSource, sample?: DebugSample) {
     if (isDebugActive(active.current)) return;
     const sessionId = ++nextSessionId;
-    const { language, source, breakpoints } = draft;
+    const { language } = draft;
+    const source = sample?.source ?? draft.source;
+    const lines = sample?.entryLine ? draft.source.split("\n") : undefined;
+    // Replacing the editor contents may leave a breakpoint on the trailing blank line.
+    const userBreakpoints = lines ? draft.breakpoints.filter((line) => lines[line - 1]?.trim()) : draft.breakpoints;
+    const breakpoints = sample?.entryLine && !userBreakpoints.length ? [sample.entryLine] : userBreakpoints;
     readBreakpoints.current = draft.readBreakpoints;
-    replace({ sessionId, problemId, language, status: "starting", revealKey: 0, variableRevision: 0 });
+    replace({
+      sessionId, problemId, language, status: "starting", revealKey: 0, variableRevision: 0,
+      resultMarker: sample?.marker, sourceLines: lines?.length,
+    });
     onStart();
-    const onInput = new Channel<DebugOutput>();
-    onInput.onmessage = (output) => {
+    // An empty sample is EOF. Only interactive launches request terminal input.
+    const onInput = sample ? null : new Channel<DebugOutput>();
+    if (onInput) onInput.onmessage = (output) => {
       const current = active.current;
       if (current?.sessionId !== sessionId || output.sessionId !== sessionId || current.stopping
         || (current.status !== "starting" && current.status !== "running")) return;
       replace({ ...current, ...output, status: "running", waitingForInput: true });
     };
     void runCommand(sessionId, () => invoke<DebugSnapshot>("debug_start", {
-      request: { sessionId, language, source, stdin, breakpoints }, onInput,
+      request: { sessionId, language, source, stdin: sample?.stdin ?? "", breakpoints, pythonImports: sample?.pythonImports }, onInput,
     }));
+    return sessionId;
   }
 
   async function sendInput(text: string | null) {
@@ -242,6 +271,12 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     }
   }
 
+  function step(sessionId: number, action: DebugAction) {
+    return invoke<DebugSnapshot>("debug_step", {
+      request: { sessionId, action, breakpoints: readBreakpoints.current?.() ?? [] },
+    });
+  }
+
   function action(action: DebugAction | "stop") {
     const current = active.current;
     if (!current) return;
@@ -252,9 +287,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     if (!canLoadDebugVariables(current) || current.readingVariables) return;
     const { sessionId } = current;
     replace({ ...current, status: "running", line: null, error: undefined, errorDetail: undefined, errorPhase: undefined });
-    void runCommand(sessionId, () => invoke<DebugSnapshot>("debug_step", {
-      request: { sessionId, action, breakpoints: readBreakpoints.current?.() ?? [] },
-    }));
+    void runCommand(sessionId, () => step(sessionId, action));
   }
 
   function reveal() {

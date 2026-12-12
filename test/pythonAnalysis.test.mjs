@@ -2,16 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CompletionContext } from "@codemirror/autocomplete";
 import { EditorState } from "@codemirror/state";
-import { createServer } from "vite";
+import { loadModules } from "./loadModules.mjs";
 
-// Load the editor's actual TypeScript completion sources without starting an HTTP listener.
-const server = await createServer({
-  configFile: false, server: { middlewareMode: true, watch: null, hmr: false }, optimizeDeps: { noDiscovery: true },
-});
-const [{ codeLanguageExtensions }, { pythonCallAt }] = await Promise.all([
-  server.ssrLoadModule("/src/shared/editor/languageSupport.ts"),
-  server.ssrLoadModule("/src/shared/editor/analysis/python/calls.ts"),
-]).finally(() => server.close());
+const [{ codeLanguageExtensions }, { pythonCallAt }] = await loadModules(
+  "/src/shared/editor/languageSupport.ts", "/src/shared/editor/analysis/python/calls.ts",
+);
 
 function callAtCursor(source) {
   const pos = source.indexOf("|");

@@ -1,20 +1,10 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { t } from "../i18n";
-import { runErrorCode, startInteractiveRun, type InteractiveRunSession } from "../features/problem/localRun";
+import { runErrorCode, runSamples, runStatus, startInteractiveRun, type InteractiveRunSession } from "../features/problem/localRun";
 import { useSettings } from "../shared/settings";
 import type { ExecutionPanelActions, TerminalStream } from "./executionPanelContext";
 import { onOpenTerminal } from "./navigation";
 import { terminalOutput } from "./terminalOutput";
-
-const runStatus = {
-  success: "problemRunSuccess",
-  compile_error: "problemRunCompileError",
-  runtime_error: "problemRunRuntimeError",
-  compile_timeout: "problemRunCompileTimeout",
-  runtime_timeout: "problemRunRuntimeTimeout",
-  output_limit: "problemRunOutputLimit",
-  stopped: "problemRunStopped",
-} as const;
 
 interface Run {
   session?: InteractiveRunSession;
@@ -29,6 +19,7 @@ export function useTerminal() {
   const [open, setOpen] = useState(false);
   const [{ chunks: output }, dispatch] = useReducer(terminalOutput, { chunks: [], limit });
   const [program, setProgram] = useState<Run>();
+  const [runningSamples, setRunningSamples] = useState(false);
   const history = useRef<string[]>([]);
   const show = useCallback(() => {
     setOpen(true);
@@ -64,8 +55,17 @@ export function useTerminal() {
     }
   }, [show, write]);
 
-  const running = Boolean(program);
-  const actions = useMemo(() => ({ show, write, run, running }), [show, write, run, running]);
+  const runBatch = useCallback<typeof runSamples>(async (...args) => {
+    setRunningSamples(true);
+    try {
+      await runSamples(...args);
+    } finally {
+      setRunningSamples(false);
+    }
+  }, []);
+  const running = Boolean(program) || runningSamples;
+  const actions = useMemo(() => ({ show, write, run, running, runningSamples, runSamples: runBatch }),
+    [show, write, run, running, runningSamples, runBatch]);
   const session = program?.session;
   return {
     actions, open, focus, output, program, history,

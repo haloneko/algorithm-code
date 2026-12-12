@@ -33,7 +33,7 @@ function DebugLaunch({ launch }: { launch?: ProblemDebugLaunch }) {
   return (
     <div className="problem-debug__launch">
       <button type="button" className="problem-debug__launch-button" disabled={!launch?.start || launch.disabled}
-        aria-describedby={message ? description : undefined} onClick={launch?.start}>
+        aria-describedby={message ? description : undefined} onClick={() => launch?.start?.()}>
         <Icon name="debug" size={15} /><span>{t("problemDebugStart")}</span>
       </button>
       {message && <p id={description} role="status">{message}</p>}

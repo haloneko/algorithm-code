@@ -7,3 +7,13 @@
   mask-size: contain;
   forced-color-adjust: none;
 }
+
+@keyframes app-icon-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-icon[data-icon="spinner"] {
+    animation: app-icon-spin 800ms linear infinite;
+  }
+}

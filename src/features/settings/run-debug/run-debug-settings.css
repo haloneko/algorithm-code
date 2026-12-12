@@ -143,16 +143,6 @@
   --run-debug-tone: var(--error-color);
 }
 
-@keyframes run-debug-status-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .run-debug-settings__badge[data-status="checking"] .app-icon {
-    animation: run-debug-status-spin 800ms linear infinite;
-  }
-}
-
 .run-debug-settings__path {
   font-family: var(--editor-font-family);
   overflow-wrap: anywhere;
