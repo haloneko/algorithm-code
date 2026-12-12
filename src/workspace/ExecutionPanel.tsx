@@ -64,12 +64,12 @@ export function ExecutionPanel({ mode, run, output, ready, inputClosed, inputErr
         {output.map((chunk, index) => <span key={index} data-stream={chunk.stream}>{chunk.text}</span>)}
         {run?.state === "running" && !ready && <span>{`${t("problemRunRunning")}\n`}</span>}
         {run?.state === "complete" && <span className="workbench-terminal__status">
-          {`\n${t(runStatus[run.result.status])} · ${t("problemRunDuration", { duration: run.result.durationMs })}\n`}
+          {t(runStatus[run.result.status])} · {t("problemRunDuration", { duration: run.result.durationMs })}
         </span>}
         {run?.state === "failed" && <span className="workbench-terminal__status">
-          {`\n${t("problemRunFailed")} (${run.error})\n`}
+          {t("problemRunFailed")} ({run.error})
         </span>}
-        {inputError && <span className="workbench-terminal__error" role="alert">{`${inputError}\n`}</span>}
+        {inputError && <span className="workbench-terminal__error" role="alert">{inputError}</span>}
         {acceptingInput && <><span className="workbench-terminal__prompt" aria-hidden="true">› </span>
           <span ref={input} className="workbench-terminal__editor" role="textbox"
           aria-label={t("executionInput")} contentEditable suppressContentEditableWarning spellCheck={false}
@@ -88,10 +88,10 @@ export function ExecutionPanel({ mode, run, output, ready, inputClosed, inputErr
       </> : <>
         {debug?.stdout && <span data-stream="stdout">{debug.stdout}</span>}
         {debug?.stderr && <span data-stream="stderr">{debug.stderr}</span>}
-        {debug?.errorDetail && <span className="workbench-terminal__error">{`\n${debug.errorDetail}\n`}</span>}
+        {debug?.errorDetail && <span className="workbench-terminal__error">{debug.errorDetail}</span>}
         {debug && <span className="workbench-terminal__status">
-          {`\n${t(debug.status === "starting" ? "problemDebugStarting" : debug.status === "running" ? "problemDebugRunning"
-            : debug.status === "paused" ? "problemDebugPaused" : debug.status === "failed" ? "problemDebugFailed" : "problemDebugFinished")}\n`}
+          {t(debug.status === "starting" ? "problemDebugStarting" : debug.status === "running" ? "problemDebugRunning"
+            : debug.status === "paused" ? "problemDebugPaused" : debug.status === "failed" ? "problemDebugFailed" : "problemDebugFinished")}
         </span>}
       </>}</pre>
     </ScrollArea>
