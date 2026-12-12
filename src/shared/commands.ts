@@ -44,6 +44,7 @@ export const commands = {
   "file.openFolder": { scope: "window", titleKey: "fileOpenFolder" },
   "file.save": { scope: "window", titleKey: "fileSave", defaultKey: "Ctrl+S", alternateKey: "Meta+S" },
   "file.saveAs": { scope: "window", titleKey: "fileSaveAs", defaultKey: "Ctrl+Shift+S", alternateKey: "Meta+Shift+S" },
+  "file.closeFolder": { scope: "window", titleKey: "fileCloseFolder" },
   "menu.file": { scope: "window", titleKey: "files", defaultKey: "Alt+F" },
   "menu.edit": { scope: "window", titleKey: "editMenu", defaultKey: "Alt+E" },
   "menu.selection": { scope: "window", titleKey: "selectionMenu", defaultKey: "Alt+S" },

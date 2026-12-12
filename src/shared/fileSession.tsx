@@ -31,6 +31,7 @@ interface FileSessionContext {
   newFile(language?: CodeLanguage): Promise<void>;
   openFile(): Promise<void>;
   openFolder(): Promise<void>;
+  closeFolder(): Promise<void>;
   openPath(path: string): Promise<string | undefined>;
   saveFile(saveAs?: boolean, id?: string): Promise<void>;
 }
@@ -178,7 +179,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     return id;
   }
 
-  function showOpenedFolder(next: FolderEntry) {
+  function updateFolder(next?: FolderEntry) {
     setFolder(next);
     setFolderRevision((value) => value + 1);
     setError(activeIdRef.current);
@@ -195,7 +196,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
             if (opened.kind === "file") {
               openDocument(opened.entry);
             } else {
-              showOpenedFolder(opened.entry);
+              updateFolder(opened.entry);
             }
           } catch (cause) { setError(activeIdRef.current, message(cause)); }
         }
@@ -245,7 +246,17 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     setBusy(true);
     try {
       const next = await invoke<FolderEntry | null>("open_folder");
-      if (next) showOpenedFolder(next);
+      if (next) updateFolder(next);
+    } catch (cause) { setError(activeIdRef.current, message(cause)); }
+    finally { setBusy(false); }
+  }
+
+  async function closeFolder() {
+    if (!isTauri() || busy || !folder) return;
+    setBusy(true);
+    try {
+      await invoke<void>("close_folder");
+      updateFolder(undefined);
     } catch (cause) { setError(activeIdRef.current, message(cause)); }
     finally { setBusy(false); }
   }
@@ -277,7 +288,6 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
         updateDocuments((current) => current[id] ? { ...current, [id]: {
           ...current[id], file: next, saved: doc.text, error: undefined,
         } } : current);
-        setFolder((await invoke<FolderEntry | null>("current_folder")) ?? undefined);
         setFolderRevision((value) => value + 1);
       }
     } catch (cause) { setError(id, message(cause)); }
@@ -285,7 +295,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
   }
 
   return <Context value={{ documents, activeId, folder, folderRevision, busy,
-    activate, closeDocuments, setText, newFile, openFile, openFolder, openPath, saveFile }}>{children}</Context>;
+    activate, closeDocuments, setText, newFile, openFile, openFolder, closeFolder, openPath, saveFile }}>{children}</Context>;
 }
 
 export function useFileSession(id?: string) {
@@ -317,6 +327,7 @@ export function useFileSession(id?: string) {
     newFile: context.newFile,
     openFile: context.openFile,
     openFolder: context.openFolder,
+    closeFolder: context.closeFolder,
     openPath: context.openPath,
     saveFile: context.saveFile,
   };

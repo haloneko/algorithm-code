@@ -51,6 +51,8 @@
   "fileFolderRefresh": "Refresh folder",
   "fileSave": "Save",
   "fileSaveAs": "Save As…",
+  "fileClose": "Close File",
+  "fileCloseFolder": "Close Folder",
   "fileUnsupportedLanguage": "This file type cannot run or debug",
   "fileSaved": "Saved",
   "fileUnsaved": "Unsaved",

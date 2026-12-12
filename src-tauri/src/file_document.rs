@@ -86,8 +86,8 @@ fn root_path(state: &FolderState) -> Result<Option<PathBuf>, String> {
     Ok(state.0.lock().map_err(|error| error.to_string())?.clone())
 }
 
-fn set_root(state: &FolderState, path: &Path) -> Result<(), String> {
-    *state.0.lock().map_err(|error| error.to_string())? = Some(path.to_path_buf());
+fn set_root(state: &FolderState, path: Option<&Path>) -> Result<(), String> {
+    *state.0.lock().map_err(|error| error.to_string())? = path.map(Path::to_path_buf);
     Ok(())
 }
 
@@ -96,7 +96,7 @@ fn open_folder_at_path(state: &FolderState, path: &Path) -> Result<FolderEntry, 
     if !path.is_dir() {
         return Err("所选路径不是文件夹".into());
     }
-    set_root(state, &path)?;
+    set_root(state, Some(&path))?;
     Ok(folder_entry(&path, true))
 }
 
@@ -112,6 +112,11 @@ fn checked_path(state: &FolderState, path: &Path) -> Result<PathBuf, String> {
 #[tauri::command]
 pub(crate) fn current_folder(state: State<'_, FolderState>) -> Result<Option<FolderEntry>, String> {
     Ok(root_path(&state)?.map(|path| folder_entry(&path, true)))
+}
+
+#[tauri::command]
+pub(crate) fn close_folder(state: State<'_, FolderState>) -> Result<(), String> {
+    set_root(&state, None)
 }
 
 #[tauri::command]
@@ -388,6 +393,24 @@ mod tests {
             root_path(&folder).unwrap(),
             Some(workspace.canonicalize().unwrap())
         );
+    }
+
+    #[test]
+    fn closing_folder_clears_root_and_keeps_files_intact() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sample.py");
+        fs::write(&path, "print(1)").unwrap();
+        let folder = FolderState::default();
+        open_folder_at_path(&folder, directory.path()).unwrap();
+        assert!(checked_path(&folder, &path).is_ok());
+
+        set_root(&folder, None).unwrap();
+        assert_eq!(root_path(&folder).unwrap(), None);
+        assert!(checked_path(&folder, &path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "print(1)");
+
+        open_folder_at_path(&folder, directory.path()).unwrap();
+        assert!(checked_path(&folder, &path).is_ok());
     }
 
     #[test]

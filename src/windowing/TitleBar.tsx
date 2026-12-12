@@ -13,7 +13,7 @@ import { registerWindowShortcuts } from "../shared/keybindings";
 import { commandEntries, ContextMenu, type MenuEntry } from "../shared/ContextMenu";
 import { StatusMessage } from "../shared/StatusMessage";
 import { useFileSession } from "../shared/fileSession";
-import { openWorkspaceTarget } from "../workspace/navigation";
+import { openWorkspaceTarget, useCloseActiveFile } from "../workspace/navigation";
 
 const desktopWindow = isTauri() ? getCurrentWindow() : undefined;
 const topMenus = ["menu.file", "menu.edit", "menu.selection", "menu.help"] as const;
@@ -28,6 +28,7 @@ interface TitleBarProps {
 
 export function TitleBar({ sidebar, feedback }: TitleBarProps) {
   const files = useFileSession();
+  const closeActiveFile = useCloseActiveFile();
   const menuButtons = useRef<Partial<Record<TopMenu, HTMLButtonElement>>>({});
   const [openMenu, setOpenMenu] = useState<{ id: TopMenu; x: number; y: number; anchor: HTMLElement } | null>(null);
   const activeEditor = menuEditor(files.activeId);
@@ -79,7 +80,11 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
 
   function menuEntries(id: TopMenu): MenuEntry[] {
     switch (id) {
-      case "menu.file": return commandEntries(fileActions, "file.save");
+      case "menu.file": return [
+        ...commandEntries(fileActions, "file.save"),
+        { command: "workbench.closeActiveTab", label: t("fileClose"), separated: true, run: closeActiveFile },
+        { command: "file.closeFolder", run: files.folder && !files.busy ? files.closeFolder : undefined },
+      ];
       case "menu.edit": return editorMenuItems(editItems);
       case "menu.selection": return editorMenuItems(selectionItems);
       case "menu.help": return [

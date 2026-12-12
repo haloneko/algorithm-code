@@ -51,6 +51,8 @@
   "fileFolderRefresh": "重新整理資料夾",
   "fileSave": "儲存",
   "fileSaveAs": "另存新檔…",
+  "fileClose": "關閉檔案",
+  "fileCloseFolder": "關閉資料夾",
   "fileUnsupportedLanguage": "此檔案類型無法執行或偵錯",
   "fileSaved": "已儲存",
   "fileUnsaved": "未儲存",

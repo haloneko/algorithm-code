@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { WorkspaceTarget } from "./layout";
 
 // The title bar and file session live outside the workbench.
@@ -11,4 +12,25 @@ export function onOpenWorkspaceTarget(open: (target: WorkspaceTarget) => void) {
   const handle = (event: Event) => open((event as CustomEvent<WorkspaceTarget>).detail);
   navigation.addEventListener("open", handle);
   return () => navigation.removeEventListener("open", handle);
+}
+
+let closeActiveFile: (() => void) | undefined;
+
+export function registerCloseActiveFile(close: () => void) {
+  closeActiveFile = close;
+  navigation.dispatchEvent(new Event("close-file-changed"));
+  return () => {
+    if (closeActiveFile !== close) return;
+    closeActiveFile = undefined;
+    navigation.dispatchEvent(new Event("close-file-changed"));
+  };
+}
+
+function subscribeCloseActiveFile(notify: () => void) {
+  navigation.addEventListener("close-file-changed", notify);
+  return () => navigation.removeEventListener("close-file-changed", notify);
+}
+
+export function useCloseActiveFile() {
+  return useSyncExternalStore(subscribeCloseActiveFile, () => closeActiveFile);
 }

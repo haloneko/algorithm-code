@@ -51,6 +51,8 @@
   "fileFolderRefresh": "刷新文件夹",
   "fileSave": "保存",
   "fileSaveAs": "另存为…",
+  "fileClose": "关闭文件",
+  "fileCloseFolder": "关闭文件夹",
   "fileUnsupportedLanguage": "此文件类型不能运行或调试",
   "fileSaved": "已保存",
   "fileUnsaved": "未保存",

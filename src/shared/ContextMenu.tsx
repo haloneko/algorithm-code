@@ -13,7 +13,7 @@ export type MenuCommands = Partial<Record<TitledCommandId, () => void>>;
 export type MenuEntry = {
   run?: () => void;
   separated?: boolean;
-} & ({ command: TitledCommandId } | { id: string; label: string });
+} & ({ command: TitledCommandId; label?: string } | { id: string; label: string });
 
 export function commandEntries(items: MenuCommands, separateBefore?: TitledCommandId): MenuEntry[] {
   return (Object.keys(items) as TitledCommandId[]).map((command) => ({
@@ -103,7 +103,7 @@ export function ContextMenu({ x, y, label, entries, anchor, onDismiss }: Context
       {entries.map((entry) => {
         const { run, separated } = entry;
         const id = "command" in entry ? entry.command : entry.id;
-        const text = "command" in entry ? t(commands[entry.command].titleKey) : entry.label;
+        const text = "command" in entry ? entry.label ?? t(commands[entry.command].titleKey) : entry.label;
         const shortcut = "command" in entry ? shortcutFor(entry.command, settings?.keybindings) : null;
         const shortcutLabel = shortcut && formatShortcut(shortcut);
         return (
