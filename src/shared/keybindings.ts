@@ -11,7 +11,7 @@ const localKeyboard = "input, textarea, select, [role=menu], [role=dialog], dial
 type ScopeHandlers<S extends CommandScope = CommandScope> =
   CommandHandlers<S> | ((origin: EventTarget | null) => CommandHandlers<S> | undefined);
 const scopes = new WeakMap<EventTarget, { scope: CommandScope; handlers: ScopeHandlers }>();
-let windowShortcuts: CommandHandlers<"window"> | undefined;
+const windowShortcuts = new Set<CommandHandlers<"window">>();
 type Recorder = { button: HTMLButtonElement; finish: (shortcut?: string) => void };
 let recorder: Recorder | undefined;
 const browserChords = new Set([
@@ -50,8 +50,8 @@ export function registerShortcutScope<S extends Exclude<CommandScope, "window">>
 }
 
 export function registerWindowShortcuts(handlers: CommandHandlers<"window">) {
-  windowShortcuts = handlers;
-  return () => { if (windowShortcuts === handlers) windowShortcuts = undefined; };
+  windowShortcuts.add(handlers);
+  return () => { windowShortcuts.delete(handlers); };
 }
 
 export function registerShortcutRecorder(button: HTMLButtonElement, finish: Recorder["finish"]) {
@@ -104,8 +104,10 @@ function dispatchShortcut(event: KeyboardEvent, phase: "focused" | "outer") {
     if (target instanceof Element && target.matches(localKeyboard)) break;
   }
   // Try window commands after local and workspace commands, even inside inputs and dialogs.
-  if (phase === "outer" && windowShortcuts) {
-    dispatch("window", windowShortcuts);
+  if (phase === "outer") {
+    for (const handlers of windowShortcuts) {
+      if (dispatch("window", handlers)) return;
+    }
   }
 }
 

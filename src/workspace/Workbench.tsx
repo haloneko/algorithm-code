@@ -9,7 +9,7 @@ import { SplitSeparator } from "../shared/ui/SplitSeparator";
 import { useFileSession } from "../shared/fileSession";
 import { FileTypeIcon } from "../shared/FileTypeIcon";
 import { fallbackLocale, locale, t } from "../i18n";
-import { ContextMenu, type MenuCommands } from "../shared/ContextMenu";
+import { commandEntries, ContextMenu, type MenuCommands } from "../shared/ContextMenu";
 import { Icon } from "../shared/Icon";
 import { registerShortcutScope } from "../shared/keybindings";
 import { ScrollArea } from "../shared/ui/ScrollArea";
@@ -21,6 +21,7 @@ import {
   type WorkspaceTarget,
 } from "./layout";
 import { PaneDropPreview } from "./PaneDropPreview";
+import { onOpenWorkspaceTarget } from "./navigation";
 import { PaneSeparator } from "./PaneSeparator";
 import { WorkspaceSidebar } from "./sidebar";
 import { workspaceSections } from "./sidebarMenu";
@@ -361,14 +362,6 @@ export function Workbench() {
     rawDispatch({ type: "open", tabId: workspaceTabId(target), target });
   }, []);
 
-  useEffect(() => {
-    const reveal = (event: Event) => {
-      const target = { id: "file-editor", params: { document: (event as CustomEvent<string>).detail } };
-      rawDispatch({ type: "open", tabId: workspaceTabId(target), target });
-    };
-    window.addEventListener("file-session:open", reveal);
-    return () => window.removeEventListener("file-session:open", reveal);
-  }, []);
   const [sidebarSection, setSidebarSection] = useState<string | undefined>(workspaceSections[0]?.id);
   const [tabMenu, setTabMenu] = useState<TabMenuAnchor | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
@@ -455,17 +448,19 @@ export function Workbench() {
     dispatch({ type: "select", tabId: id });
   }
 
-  function changeTarget(target: WorkspaceTarget, type: "open" | "updateTarget") {
+  const changeTarget = useCallback((target: WorkspaceTarget, type: "open" | "updateTarget") => {
     const view = workspaceViews.get(target.id);
     if (!view) return;
     const id = workspaceTabId(target, view.singleton);
     if (type === "open") revealTab(id);
-    dispatch({ type, tabId: id, target });
-  }
+    rawDispatch({ type, tabId: id, target });
+  }, []);
 
-  function openTarget(target: WorkspaceTarget) {
+  const openTarget = useCallback((target: WorkspaceTarget) => {
     changeTarget(target, "open");
-  }
+  }, [changeTarget]);
+
+  useEffect(() => onOpenWorkspaceTarget(openTarget), [openTarget]);
 
   function dismissTabMenu(restoreFocus: boolean) {
     if (restoreFocus && tabMenu) tabLabel(tabMenu.tabId)?.focus({ preventScroll: true });
@@ -607,7 +602,7 @@ export function Workbench() {
       {tabMenu && tabMenuPane?.tabs.includes(tabMenu.tabId) && (
         <ContextMenu key={`${tabMenu.pane}:${tabMenu.tabId}`} x={tabMenu.x} y={tabMenu.y}
           label={t("tabActions")} onDismiss={dismissTabMenu}
-          items={tabCommands(tabMenuPane, tabMenu.tabId)} />
+          entries={commandEntries(tabCommands(tabMenuPane, tabMenu.tabId))} />
       )}
       <footer className="workbench-status" aria-label={t("workspace")}>
         <span className="workbench-status__page">{statusTitle}</span>

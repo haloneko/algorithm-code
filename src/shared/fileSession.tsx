@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, type PropsWithC
 import { languageForFileName, type CodeLanguage } from "./codeLanguages";
 import { useSettings } from "./settings";
 import { t } from "../i18n";
+import { openWorkspaceTarget } from "../workspace/navigation";
 
 interface NativeFile { name: string; path: string; content: string }
 export interface FolderEntry { name: string; path: string; isDirectory: boolean }
@@ -57,7 +58,7 @@ function draft(id: string, language: CodeLanguage): DocumentState {
 }
 
 function reveal(id: string) {
-  window.dispatchEvent(new CustomEvent("file-session:open", { detail: id }));
+  openWorkspaceTarget({ id: "file-editor", params: { document: id } });
 }
 
 export function FileSessionProvider({ children }: PropsWithChildren) {
@@ -281,18 +282,6 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     } catch (cause) { setError(id, message(cause)); }
     finally { setBusy(false); }
   }
-
-  useEffect(() => {
-    const handle = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
-      const key = event.key.toLowerCase();
-      if (key === "n") { event.preventDefault(); void newFile(); }
-      if (key === "o") { event.preventDefault(); void openFile(); }
-      if (key === "s") { event.preventDefault(); void saveFile(event.shiftKey); }
-    };
-    document.addEventListener("keydown", handle);
-    return () => document.removeEventListener("keydown", handle);
-  });
 
   return <Context value={{ documents, activeId, folder, folderRevision, busy,
     activate, closeDocuments, setText, newFile, openFile, openFolder, openPath, saveFile }}>{children}</Context>;

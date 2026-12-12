@@ -21,6 +21,9 @@
 }
 
 .shortcut-row { padding-block: 12px; }
+:where(.shortcut-list[data-readonly="true"]) :is(.shortcut-list__head, .shortcut-row) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 .shortcut-command strong,
 .shortcut-command small { display: block; }
 
