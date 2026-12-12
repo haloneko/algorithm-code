@@ -14,12 +14,22 @@
   position: relative;
   z-index: 1;
   display: flex;
-  block-size: 36px;
+  block-size: 32px;
   color: var(--title-bar-color);
   background: var(--navigation-background);
   border-block-end: 1px solid var(--workbench-border);
-  font-size: var(--ui-font-size-control);
+  font-size: max(12px, var(--ui-font-size-small));
   line-height: 1.25;
+}
+
+.title-bar__brand {
+  display: grid;
+  place-items: center;
+  flex: 0 0 36px;
+}
+
+.title-bar__brand img {
+  pointer-events: none;
 }
 
 .title-bar__drag {
@@ -35,29 +45,29 @@
 .title-bar__menus {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding-inline: 6px;
+  gap: 1px;
 }
 
-.title-bar__menu { display: flex; align-items: center; }
-
-.title-bar .title-bar__menu > button {
+.title-bar .title-bar__menus > button {
+  display: flex;
+  align-items: center;
   inline-size: auto;
-  block-size: 27px;
-  padding-inline: 11px;
-  border-radius: 5px;
-  font-weight: 500;
+  block-size: 24px;
+  padding-inline: 8px;
+  border-radius: 4px;
+  font: inherit;
   white-space: nowrap;
 }
 
-.title-bar .title-bar__menu > button[aria-expanded="true"] {
+.title-bar .title-bar__menus > button[aria-expanded="true"] {
   background: var(--title-bar-hover);
 }
 
-.title-bar .title-bar__menu > button:focus-visible {
+.title-bar .title-bar__menus > button:focus-visible {
   outline: 2px solid var(--accent-color);
   outline-offset: -2px;
 }
+
 .title-bar button {
   display: grid;
   place-items: center;
@@ -74,6 +84,17 @@
 
 .title-bar .title-bar__sidebar {
   inline-size: 38px;
+}
+
+@media (max-width: 520px) {
+  .title-bar__brand { flex-basis: 34px; }
+  .title-bar__menus { font-size: min(1em, 13px); }
+  .title-bar .title-bar__menus > button { padding-inline: 4px; }
+  .title-bar__controls > button { inline-size: 34px; }
+}
+
+@media (max-width: 420px) {
+  .title-bar__menus button > span { display: none; }
 }
 
 .title-bar .title-bar__close:enabled:hover {

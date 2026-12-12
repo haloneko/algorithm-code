@@ -1,33 +1,25 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { redoDepth, undoDepth } from "@codemirror/commands";
-import { useEffect, useState, type MouseEvent } from "react";
-import { t, type MessageKey } from "../i18n";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import appIcon from "../../src-tauri/app-icon.svg?no-inline";
+import { locale, t } from "../i18n";
+import { workspaceView as helpView } from "../features/help/view";
+import { workspaceView as aboutView } from "../features/settings/about/view";
 import { menuEditor, runEditorMenuCommand, type EditorMenuCommand } from "../features/files/editorMenu";
 import { Icon } from "../shared/Icon";
-import { ContextMenu, type MenuEntry } from "../shared/ContextMenu";
+import { commands, type CommandHandlers } from "../shared/commands";
+import { registerWindowShortcuts } from "../shared/keybindings";
+import { commandEntries, ContextMenu, type MenuEntry } from "../shared/ContextMenu";
 import { StatusMessage } from "../shared/StatusMessage";
 import { useFileSession } from "../shared/fileSession";
+import { openWorkspaceTarget, useCloseActiveFile } from "../workspace/navigation";
 
 const desktopWindow = isTauri() ? getCurrentWindow() : undefined;
-type TopMenu = "file" | "edit" | "selection";
-
-const editItems: { command: EditorMenuCommand; label: MessageKey; shortcut?: string; group?: boolean }[] = [
-  { command: "undo", label: "editorUndo", shortcut: "Ctrl+Z" },
-  { command: "redo", label: "editorRedo", shortcut: "Ctrl+Shift+Z" },
-  { command: "cut", label: "editorCut", shortcut: "Ctrl+X", group: true },
-  { command: "copy", label: "editorCopy", shortcut: "Ctrl+C" },
-  { command: "paste", label: "editorPaste", shortcut: "Ctrl+V" },
-  { command: "find", label: "editorFind", shortcut: "Ctrl+F", group: true },
-  { command: "replace", label: "editorReplace", shortcut: "Ctrl+H" },
-];
-const selectionItems: { command: EditorMenuCommand; label: MessageKey; shortcut?: string; group?: boolean }[] = [
-  { command: "selectAll", label: "editorSelectAll", shortcut: "Ctrl+A" },
-  { command: "selectLine", label: "editorSelectLine", shortcut: "Ctrl+L" },
-  { command: "expandSelection", label: "editorExpandSelection", group: true },
-  { command: "cursorAbove", label: "editorCursorAbove" },
-  { command: "cursorBelow", label: "editorCursorBelow" },
-];
+const topMenus = ["menu.file", "menu.edit", "menu.selection", "menu.help"] as const;
+type TopMenu = typeof topMenus[number];
+const editItems: EditorMenuCommand[] = ["undo", "redo", "cut", "copy", "paste", "find", "replace"];
+const selectionItems: EditorMenuCommand[] = ["selectAll", "selectLine", "expandSelection", "cursorAbove", "cursorBelow"];
 
 interface TitleBarProps {
   sidebar?: { visible: boolean; toggle: () => void };
@@ -36,6 +28,8 @@ interface TitleBarProps {
 
 export function TitleBar({ sidebar, feedback }: TitleBarProps) {
   const files = useFileSession();
+  const closeActiveFile = useCloseActiveFile();
+  const menuButtons = useRef<Partial<Record<TopMenu, HTMLButtonElement>>>({});
   const [openMenu, setOpenMenu] = useState<{ id: TopMenu; x: number; y: number; anchor: HTMLElement } | null>(null);
   const activeEditor = menuEditor(files.activeId);
   const [maximized, setMaximized] = useState(false);
@@ -50,13 +44,30 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
       ? { state: "error" as const, message: actionState === "error" ? t("windowActionFailed") : t("windowStateFailed") }
       : feedback;
 
-  function editorMenuItems(items: typeof editItems): MenuEntry[] {
-    return items.map(({ command, label, shortcut, group }) => {
+  const fileActions = {
+    "file.new": files.newFile,
+    "file.newPython": () => files.newFile("python"),
+    "file.newCpp": () => files.newFile("cpp"),
+    "file.open": desktopWindow ? files.openFile : undefined,
+    "file.openFolder": desktopWindow ? files.openFolder : undefined,
+    "file.save": desktopWindow ? () => files.saveFile() : undefined,
+    "file.saveAs": desktopWindow ? () => files.saveFile(true) : undefined,
+  } satisfies CommandHandlers<"window">;
+
+  useLayoutEffect(() => {
+    if (!sidebar) return;
+    const handlers: CommandHandlers<"window"> = { ...fileActions };
+    for (const id of topMenus) handlers[id] = () => menuButtons.current[id]?.click();
+    return registerWindowShortcuts(handlers);
+  });
+
+  function editorMenuItems(items: EditorMenuCommand[]): MenuEntry[] {
+    return items.map((command) => {
       const disabled = !activeEditor || ((command === "undo" || command === "redo" || command === "cut" || command === "paste") && activeEditor.state.readOnly)
         || command === "undo" && undoDepth(activeEditor.state) === 0
         || command === "redo" && redoDepth(activeEditor.state) === 0
         || command === "cut" && activeEditor.state.selection.main.empty;
-      return { id: command, label: t(label), shortcut, separated: group,
+      return { command: `editor.${command}`, separated: command === "cut" || command === "find" || command === "expandSelection",
         run: disabled ? undefined : () => { void runEditorMenuCommand(files.activeId, command); } };
     });
   }
@@ -67,16 +78,24 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
     setOpenMenu((current) => current?.id === id ? null : { id, x: left, y: bottom, anchor });
   }
 
-  const menuEntries: MenuEntry[] = openMenu?.id === "file" ? [
-    { id: "new", label: t("fileNew"), shortcut: "Ctrl+N", run: () => { void files.newFile(); } },
-    { id: "open", label: t("fileOpen"), shortcut: "Ctrl+O", run: desktopWindow ? () => { void files.openFile(); } : undefined },
-    { id: "folder", label: t("fileOpenFolder"), run: desktopWindow ? () => { void files.openFolder(); } : undefined },
-    { id: "save", label: t("fileSave"), shortcut: "Ctrl+S", separated: true,
-      run: desktopWindow ? () => { void files.saveFile(); } : undefined },
-    { id: "saveAs", label: t("fileSaveAs"), shortcut: "Ctrl+Shift+S",
-      run: desktopWindow ? () => { void files.saveFile(true); } : undefined },
-  ] : openMenu?.id === "edit" ? editorMenuItems(editItems)
-    : openMenu?.id === "selection" ? editorMenuItems(selectionItems) : [];
+  function menuEntries(id: TopMenu): MenuEntry[] {
+    switch (id) {
+      case "menu.file": return [
+        ...commandEntries(fileActions, "file.save"),
+        { command: "workbench.closeActiveTab", label: t("fileClose"), separated: true, run: closeActiveFile },
+        { command: "file.closeFolder", run: files.folder && !files.busy ? files.closeFolder : undefined },
+      ];
+      case "menu.edit": return editorMenuItems(editItems);
+      case "menu.selection": return editorMenuItems(selectionItems);
+      case "menu.help": return [
+        ...Object.values(helpView.variants).map(({ title, params }) => ({
+          id: title, label: t(title), run: () => openWorkspaceTarget({ id: helpView.id, params }),
+        })),
+        { id: aboutView.id, label: t("helpAbout"), separated: true,
+          run: () => openWorkspaceTarget({ id: aboutView.id, params: {} }) },
+      ];
+    }
+  }
 
   async function runAction(action: "minimize" | "toggleMaximize" | "close") {
     if (!desktopWindow || controlsDisabled) return;
@@ -131,19 +150,26 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
 
   return (
     <header className="title-bar">
+      <div className="title-bar__brand" data-tauri-drag-region>
+        <img src={appIcon} alt="Algorithm Code" width="14" height="14" draggable={false} />
+      </div>
       {sidebar && <div className="title-bar__menus" role="menubar" aria-label={t("menuBar")}>
-        {(["file", "edit", "selection"] as const).map((menu) =>
-          <div key={menu} className="title-bar__menu">
-            <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={openMenu?.id === menu}
-              onClick={(event) => toggleMenu(event, menu)}>
-              {t(menu === "file" ? "files" : menu === "edit" ? "editMenu" : "selectionMenu")}
+        {topMenus.map((id) => {
+          const { titleKey, defaultKey } = commands[id];
+          return (
+            <button key={id} ref={(button) => { menuButtons.current[id] = button ?? undefined; }}
+              type="button" role="menuitem" aria-haspopup="menu" aria-expanded={openMenu?.id === id}
+              aria-keyshortcuts={defaultKey} onClick={(event) => toggleMenu(event, id)}>
+              {t(titleKey)}
+              {locale.startsWith("zh") && <span aria-hidden="true">({defaultKey.slice(-1)})</span>}
             </button>
-          </div>)}
+          );
+        })}
       </div>}
       {openMenu && <ContextMenu key={openMenu.id} x={openMenu.x} y={openMenu.y}
         anchor={openMenu.anchor}
-        label={t(openMenu.id === "file" ? "files" : openMenu.id === "edit" ? "editMenu" : "selectionMenu")}
-        entries={menuEntries} onDismiss={(restoreFocus) => {
+        label={t(commands[openMenu.id].titleKey)}
+        entries={menuEntries(openMenu.id)} onDismiss={(restoreFocus) => {
           if (restoreFocus) openMenu.anchor.focus({ preventScroll: true });
           setOpenMenu(null);
         }} />}

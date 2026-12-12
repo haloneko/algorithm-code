@@ -10,25 +10,27 @@ import "./context-menu.css";
 
 // In display order. A present command without a handler is shown disabled.
 export type MenuCommands = Partial<Record<TitledCommandId, () => void>>;
-export interface MenuEntry {
-  id: string;
-  label: string;
-  shortcut?: string;
+export type MenuEntry = {
   run?: () => void;
   separated?: boolean;
+} & ({ command: TitledCommandId; label?: string } | { id: string; label: string });
+
+export function commandEntries(items: MenuCommands, separateBefore?: TitledCommandId): MenuEntry[] {
+  return (Object.keys(items) as TitledCommandId[]).map((command) => ({
+    command, run: items[command], separated: command === separateBefore,
+  }));
 }
 
 interface ContextMenuProps {
   x: number;
   y: number;
   label: string;
-  items?: MenuCommands;
-  entries?: readonly MenuEntry[];
+  entries: readonly MenuEntry[];
   anchor?: HTMLElement | null;
   onDismiss: (restoreFocus: boolean) => void;
 }
 
-export function ContextMenu({ x, y, label, items, entries, anchor, onDismiss }: ContextMenuProps) {
+export function ContextMenu({ x, y, label, entries, anchor, onDismiss }: ContextMenuProps) {
   const menu = useRef<HTMLDivElement>(null);
   const { settings } = useSettings();
 
@@ -50,7 +52,7 @@ export function ContextMenu({ x, y, label, items, entries, anchor, onDismiss }: 
       const first = element.querySelector<HTMLButtonElement>("button:enabled") ?? element;
       first.focus({ preventScroll: true });
     }
-  }, [items, entries, settings?.keybindings, x, y]);
+  }, [entries, settings?.keybindings, x, y]);
 
   useEffect(() => {
     const dismiss = () => onDismiss(false);
@@ -98,28 +100,22 @@ export function ContextMenu({ x, y, label, items, entries, anchor, onDismiss }: 
   return createPortal(
     <ScrollArea ref={menu} className="floating-surface context-menu" role="menu" aria-label={label} tabIndex={-1}
       orientation="vertical" focusScrollbar={false} onKeyDown={handleKeyDown}>
-      {(entries ?? []).map(({ id, label: text, shortcut, run, separated }) => (
-        <button key={id} type="button" role="menuitem" tabIndex={-1}
-          className={separated ? "context-menu__separated" : undefined}
-          aria-keyshortcuts={run ? shortcut?.replace(/^Ctrl\+/, "Control+") : undefined}
-          disabled={!run} onClick={() => { onDismiss(false); run?.(); }}>
-          <span>{text}</span>
-          {shortcut && <span className="context-menu__shortcut" aria-hidden="true">{shortcut}</span>}
-        </button>
-      ))}
-      {(Object.keys(items ?? {}) as TitledCommandId[]).map((id) => {
-        const run = items?.[id];
-        const shortcut = shortcutFor(id, settings?.keybindings);
+      {entries.map((entry) => {
+        const { run, separated } = entry;
+        const id = "command" in entry ? entry.command : entry.id;
+        const text = "command" in entry ? entry.label ?? t(commands[entry.command].titleKey) : entry.label;
+        const shortcut = "command" in entry ? shortcutFor(entry.command, settings?.keybindings) : null;
         const shortcutLabel = shortcut && formatShortcut(shortcut);
         return (
           <button key={id} type="button" role="menuitem" tabIndex={-1}
+            className={separated ? "context-menu__separated" : undefined}
             aria-keyshortcuts={run ? shortcutLabel?.replace(/^Ctrl\+/, "Control+") : undefined}
             disabled={!run}
             onClick={() => {
               onDismiss(false);
               run?.();
             }}>
-            <span>{t(commands[id].titleKey)}</span>
+            <span>{text}</span>
             {shortcutLabel && <span className="context-menu__shortcut" aria-hidden="true">{shortcutLabel}</span>}
           </button>
         );

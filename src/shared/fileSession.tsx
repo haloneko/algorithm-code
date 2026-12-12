@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, type PropsWithC
 import { languageForFileName, type CodeLanguage } from "./codeLanguages";
 import { useSettings } from "./settings";
 import { t } from "../i18n";
+import { openWorkspaceTarget } from "../workspace/navigation";
 
 interface NativeFile { name: string; path: string; content: string }
 export interface FolderEntry { name: string; path: string; isDirectory: boolean }
@@ -27,14 +28,16 @@ interface FileSessionContext {
   activate(id: string): void;
   closeDocuments(ids: string[]): boolean;
   setText(id: string, text: string): void;
-  newFile(): Promise<void>;
+  newFile(language?: CodeLanguage): Promise<void>;
   openFile(): Promise<void>;
   openFolder(): Promise<void>;
+  closeFolder(): Promise<void>;
   openPath(path: string): Promise<string | undefined>;
   saveFile(saveAs?: boolean, id?: string): Promise<void>;
 }
 
 const Context = createContext<FileSessionContext | null>(null);
+const fallbackLanguage: CodeLanguage = "cpp";
 
 function message(error: unknown) {
   if (typeof error === "string") return error;
@@ -52,18 +55,19 @@ function documentName(doc: DocumentState) {
   });
 }
 
-function draft(id: string, language: CodeLanguage): DocumentState {
+function draft(id: string, language: CodeLanguage = fallbackLanguage): DocumentState {
   return { id, text: "", saved: "", draftLanguage: language };
 }
 
 function reveal(id: string) {
-  window.dispatchEvent(new CustomEvent("file-session:open", { detail: id }));
+  openWorkspaceTarget({ id: "file-editor", params: { document: id } });
 }
 
 export function FileSessionProvider({ children }: PropsWithChildren) {
   const { settings } = useSettings();
+  const defaultLanguage = settings?.editorDefaultLanguage;
   const [documents, setDocumentsState] = useState<Record<string, DocumentState>>(() => ({
-    "doc-1": draft("doc-1", "cpp"),
+    "doc-1": draft("doc-1", defaultLanguage),
   }));
   const documentsRef = useRef(documents);
   const nextId = useRef(2);
@@ -102,16 +106,15 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
-    if (!settings?.editorDefaultLanguage || initialLanguageSynced.current) return;
+    if (!defaultLanguage || initialLanguageSynced.current) return;
     initialLanguageSynced.current = true;
     const first = documentsRef.current["doc-1"];
-    if (first && !first.file && !first.text &&
-      first.draftLanguage !== settings.editorDefaultLanguage) {
+    if (first && !first.file && !first.text && first.draftLanguage !== defaultLanguage) {
       updateDocuments((current) => ({ ...current,
-        "doc-1": { ...current["doc-1"], draftLanguage: settings.editorDefaultLanguage },
+        "doc-1": { ...current["doc-1"], draftLanguage: defaultLanguage },
       }));
     }
-  }, [settings?.editorDefaultLanguage]);
+  }, [defaultLanguage]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -146,9 +149,9 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
       ? { ...current, [id]: { ...current[id], text } } : current);
   }
 
-  async function newFile() {
+  async function newFile(language = defaultLanguage) {
     const id = `doc-${nextId.current++}`;
-    updateDocuments((current) => ({ ...current, [id]: draft(id, settings?.editorDefaultLanguage ?? "cpp") }));
+    updateDocuments((current) => ({ ...current, [id]: draft(id, language) }));
     activate(id);
     reveal(id);
   }
@@ -169,14 +172,14 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     const id = `doc-${nextId.current++}`;
     updateDocuments((current) => ({ ...current, [id]: {
       id, file: next, text: next.content, saved: next.content,
-      draftLanguage: languageForFileName(next.name) ?? "cpp",
+      draftLanguage: languageForFileName(next.name) ?? fallbackLanguage,
     } }));
     activate(id);
     reveal(id);
     return id;
   }
 
-  function showOpenedFolder(next: FolderEntry) {
+  function updateFolder(next?: FolderEntry) {
     setFolder(next);
     setFolderRevision((value) => value + 1);
     setError(activeIdRef.current);
@@ -193,7 +196,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
             if (opened.kind === "file") {
               openDocument(opened.entry);
             } else {
-              showOpenedFolder(opened.entry);
+              updateFolder(opened.entry);
             }
           } catch (cause) { setError(activeIdRef.current, message(cause)); }
         }
@@ -243,7 +246,17 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     setBusy(true);
     try {
       const next = await invoke<FolderEntry | null>("open_folder");
-      if (next) showOpenedFolder(next);
+      if (next) updateFolder(next);
+    } catch (cause) { setError(activeIdRef.current, message(cause)); }
+    finally { setBusy(false); }
+  }
+
+  async function closeFolder() {
+    if (!isTauri() || busy || !folder) return;
+    setBusy(true);
+    try {
+      await invoke<void>("close_folder");
+      updateFolder(undefined);
     } catch (cause) { setError(activeIdRef.current, message(cause)); }
     finally { setBusy(false); }
   }
@@ -275,33 +288,20 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
         updateDocuments((current) => current[id] ? { ...current, [id]: {
           ...current[id], file: next, saved: doc.text, error: undefined,
         } } : current);
-        setFolder((await invoke<FolderEntry | null>("current_folder")) ?? undefined);
         setFolderRevision((value) => value + 1);
       }
     } catch (cause) { setError(id, message(cause)); }
     finally { setBusy(false); }
   }
 
-  useEffect(() => {
-    const handle = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
-      const key = event.key.toLowerCase();
-      if (key === "n") { event.preventDefault(); void newFile(); }
-      if (key === "o") { event.preventDefault(); void openFile(); }
-      if (key === "s") { event.preventDefault(); void saveFile(event.shiftKey); }
-    };
-    document.addEventListener("keydown", handle);
-    return () => document.removeEventListener("keydown", handle);
-  });
-
   return <Context value={{ documents, activeId, folder, folderRevision, busy,
-    activate, closeDocuments, setText, newFile, openFile, openFolder, openPath, saveFile }}>{children}</Context>;
+    activate, closeDocuments, setText, newFile, openFile, openFolder, closeFolder, openPath, saveFile }}>{children}</Context>;
 }
 
 export function useFileSession(id?: string) {
   const context = useContext(Context);
   if (!context) throw new Error("FileSessionProvider is missing");
-  const doc = context.documents[id ?? context.activeId] ?? draft("doc-0", "cpp");
+  const doc = context.documents[id ?? context.activeId] ?? draft("doc-0");
   return {
     id: doc.id,
     activeId: context.activeId,
@@ -327,6 +327,7 @@ export function useFileSession(id?: string) {
     newFile: context.newFile,
     openFile: context.openFile,
     openFolder: context.openFolder,
+    closeFolder: context.closeFolder,
     openPath: context.openPath,
     saveFile: context.saveFile,
   };

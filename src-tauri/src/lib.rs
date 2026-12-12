@@ -70,6 +70,7 @@ pub fn run() {
             file_document::new_file,
             file_document::current_folder,
             file_document::open_folder,
+            file_document::close_folder,
             file_document::read_directory,
             file_document::open_file_path,
             file_document::open_file,

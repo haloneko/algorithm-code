@@ -7,6 +7,8 @@ import { EditorView, keymap } from "@codemirror/view";
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
+import { shortcutFor } from "../../shared/commands";
+import { useSettings } from "../../shared/settings";
 import { codeLanguageExtensions, codeAutocomplete, syntaxDiagnostics } from "../../shared/editor/languageSupport";
 import { useFileSession } from "../../shared/fileSession";
 import { codeEditorBreakpointGutter, breakpointLines, debugLine as debugLineField,
@@ -56,6 +58,10 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   const [running, setRunning] = useState(false);
   const [position, setPosition] = useState({ line: 1, column: 1 });
   const [readOnly] = useState(() => new Compartment());
+  const [breakpointGutter] = useState(() => new Compartment());
+  const { settings } = useSettings();
+  const breakpointKey = shortcutFor("editor.toggleBreakpoint", settings?.keybindings);
+  const breakpointHint = t("problemDebugToggleBreakpoint");
 
   useLayoutEffect(() => { setEditorStatus(tabId, position); }, [setEditorStatus, tabId, position]);
   useEffect(() => () => setEditorStatus(tabId), [setEditorStatus, tabId]);
@@ -70,7 +76,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
         codeEditorSurfaceExtensions,
         ...(filesRef.current.language ? [codeLanguageExtensions(filesRef.current.language)] : []),
         codeSyntaxHighlighting,
-        codeEditorContent(t("fileEditor")), codeEditorBreakpointGutter(t("problemDebugToggleBreakpoint"), "F9"),
+        codeEditorContent(t("fileEditor")), breakpointGutter.of([]),
         breakpointLines, debugLineField, readOnly.of([]),
         indentOnInput(), indentUnit.of("    "), bracketMatching(), closeBrackets(), codeAutocomplete,
         keymap.of([...closeBracketsKeymap, ...completionKeymap, ...historyKeymap, ...codeEditorDefaultKeymap, ...lintKeymap, indentWithTab]),
@@ -90,7 +96,11 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     editor.current = instance;
     setView(instance);
     return () => { editor.current = null; setView(undefined); instance.destroy(); };
-  }, [files.revision, files.language, readOnly]);
+  }, [files.revision, files.language, readOnly, breakpointGutter]);
+
+  useLayoutEffect(() => {
+    view?.dispatch({ effects: breakpointGutter.reconfigure(codeEditorBreakpointGutter(breakpointHint, breakpointKey)) });
+  }, [view, breakpointGutter, breakpointHint, breakpointKey]);
 
   useLayoutEffect(() => {
     editor.current?.dispatch({ effects: readOnly.reconfigure(debugging

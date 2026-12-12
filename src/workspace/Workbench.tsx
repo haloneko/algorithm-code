@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type Dispatch, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { PanelHost } from "./PanelHost";
 import { EditorActionsContext, type EditorActions } from "../features/files/editorActions";
 import { EditorStatusContext, type EditorStatus } from "./editorStatus";
@@ -9,7 +9,7 @@ import { SplitSeparator } from "../shared/ui/SplitSeparator";
 import { useFileSession } from "../shared/fileSession";
 import { FileTypeIcon } from "../shared/FileTypeIcon";
 import { fallbackLocale, locale, t } from "../i18n";
-import { ContextMenu, type MenuCommands } from "../shared/ContextMenu";
+import { commandEntries, ContextMenu, type MenuCommands } from "../shared/ContextMenu";
 import { Icon } from "../shared/Icon";
 import { registerShortcutScope } from "../shared/keybindings";
 import { ScrollArea } from "../shared/ui/ScrollArea";
@@ -21,6 +21,7 @@ import {
   type WorkspaceTarget,
 } from "./layout";
 import { PaneDropPreview } from "./PaneDropPreview";
+import { onOpenWorkspaceTarget, registerCloseActiveFile } from "./navigation";
 import { PaneSeparator } from "./PaneSeparator";
 import { WorkspaceSidebar } from "./sidebar";
 import { workspaceSections } from "./sidebarMenu";
@@ -112,7 +113,7 @@ function PaneToolbar({ frame, number, targets, dispatch, drag, onOpenTabMenu, ed
   frame: PaneFrame;
   number: number;
   targets: ReadonlyMap<string, WorkspaceTarget>;
-  dispatch: Dispatch<LayoutAction>;
+  dispatch: (action: LayoutAction) => boolean;
   drag: ReturnType<typeof useTabDrag>;
   onOpenTabMenu: (anchor: TabMenuAnchor) => void;
   editorActions?: EditorActions;
@@ -187,13 +188,12 @@ function PaneToolbar({ frame, number, targets, dispatch, drag, onOpenTabMenu, ed
   }, [group.tabs]);
 
   function closeTab(tabId: string) {
+    if (!dispatch({ type: "close", pane, tabId })) return;
     const tab = tabLabel(tabId)?.parentElement;
     if (group.active === tabId || tab?.contains(document.activeElement)) {
       const next = closePaneTabs(group, tabId)?.active;
       if (next !== undefined) tabLabel(next)?.focus({ preventScroll: true });
     }
-
-    dispatch({ type: "close", pane, tabId });
   }
 
   useLayoutEffect(() => {
@@ -361,14 +361,6 @@ export function Workbench() {
     rawDispatch({ type: "open", tabId: workspaceTabId(target), target });
   }, []);
 
-  useEffect(() => {
-    const reveal = (event: Event) => {
-      const target = { id: "file-editor", params: { document: (event as CustomEvent<string>).detail } };
-      rawDispatch({ type: "open", tabId: workspaceTabId(target), target });
-    };
-    window.addEventListener("file-session:open", reveal);
-    return () => window.removeEventListener("file-session:open", reveal);
-  }, []);
   const [sidebarSection, setSidebarSection] = useState<string | undefined>(workspaceSections[0]?.id);
   const [tabMenu, setTabMenu] = useState<TabMenuAnchor | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
@@ -407,7 +399,7 @@ export function Workbench() {
   const frameByPane = useMemo(() => new Map(frames.map((frame) => [frame.pane.id, frame])), [frames]);
   const frameByView = useMemo(() => new Map(frames.flatMap((frame) =>
     frame.pane.tabs.map((id) => [id, frame] as const))), [frames]);
-  const dispatch: Dispatch<LayoutAction> = (action) => {
+  function dispatch(action: LayoutAction) {
     if (action.type === "close") {
       const pane = frames.find((frame) => frame.pane.id === action.pane)?.pane;
       if (pane) {
@@ -415,11 +407,12 @@ export function Workbench() {
         const ids = pane.tabs.filter((tab) => !remaining?.tabs.includes(tab))
           .map((tab) => layout.targets.get(tab)?.params.document)
           .filter((id): id is string => Boolean(id));
-        if (ids.length && !files.closeDocuments(ids)) return;
+        if (ids.length && !files.closeDocuments(ids)) return false;
       }
     }
     rawDispatch(action);
-  };
+    return true;
+  }
   const focusedPane = layout.focused ? frameByPane.get(layout.focused)?.pane : undefined;
   const activeTarget = focusedPane && layout.targets.get(focusedPane.active);
   const activeView = activeTarget && workspaceViews.get(activeTarget.id);
@@ -455,17 +448,19 @@ export function Workbench() {
     dispatch({ type: "select", tabId: id });
   }
 
-  function changeTarget(target: WorkspaceTarget, type: "open" | "updateTarget") {
+  const changeTarget = useCallback((target: WorkspaceTarget, type: "open" | "updateTarget") => {
     const view = workspaceViews.get(target.id);
     if (!view) return;
     const id = workspaceTabId(target, view.singleton);
     if (type === "open") revealTab(id);
-    dispatch({ type, tabId: id, target });
-  }
+    rawDispatch({ type, tabId: id, target });
+  }, []);
 
-  function openTarget(target: WorkspaceTarget) {
+  const openTarget = useCallback((target: WorkspaceTarget) => {
     changeTarget(target, "open");
-  }
+  }, [changeTarget]);
+
+  useEffect(() => onOpenWorkspaceTarget(openTarget), [openTarget]);
 
   function dismissTabMenu(restoreFocus: boolean) {
     if (restoreFocus && tabMenu) tabLabel(tabMenu.tabId)?.focus({ preventScroll: true });
@@ -477,6 +472,10 @@ export function Workbench() {
       const next = closePaneTabs(group, tab, scope);
       if (next === group) return undefined;
       return () => {
+        if (!dispatch({ type: "close", pane: group.id, tabId: tab, scope })) {
+          tabLabel(group.active)?.focus({ preventScroll: true });
+          return;
+        }
         const fallback = frames.find(({ pane }) => pane.id !== group.id && pane.id === layout.focused)
           ?? frames.find(({ pane }) => pane.id !== group.id);
         const tabId = next?.active ?? fallback?.pane.active;
@@ -488,7 +487,6 @@ export function Workbench() {
             ?? rail?.querySelector<HTMLButtonElement>("button");
           button?.focus({ preventScroll: true });
         }
-        dispatch({ type: "close", pane: group.id, tabId: tab, scope });
       };
     }
     return {
@@ -503,9 +501,15 @@ export function Workbench() {
   useLayoutEffect(() => {
     if (!focusedPane) return;
     const handlers = tabCommands(focusedPane, focusedPane.active);
-    return registerShortcutScope(window, "workspace", () =>
+    const unregisterClose = activeTarget?.id === "file-editor" && handlers["workbench.closeActiveTab"]
+      ? registerCloseActiveFile(handlers["workbench.closeActiveTab"]) : undefined;
+    const unregisterShortcuts = registerShortcutScope(window, "workspace", () =>
       sidebarResize.workbench.current?.closest("[inert]") ? undefined : handlers);
-  }, [focusedPane, tabCommands, sidebarResize.workbench]);
+    return () => {
+      unregisterClose?.();
+      unregisterShortcuts();
+    };
+  }, [focusedPane, activeTarget?.id, tabCommands, sidebarResize.workbench]);
 
   const workbench = (
     <main ref={sidebarResize.workbench} className="workbench"
@@ -607,7 +611,7 @@ export function Workbench() {
       {tabMenu && tabMenuPane?.tabs.includes(tabMenu.tabId) && (
         <ContextMenu key={`${tabMenu.pane}:${tabMenu.tabId}`} x={tabMenu.x} y={tabMenu.y}
           label={t("tabActions")} onDismiss={dismissTabMenu}
-          items={tabCommands(tabMenuPane, tabMenu.tabId)} />
+          entries={commandEntries(tabCommands(tabMenuPane, tabMenu.tabId))} />
       )}
       <footer className="workbench-status" aria-label={t("workspace")}>
         <span className="workbench-status__page">{statusTitle}</span>

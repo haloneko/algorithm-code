@@ -1,10 +1,9 @@
-import { addCursorAbove, addCursorBelow, redo, selectAll, selectLine, selectParentSyntax, undo } from "@codemirror/commands";
+import { editorActions } from "../../shared/commands";
 import type { EditorView } from "@codemirror/view";
 import { t } from "../../i18n";
 import { showEditorSearch } from "../../shared/ui/codeEditorSearch";
 
-export type EditorMenuCommand = "undo" | "redo" | "cut" | "copy" | "paste" | "find" | "replace"
-  | "selectAll" | "selectLine" | "expandSelection" | "cursorAbove" | "cursorBelow";
+export type EditorMenuCommand = keyof typeof editorActions | "cut" | "copy" | "paste" | "find" | "replace";
 
 const editors = new Map<string, EditorView>();
 
@@ -52,9 +51,7 @@ export async function runEditorMenuCommand(documentId: string, command: EditorMe
     view.focus();
     return;
   }
-  const actions = { undo, redo, selectAll, selectLine, expandSelection: selectParentSyntax,
-    cursorAbove: addCursorAbove, cursorBelow: addCursorBelow };
   if ((command === "undo" || command === "redo") && readOnly) return;
-  actions[command](view);
+  editorActions[command](view);
   view.focus();
 }

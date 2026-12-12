@@ -1,3 +1,6 @@
+import {
+  addCursorAbove, addCursorBelow, defaultKeymap, historyKeymap, redo, selectAll, selectLine, selectParentSyntax, undo,
+} from "@codemirror/commands";
 import type { MessageKey } from "../i18n";
 
 export const scopeLabels = {
@@ -17,8 +20,45 @@ type CommandDefinition = {
   | { configurable?: false; titleKey?: MessageKey; alternateKey?: string }
 );
 
+const mac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+const editorKeymap = [...historyKeymap, ...defaultKeymap];
+
+// Look up the shortcut by the same command the menu executes.
+export const editorActions = {
+  undo, redo, selectAll, selectLine, expandSelection: selectParentSyntax,
+  cursorAbove: addCursorAbove, cursorBelow: addCursorBelow,
+};
+
+function editorKey(action: keyof typeof editorActions) {
+  const binding = editorKeymap.find(({ run }) => run === editorActions[action]);
+  const key = mac ? binding?.mac ?? binding?.key : binding?.key;
+  return key?.split("-").map((part) => part.length === 1 ? part.toUpperCase() : part).join("+");
+}
+
 // Configurable command IDs are persisted in user profiles.
 export const commands = {
+  "file.new": { scope: "window", titleKey: "fileNew", defaultKey: "Ctrl+N", alternateKey: "Meta+N" },
+  "file.newPython": { scope: "window", titleKey: "fileNewPython" },
+  "file.newCpp": { scope: "window", titleKey: "fileNewCpp" },
+  "file.open": { scope: "window", titleKey: "fileOpen", defaultKey: "Ctrl+O", alternateKey: "Meta+O" },
+  "file.openFolder": { scope: "window", titleKey: "fileOpenFolder" },
+  "file.save": { scope: "window", titleKey: "fileSave", defaultKey: "Ctrl+S", alternateKey: "Meta+S" },
+  "file.saveAs": { scope: "window", titleKey: "fileSaveAs", defaultKey: "Ctrl+Shift+S", alternateKey: "Meta+Shift+S" },
+  "file.closeFolder": { scope: "window", titleKey: "fileCloseFolder" },
+  "menu.file": { scope: "window", titleKey: "files", defaultKey: "Alt+F" },
+  "menu.edit": { scope: "window", titleKey: "editMenu", defaultKey: "Alt+E" },
+  "menu.selection": { scope: "window", titleKey: "selectionMenu", defaultKey: "Alt+S" },
+  "menu.help": { scope: "window", titleKey: "helpMenu", defaultKey: "Alt+H" },
+  "editor.undo": { scope: "editor", titleKey: "editorUndo", defaultKey: editorKey("undo") },
+  "editor.redo": { scope: "editor", titleKey: "editorRedo", defaultKey: editorKey("redo") },
+  "editor.cut": { scope: "editor", titleKey: "editorCut", defaultKey: "Mod+X" },
+  "editor.copy": { scope: "editor", titleKey: "editorCopy", defaultKey: "Mod+C" },
+  "editor.paste": { scope: "editor", titleKey: "editorPaste", defaultKey: "Mod+V" },
+  "editor.selectAll": { scope: "editor", titleKey: "editorSelectAll", defaultKey: editorKey("selectAll") },
+  "editor.selectLine": { scope: "editor", titleKey: "editorSelectLine", defaultKey: editorKey("selectLine") },
+  "editor.expandSelection": { scope: "editor", titleKey: "editorExpandSelection", defaultKey: editorKey("expandSelection") },
+  "editor.cursorAbove": { scope: "editor", titleKey: "editorCursorAbove", defaultKey: editorKey("cursorAbove") },
+  "editor.cursorBelow": { scope: "editor", titleKey: "editorCursorBelow", defaultKey: editorKey("cursorBelow") },
   "editor.find": { scope: "editor", titleKey: "editorFind", configurable: true, defaultKey: "Ctrl+F" },
   "editor.replace": { scope: "editor", titleKey: "editorReplace", configurable: true, defaultKey: "Ctrl+H" },
   "editor.toggleBreakpoint": { scope: "editor", titleKey: "problemDebugToggleBreakpoint", configurable: true, defaultKey: "F9" },
@@ -49,15 +89,15 @@ export type CommandHandlers<Scope extends CommandScope = CommandScope> =
   Partial<Record<Exclude<CommandId, CommandsMatching<{ scope: Scope }>>, never>>;
 
 export const commandIds = Object.keys(commands) as CommandId[];
-function isConfigurable(id: CommandId): id is ConfigurableCommandId {
+export function isConfigurable(id: CommandId): id is ConfigurableCommandId {
   const definition: CommandDefinition = commands[id];
   return definition.configurable === true;
 }
 export const configurableCommandIds = commandIds.filter(isConfigurable);
+export const titledCommandIds = commandIds.filter((id): id is TitledCommandId => "titleKey" in commands[id]);
 
 function platformKey(key: string) {
   if (!key.startsWith("Mod+")) return key;
-  const mac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
   return (mac ? "Meta+" : "Ctrl+") + key.slice(4);
 }
 
@@ -65,7 +105,7 @@ export function shortcutFor(id: CommandId, overrides?: ShortcutOverrides): strin
   const override = isConfigurable(id) ? overrides?.[id] : undefined;
   if (override !== undefined) return override;
   const definition = commands[id];
-  return "defaultKey" in definition ? platformKey(definition.defaultKey) : null;
+  return "defaultKey" in definition && definition.defaultKey ? platformKey(definition.defaultKey) : null;
 }
 
 export function matchesShortcut(id: CommandId, shortcut: string, overrides?: ShortcutOverrides) {

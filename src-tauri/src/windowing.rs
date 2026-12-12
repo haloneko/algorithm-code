@@ -5,14 +5,14 @@ use tauri::{
 
 const MAIN_WINDOW: &str = "main";
 const CHILD_PREFIX: &str = "child-";
-const DEFAULT_SIZE: [f64; 2] = [920.0, 620.0];
+const DEFAULT_MAIN_SIZE: [f64; 2] = [1440.0, 900.0];
+const DEFAULT_CHILD_SIZE: [f64; 2] = [920.0, 620.0];
 const DEFAULT_MIN_SIZE: [f64; 2] = [360.0, 400.0];
 
 fn window_dimensions(
-    size: Option<[f64; 2]>,
+    size: [f64; 2],
     min_size: Option<[f64; 2]>,
 ) -> Result<([f64; 2], [f64; 2]), &'static str> {
-    let size = size.unwrap_or(DEFAULT_SIZE);
     let min_size = min_size.unwrap_or(DEFAULT_MIN_SIZE);
     if size.into_iter().zip(min_size).any(|(initial, minimum)| {
         !initial.is_finite() || !minimum.is_finite() || minimum <= 0.0 || initial < minimum
@@ -29,13 +29,16 @@ fn build_window(
     size: [f64; 2],
     min_size: [f64; 2],
 ) -> tauri::Result<WebviewWindow> {
-    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(title)
         .decorations(false)
         .inner_size(size[0], size[1])
         .min_inner_size(min_size[0], min_size[1])
-        .center()
-        .build()?;
+        .center();
+    if label == MAIN_WINDOW {
+        builder = builder.prevent_overflow_with_margin(LogicalSize::new(48.0, 48.0));
+    }
+    let window = builder.build()?;
     #[cfg(windows)]
     if let Err(error) = crate::shortcuts::install(&window) {
         log::warn!("Could not configure WebView shortcuts: {error}");
@@ -59,7 +62,7 @@ pub async fn open_window(
         return Err("Invalid child window route".into());
     }
 
-    let (size, min_size) = window_dimensions(size, min_size)?;
+    let (size, min_size) = window_dimensions(size.unwrap_or(DEFAULT_CHILD_SIZE), min_size)?;
     let label = format!("{CHILD_PREFIX}{route}");
     if let Some(window) = app.get_webview_window(&label) {
         return focus_window(&window).map_err(|error| error.to_string());
@@ -93,7 +96,7 @@ pub async fn configure_main_window(
     }
 
     let use_custom_dimensions = size.is_some() || min_size.is_some();
-    let (size, min_size) = window_dimensions(size, min_size)?;
+    let (size, min_size) = window_dimensions(size.unwrap_or(DEFAULT_MAIN_SIZE), min_size)?;
     window
         .set_title(&title)
         .map_err(|error| error.to_string())?;
@@ -151,7 +154,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             .product_name
             .as_deref()
             .unwrap_or("Algorithm Code"),
-        DEFAULT_SIZE,
+        DEFAULT_MAIN_SIZE,
         DEFAULT_MIN_SIZE,
     )?;
     let app_handle = app.handle().clone();
