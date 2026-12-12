@@ -1,8 +1,9 @@
-import { defaultKeymap, history, toggleTabFocusMode } from "@codemirror/commands";
+import { history } from "@codemirror/commands";
 import {
   drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, layer, lineNumbers, RectangleMarker,
 } from "@codemirror/view";
 import type { ReactNode, RefObject } from "react";
+import { multiCursor } from "../editor/multiCursor";
 import { codeEditorIndentGuides } from "./codeEditorIndentGuides";
 import { CodeEditorScrollbars } from "./CodeEditorScrollbars";
 import { codeEditorSearch } from "./codeEditorSearch";
@@ -36,13 +37,7 @@ const fullHeightSelection = layer({
 export const codeEditorSurfaceExtensions = [
   EditorView.cspNonce.of(document.head.querySelector<HTMLMetaElement>('meta[name="csp-style-nonce"]')?.nonce ?? ""),
   lineNumbers(), highlightActiveLine(), highlightActiveLineGutter(), drawSelection(), fullHeightSelection, codeEditorIndentGuides,
-  history(), codeEditorTheme, codeEditorSearch,
-];
-
-export const codeEditorDefaultKeymap = [
-  ...defaultKeymap.filter(({ run }) => run !== toggleTabFocusMode),
-  // An unhandled Escape would temporarily put CodeMirror into Tab-to-focus mode.
-  { key: "Escape", preventDefault: true },
+  multiCursor, history(), codeEditorTheme, codeEditorSearch,
 ];
 
 export function codeEditorContent(label: string) {

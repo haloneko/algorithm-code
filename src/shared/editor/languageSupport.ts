@@ -33,13 +33,19 @@ export const codeAutocomplete = autocompletion({
     ((pythonFollowUpKeywords.has(label) || label === "in") && apply === `${label} `) || displayLabel === "#include",
 });
 
+// CodeMirror expands snippets at the main cursor only.
+const cppNames = [
+  ...cppCompletionCatalog.keywords.map((label) => ({ label, type: "keyword" })),
+  ...cppCompletionCatalog.namespaces.map((label) => ({ label, type: "namespace" })),
+];
+const cppWords = completeFromList(cppNames);
+const cppWithSnippets = completeFromList([
+  ...cppNames,
+  ...cppCompletionCatalog.snippets.map(({ template, ...completion }) => snippetCompletion(template, { ...completion, type: "snippet" })),
+]);
 const cppCompletions = ifNotIn(
   ["LineComment", "BlockComment", "String", "RawString", "CharLiteral", "PreprocDirective", "ScopedIdentifier", "ScopedTypeIdentifier", "FieldExpression"],
-  completeFromList([
-    ...cppCompletionCatalog.keywords.map((label) => ({ label, type: "keyword" })),
-    ...cppCompletionCatalog.namespaces.map((label) => ({ label, type: "namespace" })),
-    ...cppCompletionCatalog.snippets.map(({ template, ...completion }) => snippetCompletion(template, { ...completion, type: "snippet" })),
-  ]),
+  (context) => context.state.selection.ranges.length > 1 ? cppWords(context) : cppWithSnippets(context),
 );
 
 const pythonCompletions: CompletionSource = async (context) => {
@@ -61,6 +67,7 @@ function contestSnippet({ label, detail, lines }: { label: string; detail: strin
 }
 
 function templateCompletion({ state, pos }: CompletionContext, language: CodeLanguage): CompletionResult | null {
+  if (state.selection.ranges.length > 1) return null;
   const line = state.doc.lineAt(pos);
   const prefix = /^[\t ]*(![\w-]*)$/.exec(state.sliceDoc(line.from, pos));
   if (!prefix) return null;

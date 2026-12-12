@@ -19,7 +19,11 @@ const desktopWindow = isTauri() ? getCurrentWindow() : undefined;
 const topMenus = ["menu.file", "menu.edit", "menu.selection", "menu.help"] as const;
 type TopMenu = typeof topMenus[number];
 const editItems: EditorMenuCommand[] = ["undo", "redo", "cut", "copy", "paste", "find", "replace"];
-const selectionItems: EditorMenuCommand[] = ["selectAll", "selectLine", "expandSelection", "cursorAbove", "cursorBelow"];
+const selectionItems: EditorMenuCommand[] = [
+  "selectAll", "selectLine", "expandSelection",
+  "cursorAbove", "cursorBelow", "columnSelectUp", "columnSelectDown", "cursorsAtLineEnds", "undoSelection",
+  "selectNextOccurrence", "selectAllOccurrences",
+];
 
 interface TitleBarProps {
   sidebar?: { visible: boolean; toggle: () => void };
@@ -66,8 +70,8 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
       const disabled = !activeEditor || ((command === "undo" || command === "redo" || command === "cut" || command === "paste") && activeEditor.state.readOnly)
         || command === "undo" && undoDepth(activeEditor.state) === 0
         || command === "redo" && redoDepth(activeEditor.state) === 0
-        || command === "cut" && activeEditor.state.selection.main.empty;
-      return { command: `editor.${command}`, separated: command === "cut" || command === "find" || command === "expandSelection",
+        || (command === "cut" || command === "cursorsAtLineEnds") && activeEditor.state.selection.ranges.every((range) => range.empty);
+      return { command: `editor.${command}`, separated: ["cut", "find", "cursorAbove", "selectNextOccurrence"].includes(command),
         run: disabled ? undefined : () => { void runEditorMenuCommand(files.activeId, command); } };
     });
   }
