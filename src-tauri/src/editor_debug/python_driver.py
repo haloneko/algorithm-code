@@ -2,6 +2,7 @@ import bdb
 import io
 import json
 import os
+import runpy
 import sys
 import traceback
 import types
@@ -367,6 +368,8 @@ def main():
     sys.argv = ["solution.py"]
     script = types.ModuleType("__main__")
     script.__file__ = source
+    if os.path.exists("core.py"):
+        script.__builtins__ = runpy.run_path("core.py")["core_builtins"]()
     sys.modules["__main__"] = script
     reason = "exited"
     try:

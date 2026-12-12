@@ -547,6 +547,7 @@ mod tests {
         let _gdb = GDB_TEST.lock().unwrap();
         let (active, requests) = input::tests::interactive();
         let request = DebugStartRequest {
+            python_imports: None,
             session_id: active.id,
             language: EditorLanguage::Cpp,
             source: concat!(
@@ -607,6 +608,7 @@ mod tests {
         let _gdb = GDB_TEST.lock().unwrap();
         let (active, requests) = input::tests::interactive();
         let request = DebugStartRequest {
+            python_imports: None,
             session_id: active.id,
             language: EditorLanguage::Cpp,
             source: "#include <cstdio>\nint main() {\n std::getchar();\n return 0;\n}\n".into(),

@@ -25,7 +25,9 @@ function useDebugTerminal(state?: LocalDebug) {
     for (const stream of ["stdout", "stderr"] as const) {
       const output = state[stream] ?? "";
       const prefix = sameSession ? last[stream] ?? "" : "";
-      if (output !== prefix) write(stream, output.startsWith(prefix) ? output.slice(prefix.length) : output);
+      if (output === prefix) continue;
+      const added = output.startsWith(prefix) ? output.slice(prefix.length) : output;
+      write(stream, stream === "stdout" && state.resultMarker ? added.replace(state.resultMarker, "") : added);
     }
     if (state.waitingForInput && !last?.waitingForInput) show();
     if (sameSession && state.status === last.status) return;

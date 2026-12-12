@@ -1,15 +1,18 @@
 import type { RunResult } from "../problem/localRun";
+import { compareReturn } from "./core/values";
 
 export interface Sample {
   id: number;
   input: string;
+  args?: string[];
   expected: string;
   result?: SampleResult;
 }
 
 export interface SampleResult {
-  status: RunResult["status"] | "queued" | "running" | "failed";
+  status: RunResult["status"] | "queued" | "running" | "failed" | "invalidInput";
   stdout?: string;
+  returnValue?: string;
   stderr?: string;
   durationMs?: number;
 }
@@ -32,6 +35,7 @@ function normalizeOutput(text: string) {
 export function sampleVerdict({ result, expected }: Sample) {
   if (!result) return "idle";
   if (result.status !== "success" || !expected) return result.status;
+  if (result.returnValue !== undefined) return compareReturn(result.returnValue, expected);
   return normalizeOutput(result.stdout ?? "") === normalizeOutput(expected) ? "passed" : "wrong";
 }
 
@@ -46,8 +50,9 @@ export function recordResult(samples: Sample[], result: SampleResult, finished =
   if (current < 0) return samples;
   const next = samples.slice();
   next[current] = { ...next[current], result };
-  if (next[current + 1]?.result?.status === "queued") {
-    next[current + 1] = { ...next[current + 1], result: { status: "running" } };
+  const queued = samples.findIndex((sample) => sample.result?.status === "queued");
+  if (queued >= 0) {
+    next[queued] = { ...next[queued], result: { status: "running" } };
   }
   return next;
 }

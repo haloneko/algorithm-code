@@ -45,13 +45,14 @@ export function runErrorCode(error: unknown) {
 
 export async function runSamples(
   language: CodeLanguage, source: string, inputs: string[], report: (result: RunResult) => void,
+  pythonImports?: string,
 ) {
   const onResult = new Channel<RunResult | null>();
   // Large channel messages can arrive after the command has returned.
   const delivered = new Promise<void>((resolve) => {
     onResult.onmessage = (result) => result === null ? resolve() : report(result);
   });
-  await invoke("run_samples", { language, source, inputs, onResult });
+  await invoke("run_samples", { language, source, inputs, onResult, pythonImports });
   await delivered;
 }
 

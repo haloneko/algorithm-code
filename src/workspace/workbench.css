@@ -217,11 +217,11 @@
   font-weight: 600;
 }
 
-.workbench-sidebar button[aria-expanded] [data-icon="chevronRight"] {
+.workbench-sidebar button[aria-expanded] > [data-icon="chevronRight"] {
   transition: transform var(--workspace-motion);
 }
 
-.workbench-sidebar button[aria-expanded="true"] [data-icon="chevronRight"] {
+.workbench-sidebar button[aria-expanded="true"] > [data-icon="chevronRight"] {
   transform: rotate(90deg);
 }
 

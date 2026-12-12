@@ -1,17 +1,18 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { Icon } from "../../shared/Icon";
 import { Select } from "../../shared/ui/Fields";
 import { registerTabCommands } from "../../shared/ui/tabCommands";
 import { SidebarDisclosure } from "../../workspace/SidebarDisclosure";
 import { runStatus } from "../problem/localRun";
-import { firstSample, isPending, sampleVerdict, type Sample } from "./acm";
-import { useAcmSamples } from "./useAcmSamples";
+import { argumentHint } from "./core";
+import { firstSample, isPending, sampleVerdict, type Sample } from "./samples";
+import { useSamples } from "./useSamples";
 import "./samples.css";
 
 const modes = ["core", "acm"] as const;
 type Mode = (typeof modes)[number];
-type Acm = ReturnType<typeof useAcmSamples>;
+type Suite = ReturnType<typeof useSamples>;
 
 const verdictLabels = {
   ...runStatus,
@@ -19,6 +20,8 @@ const verdictLabels = {
   queued: "sampleQueued",
   running: "problemRunRunning",
   failed: "problemRunFailed",
+  invalidInput: "sampleInvalidInput",
+  invalidExpected: "sampleInvalidExpected",
   passed: "samplePassed",
   wrong: "sampleWrong",
 } as const;
@@ -34,19 +37,20 @@ function registerModeTabs(list: HTMLDivElement | null) {
 }
 
 interface SampleCaseProps {
-  acm?: Acm;
+  suite: Suite;
   sample: Sample;
   number: number;
   autoFocus: boolean;
   onRemove?: () => void;
 }
 
-function SampleCase({ acm, sample, number, autoFocus, onRemove }: SampleCaseProps) {
+function SampleCase({ suite, sample, number, autoFocus, onRemove }: SampleCaseProps) {
+  const { entry, canRun, run, update } = suite;
   const [expanded, setExpanded] = useState(true);
   const fieldsId = useId();
   const title = t("sampleNumber", { number });
   const { result } = sample;
-  const verdict = sampleVerdict(sample);
+  const verdict = useMemo(() => sampleVerdict(sample), [sample]);
   const status = t(verdictLabels[verdict]);
   const busy = isPending(sample);
   const duration = result?.durationMs === undefined ? undefined : t("problemRunDuration", { duration: result.durationMs });
@@ -54,9 +58,16 @@ function SampleCase({ acm, sample, number, autoFocus, onRemove }: SampleCaseProp
   const failed = !success && !busy && verdict !== "idle" && verdict !== "stopped";
   const progressIcon = verdict === "running" ? "spinner" : "pending";
   const resultIcon = failed ? "warning" : success ? "check" : "stop";
+  const output = entry ? result?.returnValue : result?.stdout;
 
   function edit(change: Partial<Sample>) {
-    acm?.update((rows) => rows.map((row) => row.id === sample.id ? { ...row, ...change } : row));
+    update((rows) => rows.map((row) => row.id === sample.id ? { ...row, ...change } : row));
+  }
+
+  function editArgument(index: number, value: string) {
+    const args = sample.args?.slice() ?? [];
+    args[index] = value;
+    edit({ args, result: undefined });
   }
 
   return (
@@ -70,11 +81,11 @@ function SampleCase({ acm, sample, number, autoFocus, onRemove }: SampleCaseProp
             <Icon name={busy ? progressIcon : resultIcon} size={14} />
           </span>}
         </button>
-        <button type="button" className="samples__action" disabled={!acm?.canRun} onClick={() => void acm?.run(sample)}
+        <button type="button" className="samples__action" disabled={!canRun} onClick={() => void run(sample)}
           aria-label={t("sampleRun", { number })} title={t("sampleRun", { number })}>
           <Icon name="run" />
         </button>
-        <button type="button" className="samples__action" disabled={!acm?.canRun} onClick={() => acm?.debugSample(sample)}
+        <button type="button" className="samples__action" disabled={!canRun} onClick={() => void run(sample, "debug")}
           aria-label={t("sampleDebug", { number })} title={t("sampleDebug", { number })}>
           <Icon name="debug" />
         </button>
@@ -85,11 +96,16 @@ function SampleCase({ acm, sample, number, autoFocus, onRemove }: SampleCaseProp
       </header>
       <SidebarDisclosure id={fieldsId} expanded={expanded}>
         <div className="samples__fields">
-          {!acm ? ["[2, 7, 11, 15]", t("sampleScalarExample")].map((example, index) => (
-            <label key={index}>
-              {t("sampleArgument", { number: index + 1 })}
+          {entry ? entry.parameters.map((parameter, index) => (
+            <label key={parameter.name}>
+              <span className="samples__parameter">
+                <span title={parameter.name}>{parameter.name}</span>
+                {parameter.type && <span title={parameter.type}>{parameter.type}</span>}
+              </span>
               <textarea className="ui-field" data-selectable rows={1} spellCheck={false}
-                placeholder={example} autoFocus={autoFocus && index === 0} />
+                aria-label={parameter.name} value={sample.args?.[index] ?? ""} readOnly={busy}
+                onChange={(event) => editArgument(index, event.target.value)}
+                placeholder={argumentHint(parameter)} autoFocus={autoFocus && index === 0} />
             </label>
           )) : (
             <label>
@@ -100,17 +116,21 @@ function SampleCase({ acm, sample, number, autoFocus, onRemove }: SampleCaseProp
           )}
           <label>
             {t("sampleExpected")}
-            <textarea className="ui-field" data-selectable rows={acm ? 3 : 1} spellCheck={false}
-              value={acm ? sample.expected : undefined} onChange={(event) => edit({ expected: event.target.value })}
-              placeholder={acm ? t("sampleOptional") : "[0, 1]"} />
+            <textarea className="ui-field" data-selectable rows={entry ? 1 : 3} spellCheck={false}
+              value={sample.expected} onChange={(event) => edit({ expected: event.target.value })}
+              autoFocus={autoFocus && entry?.parameters.length === 0} placeholder={t("sampleOptional")} />
           </label>
           <div className="samples__result">
-            <span>{t(acm ? "sampleOutput" : "sampleReturn")}</span>
+            <span>{t(entry ? "sampleReturn" : "sampleOutput")}</span>
             <output className="samples__verdict" title={duration}>{status}</output>
           </div>
-          {result?.stdout !== undefined && (result.stdout || result.status === "success") && (
-            <pre data-selectable className="samples__output">{result.stdout || t("sampleEmptyOutput")}</pre>
+          {output !== undefined && (output || result?.status === "success") && (
+            <pre data-selectable className="samples__output">{output || t("sampleEmptyOutput")}</pre>
           )}
+          {entry && result?.stdout && <div className="samples__log">
+            {t("sampleStdout")}
+            <pre data-selectable className="samples__output">{result.stdout}</pre>
+          </div>}
           {result?.stderr && <pre data-selectable className="samples__output samples__stderr">{result.stderr}</pre>}
         </div>
       </SidebarDisclosure>
@@ -118,10 +138,9 @@ function SampleCase({ acm, sample, number, autoFocus, onRemove }: SampleCaseProp
   );
 }
 
-function SampleList({ acm, hidden, id }: { acm?: Acm; hidden: boolean; id: string }) {
-  const [core, setCore] = useState<Sample[]>([firstSample]);
+function SampleList({ suite }: { suite: Suite }) {
   const [added, setAdded] = useState<number>();
-  const { samples, update } = acm ?? { samples: core, update: setCore };
+  const { samples, update } = suite;
 
   function addSample() {
     const id = samples[samples.length - 1].id + 1;
@@ -130,54 +149,59 @@ function SampleList({ acm, hidden, id }: { acm?: Acm; hidden: boolean; id: strin
   }
 
   return (
-    <div id={id} role="tabpanel" aria-labelledby={`${id}-tab`} hidden={hidden}>
-      {!acm && (
-        <label className="samples__entry">
-          {t("sampleEntry")}
-          <Select className="ui-select--quiet" aria-label={t("sampleEntry")} title={t("sampleEntryHint")} value="auto"
-            disabled options={[{ value: "auto", label: t("sampleAutoEntry") }]} onValueChange={() => {}} />
-        </label>
-      )}
+    <>
       {samples.map((sample, index) => (
-        <SampleCase key={sample.id} sample={sample} acm={acm} number={index + 1} autoFocus={added === sample.id}
+        <SampleCase key={sample.id} sample={sample} suite={suite} number={index + 1} autoFocus={added === sample.id}
           onRemove={samples.length > 1 ? () => update((rows) => rows.filter((row) => row.id !== sample.id)) : undefined} />
       ))}
       <button type="button" className="samples__add" onClick={addSample}>
         <Icon name="plus" size={15} />
         {t("sampleAdd")}
       </button>
-    </div>
+    </>
   );
 }
 
 export function SamplePanel() {
   const [mode, setMode] = useState<Mode>("core");
   const id = useId();
-  const acm = useAcmSamples();
-  const action = t(acm.running ? "problemDebugStop" : "sampleRunAll");
+  const suite = useSamples(mode);
+  const { entry, running, canRun } = suite;
+  const action = t(running ? "problemDebugStop" : "sampleRunAll");
   return (
     <section className="samples" aria-label={t("samplePanel")}>
       <header className="samples__header">
         <h2>{t("samplePanel")}</h2>
         <button type="button" className="samples__run-all" title={action} aria-label={action}
-          disabled={!acm.running && (mode !== "acm" || !acm.canRun)}
-          onClick={() => void (acm.running ? acm.stop() : acm.run())}>
-          <Icon name={acm.running ? "stop" : "run"} />
+          disabled={!running && !canRun}
+          onClick={() => void (running ? suite.stop() : suite.run())}>
+          <Icon name={running ? "stop" : "run"} />
           <span>{action}</span>
         </button>
       </header>
       <div ref={registerModeTabs} className="samples__modes" role="tablist" aria-label={t("sampleMode")}>
         {modes.map((value) => (
           <button key={value} type="button" className="pane-tab" role="tab" id={`${id}-${value}-tab`}
-            aria-controls={`${id}-${value}`} aria-selected={mode === value} tabIndex={mode === value ? 0 : -1}
+            aria-controls={id} aria-selected={mode === value} tabIndex={mode === value ? 0 : -1}
             onClick={() => setMode(value)}>
             {t(value === "core" ? "sampleCoreMode" : "sampleAcmMode")}
           </button>
         ))}
       </div>
-      {acm.stopError && <p role="alert">{acm.stopError}</p>}
-      <SampleList id={`${id}-core`} hidden={mode !== "core"} />
-      <SampleList key={acm.fileId} id={`${id}-acm`} hidden={mode !== "acm"} acm={acm} />
+      {suite.stopError && <p role="alert">{suite.stopError}</p>}
+      <div id={id} role="tabpanel" aria-labelledby={`${id}-${mode}-tab`}>
+        {entry && (
+          <label className="samples__entry" title={t("sampleEntryHint")}>
+            {t("sampleEntry")}
+            <Select className="ui-select--quiet" aria-label={t("sampleEntry")} title={entry.label}
+              value={suite.selected} triggerLabel={entry.label}
+              options={[{ value: "", label: t("sampleAutoEntry") }, ...suite.choices]} onValueChange={suite.selectEntry} />
+          </label>
+        )}
+        {mode === "core" && !entry
+          ? <p className="samples__empty">{t("sampleNoEntry")}</p>
+          : <SampleList key={suite.id} suite={suite} />}
+      </div>
     </section>
   );
 }

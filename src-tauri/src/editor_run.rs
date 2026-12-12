@@ -175,6 +175,7 @@ fn run_lock() -> Result<std::sync::MutexGuard<'static, ()>> {
 pub(crate) async fn run_samples(
     language: EditorLanguage,
     source: String,
+    python_imports: Option<String>,
     inputs: Vec<String>,
     on_result: Channel<Option<RunResult>>,
 ) -> Result<()> {
@@ -190,6 +191,7 @@ pub(crate) async fn run_samples(
         run_batch(
             language,
             &source,
+            python_imports.as_deref(),
             &inputs,
             || SAMPLE_CANCELLATIONS.load(Ordering::SeqCst) != generation,
             |result| send(Some(result)),
@@ -373,6 +375,7 @@ fn run_draft(language: EditorLanguage, source: &str, input: &str) -> Result<RunR
     run_batch(
         language,
         source,
+        None,
         &[input],
         || false,
         |sample| {
@@ -386,10 +389,14 @@ fn run_draft(language: EditorLanguage, source: &str, input: &str) -> Result<RunR
 fn run_batch(
     language: EditorLanguage,
     source: &str,
+    python_imports: Option<&str>,
     inputs: &[impl AsRef<str>],
     cancelled: impl Fn() -> bool,
     mut report: impl FnMut(RunResult) -> Result<()>,
 ) -> Result<()> {
+    if let Some(imports) = python_imports {
+        validate_sizes(imports, "")?;
+    }
     for input in inputs {
         validate_sizes(source, input.as_ref())?;
     }
@@ -399,7 +406,7 @@ fn run_batch(
     let started = Instant::now();
     let directory = tempfile::tempdir()?;
     let root = directory.path();
-    let (mut compile, mut execute) = draft_commands(language, source, root)?;
+    let (mut compile, mut execute) = draft_commands(language, source, root, python_imports)?;
     compile.env("LC_ALL", "C");
     let compiled = run_process(&mut compile, root, "", COMPILE_TIMEOUT, &cancelled)?;
     if !matches!(compiled.finish, ProcessFinish::Exited(status) if status.success()) {
@@ -421,6 +428,7 @@ fn draft_commands(
     language: EditorLanguage,
     source: &str,
     root: &Path,
+    python_imports: Option<&str>,
 ) -> Result<(Command, Command)> {
     let commands = match language {
         EditorLanguage::Cpp => {
@@ -448,18 +456,19 @@ fn draft_commands(
                     "No Python interpreter found. Install Python 3 on PATH.",
                 )
             })?;
-            fs::write(root.join("solution.py"), source)?;
-            let mut compile = hidden_command(&python);
+            crate::editor::write_python_draft(root, source, python_imports)?;
+            let mut compile = crate::editor::python_command(&python, root);
             compile.args([
-                "-I",
-                "-B",
-                "-X",
-                "utf8",
                 "-c",
                 "compile(open('solution.py', 'rb').read(), 'solution.py', 'exec')",
             ]);
-            let mut execute = hidden_command(&python);
-            execute.args(["-I", "-B", "-u", "-X", "utf8", "solution.py"]);
+            let mut execute = crate::editor::python_command(&python, root);
+            let script = if python_imports.is_some() {
+                "core.py"
+            } else {
+                "solution.py"
+            };
+            execute.arg(script);
             (compile, execute)
         }
     };
@@ -475,7 +484,7 @@ fn run_interactive_draft(
     let started = Instant::now();
     let directory = tempfile::tempdir()?;
     let root = directory.path();
-    let (mut compile, execute) = draft_commands(language, source, root)?;
+    let (mut compile, execute) = draft_commands(language, source, root, None)?;
     compile.env("LC_ALL", "C");
     let compiled = run_process(&mut compile, root, "", COMPILE_TIMEOUT, || {
         session.cancelled.load(Ordering::SeqCst)
@@ -963,6 +972,7 @@ mod tests {
         let result = run_batch(
             EditorLanguage::Python,
             "pass",
+            None,
             &["", &oversized],
             || false,
             |_| panic!("No sample should be run"),
@@ -993,6 +1003,7 @@ mod tests {
             tauri::async_runtime::block_on(run_samples(
                 language,
                 source.to_owned(),
+                None,
                 inputs.iter().map(|text| text.to_string()).collect(),
                 channel,
             ))

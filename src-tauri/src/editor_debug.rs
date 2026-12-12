@@ -118,6 +118,7 @@ pub(crate) struct DebugStartRequest {
     session_id: u64,
     language: EditorLanguage,
     source: String,
+    python_imports: Option<String>,
     stdin: String,
     breakpoints: Vec<u32>,
 }
@@ -371,7 +372,8 @@ pub(crate) async fn debug_start(
     }
     if request.session_id == 0
         || request.session_id > 9_007_199_254_740_991
-        || request.source.len() > MAX_DRAFT_BYTES
+        || request.source.len() + request.python_imports.as_ref().map_or(0, String::len)
+            > MAX_DRAFT_BYTES
         || request.stdin.len() > MAX_DRAFT_BYTES
     {
         return Err(DebugError::invalid(
@@ -422,6 +424,7 @@ pub(crate) fn verify_debug_fixture(
                 session_id: active.id,
                 language,
                 source: source.into(),
+                python_imports: None,
                 stdin: input.into(),
                 breakpoints: vec![breakpoint],
             },
@@ -628,7 +631,11 @@ impl DebugSession {
                 (Engine::Cpp(engine), location)
             }
             EditorLanguage::Python => {
-                fs::write(root.join("solution.py"), request.source)?;
+                crate::editor::write_python_draft(
+                    root,
+                    &request.source,
+                    request.python_imports.as_deref(),
+                )?;
                 let (engine, location) =
                     python::Debugger::start(root, &request.breakpoints, active)?;
                 (Engine::Python(engine), location)
@@ -951,6 +958,7 @@ mod tests {
             session_id: 1,
             language,
             source: source.into(),
+            python_imports: None,
             stdin: "17\n".into(),
             breakpoints: breakpoints.into(),
         }
