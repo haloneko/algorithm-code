@@ -5,7 +5,7 @@ import { NumberInput } from "../../shared/ui/Fields";
 
 interface NumberSettingProps {
   id: string;
-  setting: "logMaxSizeMib" | "uiFontSize" | "editorFontSize";
+  setting: "logMaxSizeMib" | "uiFontSize" | "editorFontSize" | "terminalScrollbackLines";
   label: string;
   description?: string;
   invalidMessage: string;

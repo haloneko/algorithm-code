@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { t } from "../i18n";
 import { runErrorCode, startInteractiveRun, type InteractiveRunSession } from "../features/problem/localRun";
+import { useSettings } from "../shared/settings";
 import type { ExecutionPanelActions, TerminalStream } from "./executionPanelContext";
 import { onOpenTerminal } from "./navigation";
+import { terminalOutput } from "./terminalOutput";
 
 const runStatus = {
   success: "problemRunSuccess",
@@ -20,15 +22,12 @@ interface Run {
   inputClosed?: boolean;
 }
 
-interface Chunk {
-  stream: TerminalStream;
-  text: string;
-}
-
 export function useTerminal() {
+  const { settings } = useSettings();
+  const limit = settings?.terminalScrollbackLines ?? 1_000;
   const [focus, setFocus] = useState(0);
   const [open, setOpen] = useState(false);
-  const [output, setOutput] = useState<Chunk[]>([]);
+  const [{ chunks: output }, dispatch] = useReducer(terminalOutput, { chunks: [], limit });
   const [program, setProgram] = useState<Run>();
   const history = useRef<string[]>([]);
   const show = useCallback(() => {
@@ -36,16 +35,10 @@ export function useTerminal() {
     setFocus((value) => value + 1);
   }, []);
   useEffect(() => onOpenTerminal(show), [show]);
+  useEffect(() => dispatch({ type: "resize", limit }), [limit]);
 
   const write = useCallback((stream: TerminalStream, text: string) => {
-    if (!text) return;
-    setOutput((chunks) => {
-      const last = chunks.at(-1);
-      if ((stream === "stdout" || stream === "stderr") && last?.stream === stream && last.text.length < 8192) {
-        return [...chunks.slice(0, -1), { stream, text: last.text + text }];
-      }
-      return [...chunks.slice(-999), { stream, text }];
-    });
+    dispatch({ type: "write", stream, text });
   }, []);
 
   const run = useCallback<ExecutionPanelActions["run"]>(async (language, source) => {
@@ -77,7 +70,7 @@ export function useTerminal() {
   return {
     actions, open, focus, output, program, history,
     close: () => setOpen(false),
-    clear: () => setOutput([]),
+    clear: () => dispatch({ type: "clear" }),
     stop: () => session?.stop().catch((error) => write("error", runErrorCode(error))),
     async input(text: string | null) {
       if (!session) return;

@@ -20,6 +20,7 @@ export interface AppSettings {
   editorFont: FontPreset | "interface";
   editorFontSizeMode: "custom" | "interface";
   editorFontSize: number;
+  terminalScrollbackLines: number;
   logMaxSizeMib: number;
   keybindings: ShortcutOverrides;
 }
