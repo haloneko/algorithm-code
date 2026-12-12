@@ -4,11 +4,12 @@ import { useClipboardMenu } from "../shared/ClipboardMenu";
 import { Icon } from "../shared/Icon";
 import { ScrollArea } from "../shared/ui/ScrollArea";
 import type { EditorActions } from "../features/files/editorActions";
-import { actionLabels, sessionStatus } from "../features/problem/debugLabels";
+import { sessionStatus } from "../features/problem/debugLabels";
 import { canLoadDebugVariables, isDebugActive, ProblemDebugContext } from "../features/problem/localDebug";
 import { runErrorCode } from "../features/problem/localRun";
 import { terminalClipboardTarget } from "./terminalClipboard";
 import { commands, terminalCommand } from "./terminalCommands";
+import { terminalHelp } from "./terminalHelp";
 import { multilineText, terminalPaste } from "./terminalPaste";
 import { TerminalPasteDialog } from "./TerminalPasteDialog";
 import type { useTerminal } from "./useTerminal";
@@ -75,8 +76,7 @@ export function ExecutionPanel({ terminal, editor }: Props) {
     write("command", `› ${name}`);
     if (!command) return write("error", t("terminalUnknown"));
     if (command === "help") {
-      const rows = Object.entries(commands).map(([key, entry]) =>
-        key.padEnd(11) + t("label" in entry ? entry.label : actionLabels[entry.action]));
+      const rows = terminalHelp.map(({ name, label }) => name.padEnd(11) + t(label));
       return write("help", [...rows, t("terminalInputHint")].join("\n"));
     }
     if (command === "run" || command === "debug") {

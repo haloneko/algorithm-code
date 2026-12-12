@@ -5,6 +5,7 @@ import { ExecutionPanelContext } from "../../workspace/executionPanelContext";
 import { isDebugActive, ProblemDebugContext, type DebugSample } from "../problem/localDebug";
 import { runErrorCode, stopSamples } from "../problem/localRun";
 import { coreInput, coreProgram, coreResult, defaultEntry, findEntries } from "./core";
+import type { SampleMode } from "./SampleModes";
 import { clearResults, firstSample, recordResult, type Sample, type SampleResult } from "./samples";
 
 interface Suite {
@@ -19,7 +20,7 @@ interface FileSamples {
 
 const initial: Suite = { samples: [firstSample] };
 
-export function useSamples(mode: "acm" | "core") {
+export function useSamples(mode: SampleMode) {
   const file = useFileSession();
   const execution = useContext(ExecutionPanelContext);
   const debug = useContext(ProblemDebugContext);

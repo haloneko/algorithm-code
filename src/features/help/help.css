@@ -1,18 +1,218 @@
+.help-view {
+  container-type: inline-size;
+  padding-inline: min(var(--space-lg), 4%);
+  overflow-wrap: anywhere;
+  font-size: var(--ui-font-size-control);
+  line-height: 1.7;
+}
+
+.help-layout {
+  display: grid;
+  grid-template-columns: 12em minmax(0, 1fr);
+  gap: 4cqi;
+  max-inline-size: 940px;
+  margin-inline: auto;
+}
+
+.help-view nav {
+  position: sticky;
+  inset-block-start: var(--space-lg);
+  align-self: start;
+  display: grid;
+  gap: 3px;
+}
+
+.help-view h1,
 .help-view h2 {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
+  font-size: var(--ui-font-size-heading);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.help-view h1 {
+  margin: 0 10px 12px;
+}
+
+.help-view h3 {
+  margin-block: var(--space-md) 4px;
   font-size: var(--ui-font-size);
   font-weight: 600;
 }
 
-.help-view .app-icon {
+.help-view p {
+  margin-block-start: 6px;
+  color: var(--muted-color);
+  text-wrap: pretty;
+}
+
+.help-view nav button,
+.help-action {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted-color);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.help-view nav button:hover,
+.help-action:hover {
+  background: var(--navigation-hover);
+  color: var(--text-color);
+}
+
+.help-view nav button[aria-current] {
+  background: var(--navigation-selected);
+  color: var(--accent-color);
+  font-weight: 600;
+}
+
+.help-view :is(button, button *, .variable-graph *) {
+  user-select: none;
+}
+
+.help-view button:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent-color);
+}
+
+.help-view ol {
+  padding-inline-start: 1.6em;
+}
+
+.help-view li {
+  padding-inline-start: 4px;
+  margin-block-start: var(--space-sm);
+}
+
+.help-view li::marker {
+  color: var(--accent-color);
+  font-weight: 600;
+}
+
+.help-view dl {
+  display: grid;
+  grid-template-columns: fit-content(35%) 1fr;
+  color: var(--muted-color);
+}
+
+.help-view :is(dt, dd) {
+  padding-block: 6px;
+  border-block-end: 1px solid var(--workbench-border);
+}
+
+.help-view dt {
+  padding-inline-end: var(--space-lg);
+  color: var(--text-color);
+}
+
+.help-view .samples__modes {
+  margin-block-start: 12px;
+  padding: 0;
+  border: 0;
+}
+
+.help-view .pane-tab {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.help-example {
+  margin-block: var(--space-md);
+  border: 1px solid var(--workbench-border);
+  border-radius: 5px;
+  background: var(--editor-background);
+}
+
+.help-view [role="tabpanel"] .help-example {
+  margin-block-start: 0;
+}
+
+.help-example__toolbar,
+.help-view article > footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.help-example__toolbar {
+  justify-content: space-between;
+  padding: 3px var(--space-sm);
+  border-block-end: 1px solid var(--workbench-border);
+  background: var(--sidebar-background);
+}
+
+.help-view code {
+  font: var(--editor-font-weight) var(--ui-font-size-small)/1.6 var(--editor-font-family);
   color: var(--accent-color);
 }
 
-.help-view p {
-  margin-block: 4px var(--space-md);
-  font-size: var(--ui-font-size-control);
-  line-height: 1.65;
-  color: var(--muted-color);
+.help-example pre {
+  white-space: pre-wrap;
+  padding: 12px var(--space-md);
+  line-height: 1.45;
+}
+
+.help-example code {
+  color: var(--text-color);
+}
+
+.help-graph {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.help-graph .variable-graph {
+  grid-template-rows: minmax(0, 1fr);
+  block-size: 16rem;
+  border: 1px solid var(--workbench-border);
+  border-radius: 5px;
+}
+
+.help-view article > footer {
+  margin-block-start: var(--space-lg);
+  padding-block-start: var(--space-sm);
+  border-block-start: 1px solid var(--workbench-border);
+}
+
+.help-action {
+  gap: 4px;
+  padding: 3px 6px;
+  color: var(--accent-color);
+  font-size: var(--ui-font-size-small);
+}
+
+@container (max-width: 42rem) {
+  .help-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-md);
+  }
+
+  .help-view nav {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    padding-block-end: 12px;
+    border-block-end: 1px solid var(--workbench-border);
+  }
+
+  .help-view h1 {
+    inline-size: 100%;
+    margin: 0 0 6px;
+  }
+
+  .help-view nav button {
+    padding: 4px 6px;
+    gap: 4px;
+    font-size: var(--ui-font-size-small);
+  }
 }

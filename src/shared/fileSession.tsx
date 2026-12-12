@@ -28,7 +28,7 @@ interface FileSessionContext {
   activate(id: string): void;
   closeDocuments(ids: string[]): boolean;
   setText(id: string, text: string): void;
-  newFile(language?: CodeLanguage): Promise<void>;
+  newFile(language?: CodeLanguage, text?: string): Promise<void>;
   openFile(): Promise<void>;
   openFolder(): Promise<void>;
   closeFolder(): Promise<void>;
@@ -55,8 +55,8 @@ function documentName(doc: DocumentState) {
   });
 }
 
-function draft(id: string, language: CodeLanguage = fallbackLanguage): DocumentState {
-  return { id, text: "", saved: "", draftLanguage: language };
+function draft(id: string, language: CodeLanguage = fallbackLanguage, text = ""): DocumentState {
+  return { id, text, saved: "", draftLanguage: language };
 }
 
 function reveal(id: string) {
@@ -149,9 +149,9 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
       ? { ...current, [id]: { ...current[id], text } } : current);
   }
 
-  async function newFile(language = defaultLanguage) {
+  async function newFile(language = defaultLanguage, text?: string) {
     const id = `doc-${nextId.current++}`;
-    updateDocuments((current) => ({ ...current, [id]: draft(id, language) }));
+    updateDocuments((current) => ({ ...current, [id]: draft(id, language, text) }));
     activate(id);
     reveal(id);
   }
