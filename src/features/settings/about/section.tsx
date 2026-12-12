@@ -1,14 +1,13 @@
 import { useId } from "react";
-import { version } from "../../../../package.json";
+import { license, version } from "../../../../package.json";
 import { t } from "../../../i18n";
-import { desktopProjects, frontendProjects } from "./credits";
+import { desktopProjects, frontendProjects, type ProjectCredit } from "./credits";
 import "./about.css";
 
 function ProjectsTable({ title, projects }: {
   title: string;
-  projects: readonly { name: string; version: string; license: string }[];
+  projects: readonly ProjectCredit[];
 }) {
-
   return (
     <table className="settings-about__table" data-selectable>
       <caption>{title}</caption>
@@ -41,7 +40,7 @@ export default function AboutSection() {
         <h2 data-selectable>Algorithm Code</h2>
         <dl className="settings-about__product-details">
           <div><dt>{t("aboutVersion")}</dt><dd data-selectable>{version}</dd></div>
-          <div><dt>{t("aboutLicense")}</dt><dd data-selectable>MIT</dd></div>
+          <div><dt>{t("aboutLicense")}</dt><dd data-selectable>{license}</dd></div>
         </dl>
       </header>
       <section className="settings-about__credits" aria-labelledby={headingId}>
