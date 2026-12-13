@@ -1,4 +1,15 @@
-use std::{env, path::PathBuf};
+use std::{env, path::PathBuf, sync::OnceLock};
+
+// The app-local executable is shared by settings and every editor window.
+pub(crate) static LOCAL_RUFF: OnceLock<PathBuf> = OnceLock::new();
+
+pub(crate) fn find_ruff() -> Option<PathBuf> {
+    LOCAL_RUFF
+        .get()
+        .filter(|path| path.is_file())
+        .cloned()
+        .or_else(|| find_program("ruff"))
+}
 
 pub(crate) fn find_program(name: &str) -> Option<PathBuf> {
     let paths = env::var_os("PATH")?;

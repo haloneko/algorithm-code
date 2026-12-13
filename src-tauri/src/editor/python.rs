@@ -1,7 +1,7 @@
 use super::{
     lsp::{Client, Diagnostic},
     process::hidden_command,
-    toolchain::{find_program, find_python},
+    toolchain::{find_python, find_ruff},
 };
 use serde_json::{json, Value};
 use std::{process::Command, time::Duration};
@@ -55,7 +55,7 @@ impl Backend {
     async fn command(self) -> Option<(Command, Value)> {
         match self {
             Self::Ruff => {
-                let mut cmd = hidden_command(&find_program("ruff")?);
+                let mut cmd = hidden_command(&find_ruff()?);
                 cmd.args(["server", "--isolated"])
                     .current_dir(std::env::temp_dir());
                 let mut settings = json!({
@@ -122,6 +122,13 @@ type Request = (String, oneshot::Sender<Reply>);
 
 #[derive(Default)]
 pub(crate) struct PythonDiagnostics(Mutex<Option<mpsc::Sender<Request>>>);
+
+impl PythonDiagnostics {
+    pub(crate) async fn restart(&self) {
+        // Close the fallback worker after queued checks finish.
+        self.0.lock().await.take();
+    }
+}
 
 // Share one process across tabs. It starts on the first non-empty Python edit
 // and releases its memory after a minute without requests.
@@ -219,7 +226,7 @@ mod tests {
 
     #[test]
     fn shared_worker_keeps_replies_separate_across_tabs() {
-        if find_python().is_none() && find_program("ruff").is_none() {
+        if find_python().is_none() && find_ruff().is_none() {
             return;
         }
         tauri::async_runtime::block_on(async {

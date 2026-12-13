@@ -3,13 +3,14 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { t, type MessageKey } from "../../../i18n";
 import { debugTimeoutMessages } from "../../../shared/debugDiagnostics";
 import { Icon, type IconName } from "../../../shared/Icon";
-import { checkRunDebugEnvironment, type RunDebugProgress, type RunDebugReport } from "./runDebugDiagnostics";
+import { checkRunDebugEnvironment, installRuff, type RunDebugProgress, type RunDebugReport } from "./runDebugDiagnostics";
 import "./run-debug-settings.css";
 
 const toolLabels = {
   cpp: "runDebugCompiler",
   python: "runDebugPython",
   gdb: "runDebugGdb",
+  ruff: "runDebugRuff",
 } as const satisfies Record<RunDebugReport["tools"][number]["id"], MessageKey>;
 
 const checkLabels = {
@@ -46,7 +47,8 @@ const statusIcons = {
 
 interface CheckState {
   report?: RunDebugReport;
-  checking?: "detect" | "test";
+  checking?: "detect" | "test" | "install";
+  installError?: string;
   progress?: Partial<Record<HealthCheck["id"], RunDebugProgress>>;
   failed?: boolean;
 }
@@ -81,6 +83,25 @@ export default function RunDebugSection() {
   const desktop = isTauri();
   const { report, checking, progress, failed } = state;
   const testing = checking === "test";
+  const installing = checking === "install";
+  const pythonReady = report?.tools.some(({ id, status }) => id === "python" && status === "ready");
+
+  async function install() {
+    if (!desktop || !report || !pythonReady || pending.current) return;
+    const request = Symbol();
+    pending.current = request;
+    setState({ report, checking: "install" });
+    try {
+      const ruff = await installRuff();
+      if (pending.current === request) {
+        setState({ report: { ...report, tools: report.tools.map((tool) => tool.id === "ruff" ? ruff : tool) } });
+      }
+    } catch (error) {
+      if (pending.current === request) setState({ report, installError: String(error) });
+    } finally {
+      if (pending.current === request) pending.current = undefined;
+    }
+  }
 
   const refresh = useCallback(async (runSelfTests: boolean) => {
     if (!desktop || pending.current) return;
@@ -133,20 +154,37 @@ export default function RunDebugSection() {
         <ul className="run-debug-settings__rows" aria-busy={!!checking || undefined}>
           {toolIds.map((id) => {
             const tool = report?.tools.find((tool) => tool.id === id);
+            const offerInstall = id === "ruff" && tool && tool.status !== "ready";
             return (
               <li key={id} className="run-debug-settings__row">
                 <div className="run-debug-settings__row-heading">
                   <h3>{t(toolLabels[id])}</h3>
-                  <DiagnosticStatus status={tool?.status ?? "unchecked"} />
+                  <div className="run-debug-settings__actions">
+                    {offerInstall && pythonReady && (
+                      <button type="button" aria-disabled={unavailable || undefined} aria-busy={installing || undefined}
+                        onClick={() => void install()}>
+                        {t(installing ? "runDebugInstallingRuff" : "runDebugInstallRuff")}
+                      </button>
+                    )}
+                    <DiagnosticStatus status={id === "ruff" && installing ? "checking" : tool?.status ?? "unchecked"} />
+                  </div>
                 </div>
                 {tool?.version && <p className="run-debug-settings__version" data-selectable>{tool.version}</p>}
                 {tool?.path && <code className="run-debug-settings__path" data-selectable>{tool.path}</code>}
-                <DiagnosticDetail detail={tool?.detail} />
+                {offerInstall && (
+                  <p className="run-debug-settings__detail">{t(pythonReady ? "runDebugRuffHint" : "runDebugRuffPython")}</p>
+                )}
+                {id === "ruff" && state.installError ? (
+                  <div role="alert">
+                    <p className="run-debug-settings__notice" data-error>{t("runDebugRuffFailed")}</p>
+                    <DiagnosticDetail detail={state.installError} />
+                  </div>
+                ) : !(id === "ruff" && tool?.status === "missing") && <DiagnosticDetail detail={tool?.detail} />}
               </li>
             );
           })}
         </ul>
-        {report?.tools.some((tool) => tool.status === "missing") && (
+        {report?.tools.some((tool) => tool.id !== "ruff" && tool.status === "missing") && (
           <p className="run-debug-settings__hint">{t("runDebugMissingToolHint")}</p>
         )}
       </section>

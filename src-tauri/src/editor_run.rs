@@ -334,11 +334,17 @@ pub(crate) fn probe_editor_tool(
     executable: &Path,
     arguments: &[&str],
 ) -> std::result::Result<String, String> {
-    const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
-    let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
     let mut command = hidden_command(executable);
     command.args(arguments).env("LC_ALL", "C");
-    let result = run_process(&mut command, directory.path(), "", PROBE_TIMEOUT, || false)
+    run_editor_tool(&mut command, Duration::from_secs(3))
+}
+
+pub(crate) fn run_editor_tool(
+    command: &mut Command,
+    timeout: Duration,
+) -> std::result::Result<String, String> {
+    let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let result = run_process(command, directory.path(), "", timeout, || false)
         .map_err(|error| error.to_string())?;
     let stdout = String::from_utf8_lossy(&result.stdout);
     let stderr = String::from_utf8_lossy(&result.stderr);
@@ -354,7 +360,10 @@ pub(crate) fn probe_editor_tool(
                 Err(output.into())
             }
         }
-        ProcessFinish::TimedOut => Err("The tool did not respond within 3 seconds.".into()),
+        ProcessFinish::TimedOut => Err(format!(
+            "The tool did not respond within {} seconds.",
+            timeout.as_secs()
+        )),
         ProcessFinish::OutputLimit => Err("The tool exceeded the diagnostic output limit.".into()),
         ProcessFinish::Stopped => Err("The tool was stopped.".into()),
     }
