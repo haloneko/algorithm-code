@@ -17,12 +17,11 @@ use crate::editor::process::stop_process_group;
 use crate::editor::{
     process::{hidden_command, stop_child},
     toolchain::{find_cpp, find_python},
-    EditorLanguage,
+    EditorLanguage, MAX_SOURCE_BYTES,
 };
 use serde::Serialize;
 use tauri::{ipc::Channel, State};
 
-const MAX_SOURCE_BYTES: usize = 256 * 1024;
 const MAX_INPUT_BYTES: usize = 256 * 1024;
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const COMPILE_TIMEOUT: Duration = Duration::from_secs(15);

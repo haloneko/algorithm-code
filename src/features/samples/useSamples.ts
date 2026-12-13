@@ -27,7 +27,10 @@ export function useSamples(mode: SampleMode) {
   const [files, setFiles] = useState<Record<string, FileSamples>>({});
   const [stopError, setStopError] = useState<string>();
   const pendingDebug = useRef<{ sessionId: number; finish: (result: SampleResult) => void }>(undefined);
-  const source = useDeferredValue(mode === "core" ? file.text : "");
+  // Keep a deferred entry tied to its own file while switching editors.
+  const draft = useMemo(() => mode === "core" ? { id: file.id, text: file.text } : undefined, [file.id, file.text, mode]);
+  const deferred = useDeferredValue(draft);
+  const source = deferred?.id === file.id ? deferred.text : "";
   const choices = useMemo(() => {
     if (!file.language || !source.trim() || mode !== "core") return [];
     return findEntries(source, file.language);
@@ -135,6 +138,7 @@ export function useSamples(mode: SampleMode) {
   }
 
   return {
+    pythonDocument: file.language === "python" && entry ? file.id : undefined,
     id: file.id + ":" + key, samples, update, canRun, run, running: execution.runningSamples, stop, stopError,
     entry, choices, selected: selected?.value ?? "", selectEntry,
   };

@@ -12,7 +12,7 @@ const standardImports = Object.fromEntries(Object.entries({ ...common, ...other 
   [module, symbols.map(([name]) => name)]));
 
 // Use the same module names as editor completion, plus common judge helpers.
-export const pythonImports = JSON.stringify({
+const coreImports: Record<string, string[]> = {
   ...standardImports,
   collections: [...standardImports.collections, "OrderedDict", "ChainMap"],
   itertools: [...standardImports.itertools, "pairwise", "cycle", "zip_longest", "starmap", "tee"],
@@ -25,7 +25,11 @@ export const pythonImports = JSON.stringify({
   re: [],
   copy: ["deepcopy"],
   statistics: ["mean", "median"],
-});
+};
+
+export const pythonImports = JSON.stringify(coreImports);
+export const pythonBuiltins: ReadonlySet<string> = new Set(Object.entries(coreImports)
+  .flatMap(([module, members]) => module.includes(".") ? members : [module, ...members]));
 
 interface Candidate {
   entry: CoreEntry;

@@ -48,10 +48,14 @@ export const codeEditorTheme = EditorView.theme({
   ".cm-tooltip-autocomplete > ul > li[aria-selected], .cm-panel.cm-panel-lint ul [aria-selected], .cm-panel.cm-panel-lint ul:focus [aria-selected]": {
     backgroundColor: "var(--navigation-selected)", color: "var(--text-color)",
   },
+  ".cm-tooltip-lint": { maxWidth: "min(60ch, 85vw)", overflowWrap: "anywhere" },
+  ".cm-diagnostic-error": { borderLeftColor: "var(--editor-diagnostic-error-color)" },
   ".cm-diagnostic-warning": { borderLeftColor: "var(--editor-diagnostic-warning-color)" },
-  ".cm-lintRange-warning": {
-    backgroundImage: "none",
-    textDecorationLine: "underline", textDecorationStyle: "wavy", textDecorationColor: "var(--editor-diagnostic-warning-color)",
+  ".cm-lintRange-error, .cm-lintRange-warning": {
+    backgroundImage: "none", textDecorationLine: "underline", textDecorationStyle: "wavy",
+    textDecorationSkipInk: "none", textUnderlineOffset: "0.18em",
   },
+  ".cm-lintRange-error": { textDecorationColor: "var(--editor-diagnostic-error-color)" },
+  ".cm-lintRange-warning": { textDecorationColor: "var(--editor-diagnostic-warning-color)" },
   ".cm-lintRange-active": { backgroundColor: "var(--editor-active-diagnostic-background)" },
 });
