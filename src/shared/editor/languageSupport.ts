@@ -16,6 +16,7 @@ import { contestTemplates, cppCompletionCatalog, pythonCompletionCatalog } from 
 import { cppDirectiveCompletions, cppImportCompletions, pythonImportCompletions } from "./completion/imports";
 import { cppVariableCompletions, pythonArgumentCompletion, pythonForCompletion, pythonVariableCompletions } from "./completion/variables";
 import { cppLanguage, pythonLanguage } from "./syntaxHighlighting";
+import { variableTools } from "./variableTools";
 
 type ContextCompletion = (context: CompletionContext) => CompletionResult | null;
 
@@ -117,10 +118,10 @@ function completionSources(contextual: ContextCompletion, ...sources: Completion
 }
 
 const languageExtensions: Record<CodeLanguage, Extension> = {
-  cpp: [cppLanguage, signatureHelp(cppCallAt), completionSources((context) => templateCompletion(context, "cpp") ?? cppDirectiveCompletions(context),
+  cpp: [cppLanguage, variableTools("cpp"), signatureHelp(cppCallAt), completionSources((context) => templateCompletion(context, "cpp") ?? cppDirectiveCompletions(context),
     cppCompletions, cppImportCompletions, cppVariableCompletions)
     .map((autocomplete) => cppLanguage.data.of({ autocomplete }))],
-  python: [pythonLanguage, signatureHelp(pythonCallAt), completionSources((context) =>
+  python: [pythonLanguage, variableTools("python"), signatureHelp(pythonCallAt), completionSources((context) =>
     templateCompletion(context, "python") ?? pythonFunctionNameCompletion(context) ?? pythonForCompletion(context)
       ?? pythonArgumentCompletion(context),
     pythonCompletions, pythonImportCompletions, pythonVariableCompletions)
