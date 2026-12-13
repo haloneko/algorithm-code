@@ -5,6 +5,7 @@ use tauri::ipc::Channel;
 
 use crate::{
     editor::{
+        clangd,
         process::hidden_command,
         python::PythonDiagnostics,
         toolchain::{find_cpp, find_program, find_python, find_ruff, LOCAL_RUFF},
@@ -56,6 +57,7 @@ enum ToolId {
     Python,
     Gdb,
     Ruff,
+    Clangd,
 }
 
 impl ToolId {
@@ -64,6 +66,7 @@ impl ToolId {
             Self::Cpp => "Install g++ or clang++ and add its executable directory to PATH.",
             Self::Python => "Install Python 3 and add its executable directory to PATH.",
             Self::Ruff => "Ruff is optional for Python diagnostics.",
+            Self::Clangd => "Install clangd and add it to PATH for C++ diagnostics.",
             Self::Gdb => {
                 "Install GNU GDB for your C++ toolchain and add its executable directory to PATH."
             }
@@ -75,6 +78,8 @@ impl ToolId {
 pub(crate) struct ToolReport {
     id: ToolId,
     status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -104,7 +109,7 @@ pub(crate) struct CheckReport {
 
 #[derive(Serialize)]
 pub(crate) struct RunDebugReport {
-    tools: [ToolReport; 4],
+    tools: [ToolReport; 5],
     checks: [CheckReport; 4],
 }
 
@@ -158,8 +163,16 @@ fn collect_report(
     if !cfg!(desktop) {
         const DETAIL: &str = "Local runs and debugging are available in the desktop app.";
         return RunDebugReport {
-            tools: [ToolId::Cpp, ToolId::Python, ToolId::Gdb, ToolId::Ruff].map(|id| ToolReport {
+            tools: [
+                ToolId::Cpp,
+                ToolId::Python,
+                ToolId::Gdb,
+                ToolId::Ruff,
+                ToolId::Clangd,
+            ]
+            .map(|id| ToolReport {
                 id,
+                provider: None,
                 status: Status::Missing,
                 path: None,
                 version: None,
@@ -187,7 +200,8 @@ fn collect_report(
     let compiler = find_cpp().map(|(_, path)| path);
     let interpreter = find_python();
     let debugger = find_program("gdb");
-    let (cpp, python, gdb, ruff, python_bdb) = thread::scope(|scope| {
+    let (cpp, python, gdb, ruff, clangd, python_bdb) = thread::scope(|scope| {
+        let clangd = scope.spawn(probe_clangd);
         let ruff = scope.spawn(|| probe_ruff(find_ruff().as_deref()));
         let cpp = scope.spawn(|| probe_version(ToolId::Cpp, compiler.as_deref()));
         let gdb = scope.spawn(|| probe_version(ToolId::Gdb, debugger.as_deref()));
@@ -207,6 +221,7 @@ fn collect_report(
             python,
             gdb.join().expect("GDB tool probe"),
             ruff.join().expect("Ruff tool probe"),
+            clangd.join().expect("clangd tool probe"),
             python_bdb,
         )
     });
@@ -286,7 +301,7 @@ fn collect_report(
         [cpp_run, python_run, cpp_debug, python_debug]
     });
     RunDebugReport {
-        tools: [cpp, python, gdb, ruff],
+        tools: [cpp, python, gdb, ruff, clangd],
         checks,
     }
 }
@@ -295,6 +310,7 @@ fn probe_version(id: ToolId, path: Option<&Path>) -> ToolReport {
     let Some(path) = path else {
         return ToolReport {
             id,
+            provider: None,
             status: Status::Missing,
             path: None,
             version: None,
@@ -303,6 +319,7 @@ fn probe_version(id: ToolId, path: Option<&Path>) -> ToolReport {
     };
     let mut report = ToolReport {
         id,
+        provider: None,
         status: Status::Failed,
         path: Some(path.to_string_lossy().into_owned()),
         version: None,
@@ -325,6 +342,19 @@ fn probe_version(id: ToolId, path: Option<&Path>) -> ToolReport {
         Err(detail) => report.detail = Some(limited_detail(&detail)),
     }
     report
+}
+
+fn probe_clangd() -> ToolReport {
+    let mut first_error = None;
+    for candidate in clangd::candidates() {
+        let mut report = probe_version(ToolId::Clangd, Some(&candidate.path));
+        report.provider = Some(candidate.provider);
+        if report.status == Status::Ready {
+            return report;
+        }
+        first_error.get_or_insert(report);
+    }
+    first_error.unwrap_or_else(|| probe_version(ToolId::Clangd, None))
 }
 
 fn probe_ruff(path: Option<&Path>) -> ToolReport {
@@ -508,6 +538,31 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "probes locally installed language servers"]
+    fn reports_first_available_clangd_with_provider() {
+        let selected = probe_clangd();
+        let mut first = None;
+        for tool in clangd::candidates() {
+            let report = probe_version(ToolId::Clangd, Some(&tool.path));
+            println!(
+                "{}: {:?} ({})",
+                tool.provider,
+                report.version,
+                tool.path.display()
+            );
+            if report.status == Status::Ready {
+                first.get_or_insert(tool);
+            }
+        }
+        if let Some(tool) = first {
+            assert_eq!(selected.provider, Some(tool.provider));
+            assert_eq!(selected.path.as_deref(), tool.path.to_str());
+        } else {
+            assert!(selected.status != Status::Ready);
+        }
+    }
+
+    #[test]
     fn missing_ruff_has_its_own_tool_status() {
         let report = serde_json::to_value(probe_ruff(None)).unwrap();
         assert_eq!(report["id"], "ruff");
@@ -601,7 +656,7 @@ mod tests {
         let report = collect_report(&EditorDebugState::default(), true, None);
         let report = serde_json::to_value(report).unwrap();
         for tool in report["tools"].as_array().unwrap() {
-            if tool["id"] == "ruff" && tool["status"] == "missing" {
+            if (tool["id"] == "ruff" || tool["id"] == "clangd") && tool["status"] == "missing" {
                 continue;
             }
             assert_eq!(tool["status"], "ready", "{tool}");

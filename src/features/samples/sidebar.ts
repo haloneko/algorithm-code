@@ -1,6 +1,6 @@
 import type { SidebarSection } from "../../workspace/sidebarMenu";
 import { SamplePanel } from "./SamplePanel";
-import { PythonBuiltinsProvider } from "./usePythonBuiltins";
+import { CoreEnvironmentProvider } from "./useCoreEnvironment";
 
 export default {
   id: "samples",
@@ -8,5 +8,5 @@ export default {
   icon: "run",
   order: 40,
   Panel: SamplePanel,
-  Provider: PythonBuiltinsProvider,
+  Provider: CoreEnvironmentProvider,
 } satisfies SidebarSection;

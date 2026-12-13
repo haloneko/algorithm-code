@@ -2,10 +2,11 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { DebugTimeoutPhase } from "../../../shared/debugDiagnostics";
 
 export interface RunDebugTool {
-  id: "cpp" | "python" | "gdb" | "ruff";
+  id: "cpp" | "python" | "gdb" | "ruff" | "clangd";
   status: "ready" | "missing" | "failed";
   path?: string;
   version?: string;
+  provider?: string;
   detail?: string;
 }
 

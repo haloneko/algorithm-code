@@ -138,7 +138,7 @@ export function useSamples(mode: SampleMode) {
   }
 
   return {
-    pythonDocument: file.language === "python" && entry ? file.id : undefined,
+    coreDocument: entry ? file.id : undefined,
     id: file.id + ":" + key, samples, update, canRun, run, running: execution.runningSamples, stop, stopError,
     entry, choices, selected: selected?.value ?? "", selectEntry,
   };

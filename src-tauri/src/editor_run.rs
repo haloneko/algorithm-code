@@ -330,6 +330,26 @@ pub(crate) fn verify_run_fixture(
     Err(RunError::new("run_failed", message))
 }
 
+pub(crate) fn check_cpp_syntax(command: &mut Command, source: &str) -> Option<(bool, String)> {
+    let directory = tempfile::tempdir().ok()?;
+    let result = run_process(
+        command,
+        directory.path(),
+        source,
+        Duration::from_secs(8),
+        || false,
+    )
+    .ok()?;
+    if let ProcessFinish::Exited(status) = result.finish {
+        Some((
+            status.success(),
+            String::from_utf8_lossy(&result.stderr).into_owned(),
+        ))
+    } else {
+        None
+    }
+}
+
 pub(crate) fn probe_editor_tool(
     executable: &Path,
     arguments: &[&str],

@@ -1,15 +1,12 @@
 use super::{
-    lsp::{Client, Diagnostic},
+    lsp::{Client, Diagnostic, DiagnosticsWorker, Reply, Request},
     process::hidden_command,
     toolchain::{find_python, find_ruff},
 };
 use serde_json::{json, Value};
 use std::{process::Command, time::Duration};
 use tauri::State;
-use tokio::{
-    sync::{mpsc, oneshot, Mutex},
-    time::timeout,
-};
+use tokio::{sync::mpsc, time::timeout};
 
 const URI: &str = "untitled:algorithm-code.py";
 const SERVER: &str = concat!(
@@ -117,16 +114,11 @@ impl Session {
     }
 }
 
-type Reply = Option<Vec<Diagnostic>>;
-type Request = (String, oneshot::Sender<Reply>);
-
 #[derive(Default)]
-pub(crate) struct PythonDiagnostics(Mutex<Option<mpsc::Sender<Request>>>);
-
+pub(crate) struct PythonDiagnostics(DiagnosticsWorker);
 impl PythonDiagnostics {
     pub(crate) async fn restart(&self) {
-        // Close the fallback worker after queued checks finish.
-        self.0.lock().await.take();
+        self.0.restart().await;
     }
 }
 
@@ -148,32 +140,13 @@ pub(crate) async fn python_diagnostics(
     source: String,
     state: State<'_, PythonDiagnostics>,
 ) -> Result<Reply, String> {
-    if source.len() > super::MAX_SOURCE_BYTES {
-        return Ok(None);
-    }
-    if source.trim().is_empty() {
-        return Ok(Some(Vec::new()));
-    }
-    let (reply, response) = oneshot::channel();
-    let mut worker_tx = state.0.lock().await;
-    let request = (source, reply);
-    let pending = match worker_tx.as_ref() {
-        Some(tx) => tx.send(request).await.err().map(|err| err.0),
-        None => Some(request),
-    };
-    if let Some(request) = pending {
-        let (tx, rx) = mpsc::channel(8);
-        tx.try_send(request).map_err(|err| err.to_string())?;
-        *worker_tx = Some(tx);
-        tauri::async_runtime::spawn(worker(rx));
-    }
-    drop(worker_tx);
-    response.await.map_err(|err| err.to_string())
+    state.0.check(source, worker).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::sync::oneshot;
 
     fn exercise(backend: Backend) {
         tauri::async_runtime::block_on(async {

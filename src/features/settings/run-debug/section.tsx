@@ -10,6 +10,7 @@ const toolLabels = {
   cpp: "runDebugCompiler",
   python: "runDebugPython",
   gdb: "runDebugGdb",
+  clangd: "runDebugClangd",
   ruff: "runDebugRuff",
 } as const satisfies Record<RunDebugReport["tools"][number]["id"], MessageKey>;
 
@@ -169,7 +170,9 @@ export default function RunDebugSection() {
                     <DiagnosticStatus status={id === "ruff" && installing ? "checking" : tool?.status ?? "unchecked"} />
                   </div>
                 </div>
-                {tool?.version && <p className="run-debug-settings__version" data-selectable>{tool.version}</p>}
+                {tool?.version && <p className="run-debug-settings__version" data-selectable>
+                  {tool.provider && `${tool.provider} · `}{tool.version}
+                </p>}
                 {tool?.path && <code className="run-debug-settings__path" data-selectable>{tool.path}</code>}
                 {offerInstall && (
                   <p className="run-debug-settings__detail">{t(pythonReady ? "runDebugRuffHint" : "runDebugRuffPython")}</p>
@@ -179,12 +182,14 @@ export default function RunDebugSection() {
                     <p className="run-debug-settings__notice" data-error>{t("runDebugRuffFailed")}</p>
                     <DiagnosticDetail detail={state.installError} />
                   </div>
-                ) : !(id === "ruff" && tool?.status === "missing") && <DiagnosticDetail detail={tool?.detail} />}
+                ) : id === "clangd" && tool?.status === "missing"
+                  ? <DiagnosticDetail detail={t("runDebugClangdHint")} />
+                  : !(id === "ruff" && tool?.status === "missing") && <DiagnosticDetail detail={tool?.detail} />}
               </li>
             );
           })}
         </ul>
-        {report?.tools.some((tool) => tool.id !== "ruff" && tool.status === "missing") && (
+        {report?.tools.some((tool) => tool.id !== "ruff" && tool.id !== "clangd" && tool.status === "missing") && (
           <p className="run-debug-settings__hint">{t("runDebugMissingToolHint")}</p>
         )}
       </section>

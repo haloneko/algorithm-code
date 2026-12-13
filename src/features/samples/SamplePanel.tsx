@@ -8,7 +8,7 @@ import { argumentHint } from "./core";
 import { SampleModes, type SampleMode } from "./SampleModes";
 import { firstSample, isPending, sampleVerdict, type Sample } from "./samples";
 import { useSamples } from "./useSamples";
-import { useCoreDocument } from "./usePythonBuiltins";
+import { useCoreDocument } from "./useCoreEnvironment";
 import "./samples.css";
 
 type Suite = ReturnType<typeof useSamples>;
@@ -154,7 +154,7 @@ function SampleList({ suite }: { suite: Suite }) {
 export function SamplePanel({ active }: { active?: boolean }) {
   const [mode, setMode] = useState<SampleMode>("core");
   const suite = useSamples(mode);
-  useCoreDocument(active ? suite.pythonDocument : undefined);
+  useCoreDocument(active ? suite.coreDocument : undefined);
   const { entry, running, canRun } = suite;
   const action = t(running ? "problemDebugStop" : "sampleRunAll");
   return (

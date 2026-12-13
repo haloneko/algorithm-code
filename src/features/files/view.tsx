@@ -10,7 +10,7 @@ import { t } from "../../i18n";
 import { useClipboardMenu } from "../../shared/ClipboardMenu";
 import { editorKeymap, shortcutFor } from "../../shared/commands";
 import { useSettings } from "../../shared/settings";
-import { codeDiagnostics, setPythonBuiltins } from "../../shared/editor/diagnostics";
+import { codeDiagnostics, setCoreEnvironment } from "../../shared/editor/diagnostics";
 import { codeLanguageExtensions, codeAutocomplete } from "../../shared/editor/languageSupport";
 import { useFileSession } from "../../shared/fileSession";
 import { codeEditorBreakpointGutter, breakpointLines, debugLine, showDebugLine } from "../../shared/ui/codeEditorDebug";
@@ -21,7 +21,7 @@ import { editorClipboardTarget, registerMenuEditor } from "./editorMenu";
 import { EditorPathBar } from "./EditorPathBar";
 import { isDebugActive, ProblemDebugContext, type DebugSample } from "../problem/localDebug";
 import { useDelayedBusy } from "../problem/useDelayedBusy";
-import { usePythonBuiltins } from "../samples/usePythonBuiltins";
+import { useCoreEnvironment } from "../samples/useCoreEnvironment";
 import type { WorkspaceViewOptions, WorkspaceViewProps } from "../../workspace/views";
 import { workspaceTabId } from "../../workspace/layout";
 import { EditorStatusContext } from "../../workspace/editorStatus";
@@ -53,7 +53,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   debuggerRef.current = debuggerWorkspace;
   const debug = debuggerWorkspace?.state?.problemId === debugId ? debuggerWorkspace.state : undefined;
   const debugging = isDebugActive(debug);
-  const pythonBuiltins = usePythonBuiltins(documentId, debugging ? !!debug?.resultMarker : undefined);
+  const environment = useCoreEnvironment(documentId, debugging ? !!debug?.resultMarker : undefined);
   const resuming = debug?.status === "running" && !!debug.resuming && !debug.stopping;
   const showRunning = useDelayedBusy(resuming);
   const keepPosition = resuming && !showRunning;
@@ -108,8 +108,8 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   }, [files.revision, files.language, readOnly, breakpointGutter]);
 
   useLayoutEffect(() => {
-    if (files.language === "python") view?.dispatch({ effects: setPythonBuiltins.of(pythonBuiltins) });
-  }, [view, files.language, pythonBuiltins]);
+    if (files.language) view?.dispatch({ effects: setCoreEnvironment.of(environment) });
+  }, [view, files.language, environment]);
 
   useLayoutEffect(() => {
     view?.dispatch({ effects: breakpointGutter.reconfigure(codeEditorBreakpointGutter(breakpointHint, breakpointKey)) });

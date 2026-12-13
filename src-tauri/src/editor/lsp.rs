@@ -1,4 +1,4 @@
-//! A serialized LSP client for single-file, pull-based diagnostics.
+//! A serialized LSP client for single-file, pull and push diagnostics.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -8,6 +8,7 @@ use std::{
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout},
+    sync::{mpsc, oneshot, Mutex},
 };
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -26,8 +27,10 @@ pub(crate) struct Range {
 pub(crate) struct Diagnostic {
     pub range: Range,
     pub severity: u8,
+    #[serde(default)]
     pub code: String,
     pub message: String,
+    #[serde(default)]
     pub source: String,
 }
 
@@ -37,7 +40,8 @@ pub(super) struct Client {
     output: BufReader<ChildStdout>,
     id: u64,
     language: &'static str,
-    uri: &'static str,
+    uri: String,
+    pull: bool,
     version: u64,
 }
 
@@ -72,7 +76,7 @@ impl Client {
         command: Command,
         options: Value,
         language: &'static str,
-        uri: &'static str,
+        uri: &str,
     ) -> io::Result<Self> {
         let mut child = tokio::process::Command::from(command)
             .stdin(Stdio::piped())
@@ -86,7 +90,8 @@ impl Client {
             child,
             id: 0,
             language,
-            uri,
+            uri: uri.to_owned(),
+            pull: false,
             version: 0,
         };
         let result = client
@@ -97,14 +102,15 @@ impl Client {
                     "rootUri": null,
                     "capabilities": {
                         "general": { "positionEncodings": ["utf-16"] },
-                        "textDocument": { "diagnostic": {} }
+                        "textDocument": { "diagnostic": {}, "publishDiagnostics": {"versionSupport": true} }
                     },
                     "initializationOptions": options
                 }),
             )
             .await?;
         let capabilities = &result["capabilities"];
-        if capabilities["diagnosticProvider"].is_null()
+        client.pull = !capabilities["diagnosticProvider"].is_null();
+        if (!client.pull && language == "python")
             || capabilities["positionEncoding"]
                 .as_str()
                 .is_some_and(|s| s != "utf-16")
@@ -128,20 +134,26 @@ impl Client {
             .await
     }
 
+    async fn receive(&mut self) -> io::Result<Value> {
+        loop {
+            let response = read_message(&mut self.output).await?;
+            if response.get("id").is_none() || response.get("method").is_none() {
+                return Ok(response);
+            }
+            self.send(json!({"jsonrpc":"2.0", "id":response["id"],
+                "error":{"code":-32601, "message":"Method not supported"}}))
+                .await?;
+        }
+    }
+
     async fn request(&mut self, method: &str, params: Value) -> io::Result<Value> {
         self.id += 1;
         self.send(json!({"jsonrpc": "2.0", "method": method, "params": params, "id": self.id}))
             .await?;
         loop {
-            let mut response = read_message(&mut self.output).await?;
+            let mut response = self.receive().await?;
             if response.get("id").is_none() {
                 continue; // Server notification, e.g. window/logMessage.
-            }
-            if response.get("method").is_some() {
-                self.send(json!({"jsonrpc":"2.0", "id":response["id"],
-                    "error":{"code":-32601, "message":"Method not supported"}}))
-                    .await?;
-                continue;
             }
             if response["id"] != self.id || response.get("result").is_none() {
                 return Err(io::ErrorKind::InvalidData.into());
@@ -155,7 +167,7 @@ impl Client {
     pub async fn diagnostics(&mut self, source: &str) -> io::Result<Vec<Diagnostic>> {
         self.version += 1;
         let version = self.version;
-        let uri = self.uri;
+        let uri = self.uri.clone();
         if version == 1 {
             self.notify(
                 "textDocument/didOpen",
@@ -174,6 +186,9 @@ impl Client {
             )
             .await?;
         }
+        if !self.pull {
+            return self.published(version).await;
+        }
         let mut report = self
             .request(
                 "textDocument/diagnostic",
@@ -186,6 +201,36 @@ impl Client {
         Ok(serde_json::from_value(items.take())?)
     }
 
+    async fn published(&mut self, version: u64) -> io::Result<Vec<Diagnostic>> {
+        loop {
+            let mut response = self.receive().await?;
+            if response["method"] != "textDocument/publishDiagnostics" {
+                continue;
+            }
+            let params = &mut response["params"];
+            if params["version"].as_u64().is_some_and(|v| v != version) {
+                continue;
+            }
+            let Some(uri) = params["uri"].as_str() else {
+                continue;
+            };
+            if uri != self.uri
+                && tauri::Url::parse(uri)
+                    .ok()
+                    .and_then(|u| u.to_file_path().ok())
+                    != tauri::Url::parse(&self.uri)
+                        .ok()
+                        .and_then(|u| u.to_file_path().ok())
+            {
+                continue;
+            }
+            let items = params
+                .get_mut("diagnostics")
+                .ok_or(io::ErrorKind::InvalidData)?;
+            return Ok(serde_json::from_value(items.take())?);
+        }
+    }
+
     pub async fn shutdown(mut self) -> io::Result<()> {
         self.notify(
             "textDocument/didClose",
@@ -196,5 +241,48 @@ impl Client {
         self.notify("exit", Value::Null).await?;
         self.child.wait().await?;
         Ok(())
+    }
+}
+
+pub(super) type Reply = Option<Vec<Diagnostic>>;
+pub(super) type Request = (String, oneshot::Sender<Reply>);
+
+#[derive(Default)]
+pub(super) struct DiagnosticsWorker(Mutex<Option<mpsc::Sender<Request>>>);
+
+impl DiagnosticsWorker {
+    pub async fn restart(&self) {
+        self.0.lock().await.take();
+    }
+
+    pub async fn check<F>(
+        &self,
+        source: String,
+        worker: fn(mpsc::Receiver<Request>) -> F,
+    ) -> Result<Reply, String>
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        if source.len() > super::MAX_SOURCE_BYTES {
+            return Ok(None);
+        }
+        if source.trim().is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let (reply, response) = oneshot::channel();
+        let mut worker_tx = self.0.lock().await;
+        let request = (source, reply);
+        let pending = match worker_tx.as_ref() {
+            Some(tx) => tx.send(request).await.err().map(|err| err.0),
+            None => Some(request),
+        };
+        if let Some(request) = pending {
+            let (tx, rx) = mpsc::channel(8);
+            tx.try_send(request).map_err(|err| err.to_string())?;
+            *worker_tx = Some(tx);
+            tauri::async_runtime::spawn(worker(rx));
+        }
+        drop(worker_tx);
+        response.await.map_err(|err| err.to_string())
     }
 }

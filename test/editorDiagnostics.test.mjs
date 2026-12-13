@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { EditorState } from "@codemirror/state";
 import { loadModules } from "./loadModules.mjs";
 
-const [{ codeDiagnostics, pythonLintSource, setPythonBuiltins }, { pythonDiagnostics },
+const [{ codeDiagnostics, cppLintSource, pythonLintSource, setCoreEnvironment }, { pythonDiagnostics },
   { codeLanguageExtensions }, { pythonBuiltins }, { changeLocale }] = await loadModules(
   "/src/shared/editor/diagnostics.ts",
   "/src/shared/editor/analysis/python/diagnostics.ts",
@@ -24,10 +24,10 @@ function item(line, start, end, code = "F821", message = "") {
   };
 }
 
-function bridge(t, check) {
+function bridge(t, check, expected = "python_diagnostics") {
   globalThis.isTauri = true;
   globalThis.window = { __TAURI_INTERNALS__: { invoke: (command, { source }) => {
-    assert.equal(command, "python_diagnostics");
+    assert.equal(command, expected);
     return check(source);
   } } };
   t.after(() => {
@@ -70,11 +70,11 @@ test("Core, ACM and ordinary drafts share a check but filter only implicit names
     return [item(0, 0, 5), item(0, 6, 10), item(0, 12, 16)];
   });
   assert.equal((await lint(view)).length, 3);
-  view.state = view.state.update({ effects: setPythonBuiltins.of(pythonBuiltins) }).state;
+  view.state = view.state.update({ effects: setCoreEnvironment.of({ pythonBuiltins, cppPrefix: "" }) }).state;
   const diagnostics = await lint(view);
   assert.equal(diagnostics.length, 1);
   assert.match(diagnostics[0].message, /typo/);
-  view.state = view.state.update({ effects: setPythonBuiltins.of(undefined) }).state;
+  view.state = view.state.update({ effects: setCoreEnvironment.of(undefined) }).state;
   assert.equal((await lint(view)).length, 3);
   assert.deepEqual(calls, ["deque(List, typo)"]);
 });
@@ -116,4 +116,44 @@ test("Unavailable services fall back to syntax checks while a clean server resul
   assert.equal(fallback[0].severity, "error");
   bridge(t, () => []);
   assert.deepEqual(await pythonLintSource()(view), []);
+});
+
+test("C++ uses unsaved text and maps core headers back to the original line", async (t) => {
+  const text = "int solve(){return typo;}";
+  const view = { state: EditorState.create({ doc: text, extensions: codeDiagnostics("cpp") }) };
+  const lint = cppLintSource();
+  const calls = [];
+  bridge(t, (source) => {
+    calls.push(source);
+    const row = source === text ? 0 : 2;
+    return [{ ...item(row, 19, 23, "undeclared_var_use", "Use of undeclared identifier 'typo'"), source: "clangd" }];
+  }, "cpp_diagnostics");
+  const first = await lint(view);
+  const cppPrefix = "#include <vector>\nusing namespace std;\n";
+  view.state = view.state.update({ effects: setCoreEnvironment.of({ pythonBuiltins, cppPrefix }) }).state;
+  const second = await lint(view);
+  assert.deepEqual(calls, [text, cppPrefix + text]);
+  assert.deepEqual(first, second);
+  assert.equal(view.state.sliceDoc(first[0].from, first[0].to), "typo");
+  assert.match(first[0].message, /typo/);
+});
+
+test("C++ compiler suggestions and severity survive localization", async (t) => {
+  const view = { state: EditorState.create({ doc: "return totla;", extensions: codeDiagnostics("cpp") }) };
+  bridge(t, () => [
+    { ...item(0, 7, 12, "", "'totla' was not declared in this scope; did you mean 'total'?"), source: "g++" },
+    { ...item(0, 0, 6, "", "Warning"), source: "g++", severity: 2 },
+  ], "cpp_diagnostics");
+  const [error, warning] = await cppLintSource()(view);
+  assert.match(error.message, /totla.*total/);
+  assert.equal(error.source, "g++");
+  assert.equal(warning.severity, "warning");
+});
+
+test("C++ still marks syntax errors without native tools", async () => {
+  const view = { state: EditorState.create({
+    doc: "int main() { int x = ; }", extensions: [codeLanguageExtensions("cpp"), codeDiagnostics("cpp")],
+  }) };
+  const problems = await cppLintSource()(view);
+  assert.equal(problems[0].severity, "error");
 });

@@ -33,6 +33,7 @@ pub fn run() {
 
     builder
         .manage(editor::python::PythonDiagnostics::default())
+        .manage(editor::cpp::CppDiagnostics::default())
         .manage(editor_debug::EditorDebugState::default())
         .manage(Arc::new(editor_run::InteractiveRunState::default()))
         .manage(file_document::FileState::default())
@@ -89,6 +90,7 @@ pub fn run() {
             settings::get_settings,
             settings::update_settings,
             editor::python::python_diagnostics,
+            editor::cpp::cpp_diagnostics,
             editor_run::run_samples,
             editor_run::stop_samples,
             editor_run::interactive_run_start,
