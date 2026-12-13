@@ -9,10 +9,11 @@ import { canLoadDebugVariables, isDebugActive, ProblemDebugContext,
   type DebugVariable, type LocalDebug } from "../localDebug";
 import { useDelayedBusy } from "../useDelayedBusy";
 import { readVariablePages } from "../variablePages";
+import { ArrayCanvas } from "./ArrayCanvas";
 import { GraphCanvas } from "./GraphCanvas";
-import { GraphDataError, loadGraph, sameGraph, type GraphData, type GraphEdgeMode, type GraphFormat } from "./graphData";
+import { arrayCells, GraphDataError, loadGraph, sameGraph, type GraphData, type GraphEdgeMode, type GraphFormat } from "./graphData";
 import { activePointers, bindingName, boundVariable, defaultGraphOptions, graphColors, graphVariables, statePalette, vertexStates,
-  type GraphOptions, type PointerVariable, type StateVariable, type VertexStates } from "./graphOptions";
+  type GraphOptions, type PointerVariable, type StateVariable, type VariableBinding, type VertexStates } from "./graphOptions";
 import { GraphSettings } from "./GraphSettings";
 import { graphFormats, graphWorkspaceTarget, isSessionGraph, type GraphTarget } from "./graphTarget";
 import "./variable-graph.css";
@@ -44,6 +45,9 @@ interface Result {
   graphReference?: number;
   values?: PointerVariable[];
   lists?: StateVariable[];
+  auxiliaryKey?: string;
+  auxiliary?: string[];
+  auxiliaryError?: MessageKey;
   stateKey?: string;
   states?: VertexStates;
   stateError?: MessageKey;
@@ -52,12 +56,24 @@ interface Result {
   error?: MessageKey;
 }
 
+async function readAuxiliary(list: StateVariable | undefined, load: LocalDebug["loadVariableChildren"],
+  signal: AbortSignal): Promise<Pick<Result, "auxiliary" | "auxiliaryError">> {
+  if (!list) return { auxiliaryError: "debugGraphUnavailable" };
+  try {
+    const rows = list.reference == null ? [] : await readVariablePages(await load(list.reference), load, signal);
+    return { auxiliary: arrayCells(rows) };
+  } catch (error) {
+    return { auxiliaryError: error instanceof GraphDataError ?
+      error.code === "truncated" ? "debugGraphTruncated" : "debugArrayInvalid" : "problemDebugVariableLoadFailed" };
+  }
+}
+
 async function readStates(list: StateVariable | undefined, nodes: readonly number[],
   load: LocalDebug["loadVariableChildren"], signal: AbortSignal): Promise<Pick<Result, "states" | "stateError">> {
   if (!list) return { stateError: "debugGraphUnavailable" };
   try {
     // IDs are sorted. Stop after the last vertex even if vis is preallocated.
-    const neededRows = nodes[nodes.length - 1] + 1;
+    const neededRows = (nodes.at(-1) ?? -1) + 1;
     const rows = list.reference == null ? [] :
       await readVariablePages(await load(list.reference), load, signal, { neededRows });
     const states = vertexStates(nodes, rows);
@@ -70,14 +86,26 @@ async function readStates(list: StateVariable | undefined, nodes: readonly numbe
 // Publish the graph and its arrows together. While rows are loading, the canvas
 // keeps the previous complete stop, including the starting positions of the arrows.
 function useGraph(target: GraphTarget, targetScope: string, format: GraphFormat, mode: GraphEdgeMode,
-  debug: LocalDebug | undefined, showSettings: boolean, { graphRange, stateList, pointers }: GraphOptions) {
+  debug: LocalDebug | undefined, showSettings: boolean, { graphRange, stateList, pointers, array }: GraphOptions) {
   // Reading a page toggles the debugger's busy flag. Only a new revision
   // (a step or frame selection) changes the variable snapshot.
   const getPause = useEffectEvent(() => debug);
   const revision = debug?.variableRevision;
   const globalScope = debug && debugVariableScope(debug, true);
   const stateKey = stateList && JSON.stringify([stateList.key, stateList.range]);
-  const bindings = useMemo(() => stateList ? [...pointers, stateList] : pointers, [pointers, stateList]);
+  const { left, right, auxiliary, length } = array;
+  const auxiliaryKey = format === "array" && auxiliary ? JSON.stringify([auxiliary.key, auxiliary.range]) : undefined;
+  const bindings = useMemo(() => {
+    const active: VariableBinding[] = [...pointers];
+    if (stateList) active.push(stateList);
+    if (format === "array") {
+      if (left) active.push(left);
+      if (right) active.push(right);
+      if (auxiliary) active.push(auxiliary);
+      if (auxiliary && length) active.push(length);
+    }
+    return active;
+  }, [pointers, stateList, format, left, right, auxiliary, length]);
   const bindingsKey = JSON.stringify(bindings.map(({ key, range }) => [key, range]));
   const [result, setResult] = useState<Result>();
   const [progress, setProgress] = useState<{ completed: number; total: number }>();
@@ -131,7 +159,12 @@ function useGraph(target: GraphTarget, targetScope: string, format: GraphFormat,
         // A pointer change at the same stop doesn't require paging through vis again.
         const marks = cached?.states && cached.stateKey === stateKey ? { states: cached.states }
           : stateList ? await readStates(boundVariable(stateList, lists, resolveScope), data.nodes, loadChildren, signal) : {};
-        if (!signal.aborted) setResult({ ...request, data, graphReference, values, lists, stateKey, ...marks,
+        if (signal.aborted) return;
+        const extra = auxiliaryKey && auxiliary
+          ? cached?.auxiliary && cached.auxiliaryKey === auxiliaryKey ? { auxiliary: cached.auxiliary }
+            : await readAuxiliary(boundVariable(auxiliary, lists, resolveScope), loadChildren, signal)
+          : {};
+        if (!signal.aborted) setResult({ ...request, auxiliaryKey, ...extra, data, graphReference, values, lists, stateKey, ...marks,
           graphGlobal: primaryScope === globalScope, resolveScope, bindingsKey,
           globalsRead: showSettings || (globalScope !== undefined && sources.has(globalScope)), globalsFailed });
       } catch (error) {
@@ -144,14 +177,16 @@ function useGraph(target: GraphTarget, targetScope: string, format: GraphFormat,
     });
     return () => requestController.abort();
   }, [target, targetScope, format, mode, revision, pending, cached, previous, globalScope, graphRange, showSettings,
-    stateList, stateKey, bindings, bindingsKey]);
+    stateList, stateKey, bindings, bindingsKey, auxiliaryKey, auxiliary]);
 
   function cancel() {
     if (!pending || revision === undefined) return;
     controller.current?.abort();
     setResult({ target, format, mode, revision, graphRange, error: "debugGraphCancelled" });
   }
-  return { ...current, states: current?.stateKey === stateKey ? current?.states : undefined,
+  return { ...current, auxiliary: current?.auxiliaryKey === auxiliaryKey ? current?.auxiliary : undefined,
+    auxiliaryError: current?.auxiliaryKey === auxiliaryKey ? current?.auxiliaryError : undefined,
+    states: current?.stateKey === stateKey ? current?.states : undefined,
     stateError: current?.stateKey === stateKey ? current?.stateError : undefined,
     pending, progress: pending ? progress : undefined,
     cancel: pending && !cached ? cancel : undefined, retry: () => setResult(undefined) };
@@ -217,7 +252,11 @@ export default function VariableGraph(props: WorkspaceViewProps) {
       </header>
       <div className="graph-stage">
         <div className="variable-graph__body" aria-busy={busy}>
-          {data && <GraphCanvas key={locale + data.nodes.join(",")} graph={data}
+          {data?.cells && <ArrayCanvas cells={data.cells} options={options.array} variables={values ?? []}
+            resolveScope={resolveScope} pointers={pointers ?? []} auxiliary={result.auxiliary}
+            auxiliaryError={result.auxiliaryError} states={states} stateColors={stateColors}
+            showStateValues={options.showStateValues} />}
+          {data && !data.cells && <GraphCanvas key={locale + data.nodes.join(",")} graph={data}
             states={states} stateName={stateList && bindingName(stateList)} stateColors={stateColors}
             showStateValues={options.showStateValues}
             colors={colors} pointers={pointers} spacing={options.spacing} />}

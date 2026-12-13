@@ -4,8 +4,8 @@ import { ScrollArea } from "../../../shared/ui/ScrollArea";
 import { Select, Switch } from "../../../shared/ui/Fields";
 import type { BindingRange, ResolveScope } from "../debugScopes";
 import type { GraphEdgeMode, GraphFormat } from "./graphData";
-import { bindingName, boundVariable, defaultGraphOptions, pointerBinding, pointerColors, stateBinding, stateLabel,
-  type GraphOptions, type PointerVariable,
+import { bindingName, boundVariable, defaultGraphOptions, indexBinding, pointerBinding, pointerColors, stateBinding, stateLabel,
+  type GraphOptions, type ArrayOptions, type PointerVariable,
   type StateVariable, type VertexStates } from "./graphOptions";
 import "./graph-settings.css";
 
@@ -63,6 +63,58 @@ function RangeSelect({ label, value, available, change }: {
     ]} />;
 }
 
+function ArraySettings({ options, onChange, available, variables, lists, resolveScope }: Pick<GraphSettingsProps,
+  "options" | "onChange" | "available" | "variables" | "lists" | "resolveScope">) {
+  const array = options.array;
+  const patch = (fields: Partial<ArrayOptions>) => onChange({ ...options, array: { ...array, ...fields } });
+
+  function binding(field: "left" | "right" | "auxiliary" | "length", label: string) {
+    const selected = array[field];
+    const choices = field === "auxiliary" ? lists : variables;
+    const current = selected && boundVariable<PointerVariable | StateVariable>(selected, choices, resolveScope);
+    return <>
+      <div className="graph-settings__row">
+        <span>{label}</span>
+        {selected && <RangeSelect label={t("debugArrayRange", { name: label })} value={selected.range}
+          available={available} change={range => patch({ [field]: { ...selected, range } })} />}
+      </div>
+      <Select value={selected?.key ?? ""} aria-label={label} disabled={!available}
+        triggerLabel={selected ? bindingName(selected) + (current ? "vertex" in current ? " = " + current.vertex : ""
+          : " · " + t("debugGraphUnavailable")) : t("debugGraphNoStates")}
+        options={[{ value: "", label: t("debugGraphNoStates") }, ...choices.map(choice => ({
+          value: choice.key, label: choice.name + ("vertex" in choice ? " = " + choice.vertex : "") + " · " + scopeLabel(choice),
+        }))]}
+        onValueChange={key => {
+          const choice = choices.find(v => v.key === key);
+          patch({ [field]: choice && ("vertex" in choice ? indexBinding(choice, resolveScope) : stateBinding(choice)),
+            ...(field === "auxiliary" ? { length: undefined } : {}) });
+        }} />
+    </>;
+  }
+  return <>
+    <div className="graph-settings__group">
+      <strong>{t("debugArrayWindow")}</strong>
+      {binding("left", t("debugArrayLeft"))}
+      {binding("right", t("debugArrayRight"))}
+      <label className="graph-settings__row">{t("debugArrayExclusive")}
+        <Switch checked={array.exclusive} onChange={e => patch({ exclusive: e.target.checked })} />
+      </label>
+    </div>
+    <div className="graph-settings__group">
+      <Select<ArrayOptions["structure"]> aria-label={t("debugArrayStructure")} value={array.structure}
+        options={[{ value: "stack", label: t("debugArrayStack") }, { value: "queue", label: t("debugArrayQueue") }]}
+        onValueChange={structure => patch({ structure })} />
+      {binding("auxiliary", t("debugArraySource"))}
+      {array.auxiliary && <>
+        <label className="graph-settings__row">{t("debugArrayIndices")}
+          <Switch checked={array.indices} onChange={e => patch({ indices: e.target.checked })} />
+        </label>
+        {binding("length", t("debugArrayLength"))}
+      </>}
+    </div>
+  </>;
+}
+
 export function GraphSettings({ id, format, options, available, nodes, colors, variables, lists, states, stateColors, stateError, globalsFailed, resolveScope,
   onChange, onClose }: GraphSettingsProps) {
   const mode = options.modes[format] ?? "distance";
@@ -100,21 +152,25 @@ export function GraphSettings({ id, format, options, available, nodes, colors, v
             <RangeSelect label={t("debugGraphBinding")} value={options.graphRange} available={available}
               change={(graphRange) => onChange({ ...options, graphRange })} />
           </div>
-          <div className="graph-settings__row">
-            <strong>{t("debugGraphFields")}</strong>
-            <code>{fieldExample(format, mode)}</code>
-          </div>
-          <Select<GraphEdgeMode> aria-label={t("debugGraphFields")} disabled={!available} value={mode}
-            options={modes.filter(([value]) => format !== "matrix" || (value !== "distanceColor" && value !== "colorDistance"))
-              .map(([value, key]) => ({ value, label: t(key) }))}
-            onValueChange={(value) => onChange({ ...options, modes: { ...options.modes, [format]: value } })} />
-          <label className="graph-settings__row" htmlFor={id + "-spacing"}>
-            <strong>{t("debugGraphSpacing")}</strong>
-            <output>{Math.round(spacing * 100)}%</output>
-          </label>
-          <input id={id + "-spacing"} aria-label={t("debugGraphSpacing")} type="range" min="35" max="180" step="5"
-            value={Math.round(spacing * 100)} onChange={(event) => onChange({ ...options, spacing: event.target.valueAsNumber / 100 })} />
+          {format !== "array" && <>
+            <div className="graph-settings__row">
+              <strong>{t("debugGraphFields")}</strong>
+              <code>{fieldExample(format, mode)}</code>
+            </div>
+            <Select<GraphEdgeMode> aria-label={t("debugGraphFields")} disabled={!available} value={mode}
+              options={modes.filter(([value]) => format !== "matrix" || (value !== "distanceColor" && value !== "colorDistance"))
+                .map(([value, key]) => ({ value, label: t(key) }))}
+              onValueChange={(value) => onChange({ ...options, modes: { ...options.modes, [format]: value } })} />
+            <label className="graph-settings__row" htmlFor={id + "-spacing"}>
+              <strong>{t("debugGraphSpacing")}</strong>
+              <output>{Math.round(spacing * 100)}%</output>
+            </label>
+            <input id={id + "-spacing"} aria-label={t("debugGraphSpacing")} type="range" min="35" max="180" step="5"
+              value={Math.round(spacing * 100)} onChange={(event) => onChange({ ...options, spacing: event.target.valueAsNumber / 100 })} />
+          </>}
         </div>
+        {format === "array" && <ArraySettings options={options} onChange={onChange} available={available}
+          variables={variables} lists={lists} resolveScope={resolveScope} />}
         <div className="graph-settings__group">
           <div className="graph-settings__row">
             <strong>{t("debugGraphPointers")}</strong>
@@ -132,7 +188,7 @@ export function GraphSettings({ id, format, options, available, nodes, colors, v
             const vertex = boundVariable(pointer, variables, resolveScope)?.vertex;
             const missing = vertex === undefined || !nodes.includes(vertex);
             const value = vertex === undefined ? t("debugGraphUnavailable") :
-              missing ? t("debugGraphUnknownVertex", { id: vertex }) : `→ ${vertex}`;
+              missing ? t(format === "array" ? "debugArrayOutside" : "debugGraphUnknownVertex", { id: vertex }) : `→ ${vertex}`;
             const remove = t("debugGraphRemovePointer", { name });
             return (
               <div key={key} className="graph-pointer">
@@ -154,11 +210,11 @@ export function GraphSettings({ id, format, options, available, nodes, colors, v
         </div>
         <div className="graph-settings__group">
           <div className="graph-settings__row">
-            <strong>{t("debugGraphStates")}</strong>
+            <strong>{t(format === "array" ? "debugArrayStates" : "debugGraphStates")}</strong>
             {stateList && <RangeSelect label={t("debugGraphStateBinding")} value={stateList.range} available={available}
               change={(range) => onChange({ ...options, stateList: { ...stateList, range } })} />}
           </div>
-          <Select aria-label={t("debugGraphStates")} value={stateList?.key ?? ""}
+          <Select aria-label={t(format === "array" ? "debugArrayStates" : "debugGraphStates")} value={stateList?.key ?? ""}
             disabled={!available || (!stateList && !lists.length)}
             triggerLabel={stateName ?? t("debugGraphChooseStates")}
             options={[{ value: "", label: t("debugGraphNoStates") }, ...stateChoices.map((list) => ({
@@ -185,7 +241,7 @@ export function GraphSettings({ id, format, options, available, nodes, colors, v
           </div>}
           {stateError && <p role="status">{t(stateError)}</p>}
           {states && states.values.size < nodes.length &&
-            <p role="status">{t("debugGraphMissingStates", { count: nodes.length - states.values.size })}</p>}
+            <p role="status">{t(format === "array" ? "debugArrayMissingStates" : "debugGraphMissingStates", { count: nodes.length - states.values.size })}</p>}
           {globalsFailed && <p role="status">{t("debugGraphGlobalsFailed")}</p>}
         </div>
         {colors.size > 0 && <div className="graph-settings__group">

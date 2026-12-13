@@ -11,6 +11,7 @@ export const workspaceView = {
 } satisfies WorkspaceViewOptions;
 
 export const graphFormats = [
+  { value: "array", label: "debugArray", menuKey: "debugAsArray", invalid: "debugArrayInvalid" },
   { value: "matrix", label: "debugGraphMatrix", menuKey: "debugGraphAsMatrix", invalid: "debugGraphInvalidMatrix" },
   { value: "list", label: "debugGraphList", menuKey: "debugGraphAsList", invalid: "debugGraphInvalidList" },
   { value: "edges", label: "debugGraphEdges", menuKey: "debugGraphAsEdges", invalid: "debugGraphInvalidEdges" },

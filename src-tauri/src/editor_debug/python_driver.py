@@ -6,6 +6,7 @@ import runpy
 import sys
 import traceback
 import types
+from collections import deque
 from itertools import islice
 
 MAX_ROWS = 128
@@ -118,12 +119,13 @@ def value_preview(value, depth=0):
         return f"<module {name!r} from {origin!r}>" if origin else f"<module {name!r}>"
     if is_class(kind):
         return "".join(("<class ", TYPE_NAME(value), ">"))
-    if not any(kind is builtin for builtin in (list, tuple, set, frozenset, dict)):
+    if not any(kind is builtin for builtin in (list, tuple, deque, set, frozenset, dict)):
         return "".join(("<", TYPE_NAME(kind), ">"))
     if depth >= 2:
         return f"{TYPE_NAME(kind)}({len(value)})"
     left, right = {
         list: ("[", "]"),
+        deque: ("deque([", "])"),
         tuple: ("(", ")"),
         set: ("{", "}"),
         frozenset: ("frozenset({", "})"),
@@ -148,7 +150,7 @@ def child_items(value):
     kind = type(value)
     if kind is dict:
         return ((f"[{value_preview(key, 1)}]", item) for key, item in value.items()) if value else None
-    if any(kind is builtin for builtin in (list, tuple, set, frozenset)):
+    if any(kind is builtin for builtin in (list, tuple, deque, set, frozenset)):
         return ((f"[{index}]", item) for index, item in enumerate(value)) if value else None
     if kind is types.ModuleType:
         return ((name, item) for name, item in MODULE_FIELDS(value).items() if type(name) is str)

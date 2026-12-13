@@ -1,14 +1,18 @@
 import type { DebugVariable } from "../localDebug";
 import { readVariablePages } from "../variablePages";
 
-export type GraphFormat = "matrix" | "list" | "edges";
+export type GraphFormat = "array" | "matrix" | "list" | "edges";
 export type GraphEdgeMode = "distance" | "color" | "ignore" | "distanceColor" | "colorDistance";
 export type GraphEdge = { from: number; to: number; weight: number; color?: string };
-export type GraphData = { nodes: number[]; edges: GraphEdge[]; directed: boolean; weighted: boolean };
+export type GraphData = { cells?: string[]; nodes: number[]; edges: GraphEdge[]; directed: boolean; weighted: boolean };
 
 // A fresh debugger reference doesn't necessarily mean any vertices or edges
 // changed. Keep the canvas's cached paths and color map for unchanged graphs.
 export function sameGraph(a: GraphData, b: GraphData) {
+  if (a.cells || b.cells) {
+    const right = b.cells;
+    return !!a.cells && !!right && a.cells.length === right.length && a.cells.every((cell, i) => cell === right[i]);
+  }
   return a.directed === b.directed && a.weighted === b.weighted &&
     a.nodes.length === b.nodes.length && a.edges.length === b.edges.length &&
     a.nodes.every((id, index) => id === b.nodes[index]) &&
@@ -27,7 +31,17 @@ export class GraphDataError extends Error {
 }
 
 export function isGraphContainer({ reference, type }: DebugVariable) {
-  return reference != null || type === "list" || type === "tuple";
+  return reference != null || type === "list" || type === "tuple" || type === "deque";
+}
+
+export function arrayCells(rows: readonly DebugVariable[]) {
+  return rows.map(({ name, value, reference, type }, index) => {
+    if (name === "…" || name === "...") throw new GraphDataError("truncated");
+    if (name !== `[${index}]` || reference != null || ["list", "tuple", "deque", "dict", "set"].includes(type)) {
+      throw new GraphDataError("invalid");
+    }
+    return value;
+  });
 }
 
 function scalar({ value, reference }: DebugVariable, vertex = false) {
@@ -77,7 +91,7 @@ export async function loadGraph(
     signal.throwIfAborted();
     if (reference == null) {
       // Python's inspector doesn't allocate references for empty containers.
-      if ((type === "list" && value === "[]") || (type === "tuple" && value === "()")) return [];
+      if ((type === "deque" && value === "deque([])") || (type === "list" && value === "[]") || (type === "tuple" && value === "()")) return [];
       if (type === "list" || type === "tuple") throw new GraphDataError("truncated");
       throw new GraphDataError("invalid");
     }
@@ -93,6 +107,9 @@ export async function loadGraph(
   const combined = mode === "distanceColor" || mode === "colorDistance";
   if (format === "matrix" && combined) throw new GraphDataError("invalid");
   const rows = await children(variable);
+  if (format === "array") {
+    return { cells: arrayCells(rows), nodes: rows.map((_, i) => i), edges: [], directed: false, weighted: false };
+  }
   if (!rows.length) throw new GraphDataError("empty");
   onProgress?.(0, rows.length);
   const edges: GraphEdge[] = [];

@@ -15,7 +15,18 @@ export type PointerVariable = VariableChoice & { vertex: number };
 export type PointerBinding = VariableBinding & { color: string };
 export type StateVariable = VariableChoice & { reference?: number };
 
+export interface ArrayOptions {
+  left?: VariableBinding;
+  right?: VariableBinding;
+  exclusive: boolean;
+  auxiliary?: VariableBinding;
+  length?: VariableBinding;
+  structure: "stack" | "queue";
+  indices: boolean;
+}
+
 export interface GraphOptions {
+  array: ArrayOptions;
   graphRange: BindingRange;
   modes: Partial<Record<GraphFormat, GraphEdgeMode>>;
   spacing: number;
@@ -27,6 +38,7 @@ export interface GraphOptions {
 }
 
 export const defaultGraphOptions: GraphOptions = {
+  array: { exclusive: false, structure: "stack", indices: true },
   graphRange: "fixed", modes: {}, spacing: 1, colors: new Map(), pointers: [],
   showStateValues: false, stateColors: new Map(),
 };
@@ -48,9 +60,9 @@ export function graphVariables(variables: readonly DebugVariable[], scope: strin
       name: (global ? "::" : "") + name + (occurrence ? ` #${occurrence + 1}` : ""),
     };
     if (reference != null) {
-      if (reference !== graphReference && (type === "list" || type === "tuple" ||
-          /\[\d*\]$|\b(?:vector|deque|array)</.test(type))) lists.push({ ...binding, reference });
-    } else if ((type === "list" && value === "[]") || (type === "tuple" && value === "()")) {
+      if (reference !== graphReference && (type === "list" || type === "tuple" || type === "deque" ||
+          /\[\d*\]$|\b(?:vector|deque|array|stack|queue)</.test(type))) lists.push({ ...binding, reference });
+    } else if ((type === "deque" && value === "deque([])") || (type === "list" && value === "[]") || (type === "tuple" && value === "()")) {
       lists.push(binding);
     } else if (/^[+-]?\d+$/.test(value.trim()) && Number.isSafeInteger(Number(value))) {
       pointers.push({ ...binding, vertex: Number(value) });
@@ -64,12 +76,16 @@ function bindVariable(choice: VariableChoice, range: BindingRange): VariableBind
   return { key, name, scope, rawName, range };
 }
 
-export function pointerBinding(choice: PointerVariable, color: string, resolveScope?: ResolveScope): PointerBinding {
+export function indexBinding(choice: PointerVariable, resolveScope?: ResolveScope): VariableBinding {
   const binding = bindVariable(choice, "visible");
   // Respect an explicit choice of a caller, a duplicate, or a shadowed global.
   if (choice.frame || choice.occurrence) binding.range = "fixed";
   else if (choice.global && resolveScope && resolveScope(binding) !== choice.scope) binding.range = "global";
-  return { ...binding, color };
+  return binding;
+}
+
+export function pointerBinding(choice: PointerVariable, color: string, resolveScope?: ResolveScope): PointerBinding {
+  return { ...indexBinding(choice, resolveScope), color };
 }
 
 export function stateBinding(choice: StateVariable): VariableBinding {

@@ -1,0 +1,80 @@
+.array-view {
+  --array-stack: #16b394;
+  --array-window: var(--workbench-accent);
+  color: var(--text-color);
+}
+
+.array-content {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  gap: 32px;
+  min-block-size: 100%;
+  padding: 22px 16px;
+}
+
+.array-content section { min-inline-size: 0; }
+.array-content code { font-family: var(--editor-font-family); }
+.array-caption {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  margin: 0 3px 12px;
+  color: var(--muted-color);
+  overflow-wrap: anywhere;
+}
+
+.array-caption strong { color: var(--text-color); }
+.array-window { color: var(--array-window); }
+.array-key { color: var(--array-stack); }
+.array-content p { margin: 8px 3px; color: var(--muted-color); }
+.array-content [role="status"] { color: var(--warning-color); }
+.array-strip > .scroll-area__viewport { overflow-y: hidden; }
+.array-track { position: relative; margin-inline: auto; }
+.array-slot, .array-marker {
+  position: absolute;
+  text-align: center;
+  white-space: nowrap;
+  font-size: var(--ui-font-size-caption);
+}
+
+.array-index, .array-end, .array-marker, .array-cell > * {
+  display: block;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.array-index, .array-end { line-height: 24px; color: var(--muted-color); }
+.array-index b { color: var(--array-window); }
+.array-end { color: var(--array-stack); }
+.array-marker { font-family: var(--editor-font-family); }
+.array-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 48px;
+  margin-inline: 2px;
+  padding-inline: 3px;
+  background: color-mix(in srgb, var(--text-color) 5%, var(--graph-surface));
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  font-size: var(--ui-font-size-control);
+}
+
+.array-cell[data-window] {
+  border-color: var(--array-window);
+  background: color-mix(in srgb, var(--array-window) 16%, var(--graph-surface));
+}
+.array-cell[data-member] { box-shadow: inset 0 -3px var(--array-stack); }
+.array-cell[data-top] {
+  outline: 2px solid var(--array-stack);
+  outline-offset: -2px;
+}
+.array-cell[data-invalid] { color: var(--warning-color); border-color: currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  .array-marker { transition: left 160ms ease-out; }
+  .array-cell { transition: background-color 150ms, border-color 150ms, box-shadow 150ms; }
+}
