@@ -1,18 +1,21 @@
 import type en from "./locales/en.json";
+import type diagnostics from "./diagnostics/en.json";
 
 export const systemLanguage = "system";
 declare const localeCode: unique symbol;
 export type Locale = string & { readonly [localeCode]: true };
 export type UiLanguage = typeof systemLanguage | Locale;
-export type MessageKey = Exclude<keyof typeof en, "_meta">;
+export type MessageKey = Exclude<keyof typeof en, "_meta"> | keyof typeof diagnostics;
 
 type CatalogFile = Partial<Record<MessageKey, string>> & { _meta: { name: string; fallback?: string } };
 const catalogFiles = import.meta.glob<CatalogFile>("./locales/*.json", { eager: true, import: "default" });
+const diagnosticFiles = import.meta.glob<typeof diagnostics>("./diagnostics/*.json", { eager: true, import: "default" });
 
 export const localeCatalogs = new Map(Object.keys(catalogFiles).sort().map((path) => {
   const code = path.slice("./locales/".length, -".json".length);
   if (code === systemLanguage) throw new Error(`${path} uses the reserved system language code`);
-  const { _meta, ...translation } = catalogFiles[path];
+  const { _meta, ...ui } = catalogFiles[path];
+  const translation = { ...ui, ...diagnosticFiles[`./diagnostics/${code}.json`] };
   const name = _meta?.name;
   if (typeof name !== "string" || !name.trim()) throw new Error(`Missing _meta.name in ${path}`);
   return [code as Locale, { name, fallback: _meta.fallback, translation }] as const;

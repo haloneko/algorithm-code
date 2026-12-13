@@ -1,16 +1,17 @@
 import { closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { indentWithTab } from "@codemirror/commands";
 import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
-import { linter, lintKeymap } from "@codemirror/lint";
+import { lintKeymap } from "@codemirror/lint";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { t } from "../../i18n";
+import { locale, t } from "../../i18n";
 import { useClipboardMenu } from "../../shared/ClipboardMenu";
 import { editorKeymap, shortcutFor } from "../../shared/commands";
 import { useSettings } from "../../shared/settings";
-import { codeLanguageExtensions, codeAutocomplete, syntaxDiagnostics } from "../../shared/editor/languageSupport";
+import { codeDiagnostics, setDiagnosticOptions } from "../../shared/editor/diagnostics";
+import { codeLanguageExtensions, codeAutocomplete } from "../../shared/editor/languageSupport";
 import { useFileSession } from "../../shared/fileSession";
 import { codeEditorBreakpointGutter, breakpointLines, debugLine, showDebugLine } from "../../shared/ui/codeEditorDebug";
 import { codeSyntaxHighlighting } from "../../shared/ui/codeEditorTheme";
@@ -20,6 +21,7 @@ import { editorClipboardTarget, registerMenuEditor } from "./editorMenu";
 import { EditorPathBar } from "./EditorPathBar";
 import { isDebugActive, ProblemDebugContext, type DebugSample } from "../problem/localDebug";
 import { useDelayedBusy } from "../problem/useDelayedBusy";
+import { useCoreEnvironment } from "../samples/useCoreEnvironment";
 import type { WorkspaceViewOptions, WorkspaceViewProps } from "../../workspace/views";
 import { workspaceTabId } from "../../workspace/layout";
 import { EditorStatusContext } from "../../workspace/editorStatus";
@@ -51,6 +53,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   debuggerRef.current = debuggerWorkspace;
   const debug = debuggerWorkspace?.state?.problemId === debugId ? debuggerWorkspace.state : undefined;
   const debugging = isDebugActive(debug);
+  const environment = useCoreEnvironment(documentId, debugging ? !!debug?.resultMarker : undefined);
   const resuming = debug?.status === "running" && !!debug.resuming && !debug.stopping;
   const showRunning = useDelayedBusy(resuming);
   const keepPosition = resuming && !showRunning;
@@ -66,6 +69,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   const [readOnly] = useState(() => new Compartment());
   const [breakpointGutter] = useState(() => new Compartment());
   const { settings } = useSettings();
+  const diagnosticLocale = settings?.editorDiagnosticLanguage === "localized" ? locale : undefined;
   const breakpointKey = shortcutFor("editor.toggleBreakpoint", settings?.keybindings);
   const breakpointHint = t("problemDebugToggleBreakpoint");
 
@@ -86,7 +90,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
         breakpointLines, debugLine, readOnly.of([]),
         indentOnInput(), indentUnit.of("    "), bracketMatching(), closeBrackets(), codeAutocomplete,
         keymap.of([...closeBracketsKeymap, ...completionKeymap, ...editorKeymap, ...lintKeymap, indentWithTab]),
-        linter((editor) => syntaxDiagnostics(editor.state, t("problemEditorSyntaxError")), { delay: 350 }),
+        codeDiagnostics(filesRef.current.language),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) filesRef.current.setText(update.state.doc.toString());
           const currentBreakpoints = update.state.field(breakpointLines);
@@ -103,6 +107,10 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     setView(instance);
     return () => { editor.current = null; setView(undefined); instance.destroy(); };
   }, [files.revision, files.language, readOnly, breakpointGutter]);
+
+  useLayoutEffect(() => {
+    if (files.language) view?.dispatch({ effects: setDiagnosticOptions.of({ environment, locale: diagnosticLocale }) });
+  }, [view, files.language, environment, diagnosticLocale]);
 
   useLayoutEffect(() => {
     view?.dispatch({ effects: breakpointGutter.reconfigure(codeEditorBreakpointGutter(breakpointHint, breakpointKey)) });

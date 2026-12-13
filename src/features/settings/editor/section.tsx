@@ -10,6 +10,10 @@ export default function EditorSection({ settings, saving, saveChanges }: Setting
 
   const followInterface = { value: "interface", label: t("followInterface") } as const;
   const fontOptions = [followInterface, ...presets];
+  const diagnosticLanguages = [
+    { value: "original", label: t("editorDiagnosticOriginal") },
+    { value: "localized", label: t("editorDiagnosticLocalized") },
+  ] as const;
   const sizeModeOptions = [followInterface, { value: "custom", label: t("editorFontSizeCustom") }] as const;
 
   return (
@@ -21,6 +25,14 @@ export default function EditorSection({ settings, saving, saveChanges }: Setting
         <Select id="settings-editor-language" aria-labelledby="settings-editor-language-label"
           value={settings.editorDefaultLanguage} options={codeLanguageOptions} disabled={saving}
           onValueChange={(editorDefaultLanguage) => void saveChanges({ editorDefaultLanguage })} />
+      </div>
+      <div className="settings-row">
+        <label id="settings-diagnostic-language-label" htmlFor="settings-diagnostic-language">
+          {t("editorDiagnosticLanguage")}
+        </label>
+        <Select id="settings-diagnostic-language" aria-labelledby="settings-diagnostic-language-label"
+          value={settings.editorDiagnosticLanguage} options={diagnosticLanguages} disabled={saving}
+          onValueChange={(editorDiagnosticLanguage) => void saveChanges({ editorDiagnosticLanguage })} />
       </div>
       <div className="settings-row">
         <label id="settings-editor-font-label" htmlFor="settings-editor-font">{t("editorFont")}</label>

@@ -54,7 +54,8 @@
   --editor-snippet-background: #0002;
   --editor-snippet-position-color: #888;
   --editor-completion-section-border: #c0c0c0;
-  --editor-diagnostic-warning-color: #ffa500;
+  --editor-diagnostic-error-color: light-dark(#ca252d, #ff7777);
+  --editor-diagnostic-warning-color: light-dark(#aa6700, #ffb043);
   --editor-active-diagnostic-background: #ffdd9980;
   --editor-problems-indicator: light-dark(#996511, #e3b766);
 

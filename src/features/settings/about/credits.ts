@@ -45,6 +45,7 @@ export const desktopProjects = [
   { name: "serde_json", version: "1.0.154", license: "MIT OR Apache-2.0" },
   { name: "sys-locale", version: "0.3.2", license: "MIT OR Apache-2.0" },
   { name: "tempfile", version: "3.27.0", license: "MIT OR Apache-2.0" },
+  { name: "tokio", version: "1.53.3", license: "MIT" },
   ...(typeof navigator !== "undefined" && navigator.platform.startsWith("Win") ? [
     { name: "webview2-com", version: "0.39.1", license: "MIT" },
     { name: "windows", version: "0.62.2", license: "MIT OR Apache-2.0" },

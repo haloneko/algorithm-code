@@ -5,7 +5,7 @@ import type { EditorState } from "@codemirror/state";
 import { pythonAnalysis } from "../analysis/python";
 import { pythonCallAt } from "../analysis/python/calls";
 import { completionWeights, cppCompletionCatalog, pythonCompletionCatalog, variableNames } from "./catalog";
-import { pythonModuleMembers } from "./imports";
+import { cppStdVisible, pythonModuleMembers } from "./imports";
 
 type SyntaxNode = ReturnType<typeof syntaxTree>["topNode"];
 
@@ -187,16 +187,7 @@ function cppBindingType(state: EditorState, binding: SyntaxNode) {
 
 function cppStandardType(state: EditorState, binding: SyntaxNode, name: string) {
   if (name.startsWith("std::")) return name.slice(5);
-  if (!cppMethods.has(name)) return undefined;
-  for (let scope = binding.parent; scope; scope = scope.parent) {
-    for (const using of scope.getChildren("UsingDeclaration")) {
-      if (using.to > binding.from) break;
-      const target = using.getChild("ScopedIdentifier") ?? using.getChild("Identifier");
-      if (!target) continue;
-      const imported = state.sliceDoc(target.from, target.to).replace(/\s+/g, "");
-      if ((imported === "std" && using.getChild("namespace")) || imported === "std::" + name) return name;
-    }
-  }
+  return cppMethods.has(name) && cppStdVisible(state, binding.from, name) ? name : undefined;
 }
 
 export const cppVariableCompletions: CompletionSource = (context) => {

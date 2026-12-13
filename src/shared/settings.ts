@@ -17,6 +17,7 @@ export interface AppSettings {
   uiFont: FontPreset;
   uiFontSize: number;
   editorDefaultLanguage: CodeLanguage;
+  editorDiagnosticLanguage: "original" | "localized";
   editorFont: FontPreset | "interface";
   editorFontSizeMode: "custom" | "interface";
   editorFontSize: number;

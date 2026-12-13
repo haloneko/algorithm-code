@@ -42,7 +42,8 @@ export function WorkspaceNavigator({ sectionId, onSelectSection, onOpen, onUpdat
       <aside id="workspace-sidebar" className="workbench-sidebar" hidden={!sidebar.visible}>
         {workspaceSections.filter(({ id }) => visitedSections.includes(id)).map((section) => (
           <ScrollArea key={section.id} hidden={section.id !== sectionId}>
-            {section.Panel ? <section.Panel /> : <WorkspaceMenu section={section} onOpen={onOpen} onUpdateTarget={onUpdateTarget} />}
+            {section.Panel ? <section.Panel active={sidebar.visible && section.id === sectionId} />
+              : <WorkspaceMenu section={section} onOpen={onOpen} onUpdateTarget={onUpdateTarget} />}
           </ScrollArea>
         ))}
       </aside>

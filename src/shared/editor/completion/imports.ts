@@ -3,6 +3,7 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import { pythonAnalysis } from "../analysis/python";
 import { pythonImportBindings, pythonStatements } from "../analysis/python/symbols";
+import { diagnosticOptions } from "../diagnosticOptions";
 import { completionWeights, cppCompletionCatalog, pythonCompletionCatalog } from "./catalog";
 
 type SyntaxNode = ReturnType<typeof syntaxTree>["topNode"];
@@ -139,6 +140,36 @@ function cppImportEdit(state: EditorState, from: number, header: string): Import
   return { from: at, insert: `#include <${header}>\n` };
 }
 
+function cppPrefix(state: EditorState) {
+  return state.field(diagnosticOptions, false)?.environment?.cppPrefix ?? "";
+}
+
+export function cppStdVisible(state: EditorState, from: number, label: string) {
+  if (/^using namespace std;$/m.test(cppPrefix(state))) return true;
+  const tree = ensureSyntaxTree(state, from, 8) ?? syntaxTree(state);
+  // Only declarations preceding the cursor in this block or an enclosing
+  // block can affect lookup. Never descend into completed sibling functions.
+  for (let scope: SyntaxNode | null = tree.resolveInner(from, 1); scope; scope = scope.parent) {
+    if (scope.name !== "Program" && scope.name !== "CompoundStatement") continue;
+    if (scope.parent?.name === "NamespaceDefinition" && scope.parent.parent?.name === "Program") {
+      const id = scope.parent.getChild("Identifier");
+      if (id && state.sliceDoc(id.from, id.to) === "std") return true;
+    }
+    for (const using of scope.getChildren("UsingDeclaration")) {
+      if (using.to > from) break;
+      if (state.sliceDoc(using.to - 1, using.to) !== ";") continue;
+      const namespace = using.getChild("namespace");
+      for (let target = using.firstChild; target; target = target.nextSibling) {
+        if (target.name !== "Identifier" && target.name !== "ScopedIdentifier") continue;
+        const imported = state.sliceDoc(target.from, target.to)
+          .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "").replace(/\s/g, "").replace(/^::/, "");
+        if (imported === (namespace ? "std" : "std::" + label)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 const cppSymbolCompletion = ifNotIn(cppExcluded, (context) => {
   const { state, pos } = context;
   const word = context.matchBefore(/[\w]+/);
@@ -157,10 +188,13 @@ const cppSymbolCompletion = ifNotIn(cppExcluded, (context) => {
     validFor: /^\w*$/,
     options: cppSymbols.map(({ label, type, header }) => withImport({
       label, type, detail: `std · <${header}>`, boost: contestBoost(cppCompletionCatalog.commonSymbols.indexOf(label)),
-    }, (currentState, at) => ({
-      text: qualifier ? label : `std::${label}`,
-      importEdit: cppImportEdit(currentState, at, header),
-    }))),
+    }, (currentState, at) => {
+      const visible = qualifier || cppStdVisible(currentState, at, label);
+      return {
+        text: visible ? label : `std::${label}`,
+        importEdit: cppPrefix(currentState).includes(`#include <${header}>`) ? undefined : cppImportEdit(currentState, at, header),
+      };
+    })),
   };
 });
 

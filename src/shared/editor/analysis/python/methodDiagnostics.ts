@@ -1,0 +1,83 @@
+import { ensureSyntaxTree } from "@codemirror/language";
+import type { Diagnostic } from "@codemirror/lint";
+import type { EditorState } from "@codemirror/state";
+import type { SyntaxNode } from "@lezer/common";
+import { fallbackLocale, t, type Locale } from "../../../../i18n";
+import { pythonCompletionCatalog } from "../../completion/catalog";
+import { literalType, pythonStatements, textOf } from "./symbols";
+
+// Only use types whose completion list covers all public methods. A partial
+// completion list (e.g. bytes) cannot prove that a method is missing.
+const methods = new Map<string, ReadonlySet<string>>();
+for (const name of ["list", "tuple", "dict", "set", "str"] as const) {
+  methods.set(name, new Set(pythonCompletionCatalog.methods[name]));
+}
+
+export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fallbackLocale): Diagnostic[] {
+  const results: Diagnostic[] = [];
+  if (state.doc.length > 256 * 1024) return results;
+  const tree = ensureSyntaxTree(state, state.doc.length, 8);
+  if (!tree) return results;
+
+  function checkBlock(block: SyntaxNode) {
+    const bindings = new Map<string, string>();
+    function typeOf(value: SyntaxNode) {
+      return value.name === "VariableName" ? bindings.get(textOf(state, value)) : literalType(state, value);
+    }
+
+    for (const statement of pythonStatements(block)) {
+      if (results.length >= 64) return;
+      if (statement.name === "Comment" || statement.name === ":") continue;
+      // Keep inference local to straight-line code. Branches, loops and nested
+      // definitions can rebind names or introduce new scopes.
+      if (!["AssignStatement", "ExpressionStatement", "ReturnStatement", "AssertStatement"].includes(statement.name)) {
+        bindings.clear();
+        continue;
+      }
+      statement.cursor().iterate((ref) => {
+        if (ref.name === "LambdaExpression") return false;
+        // A generator passed directly to a function has no comprehension node.
+        if (ref.name.includes("Comprehension") || (ref.name === "ArgList" && ref.node.getChild("for"))) {
+          if (textOf(state, ref.node).includes(":=")) bindings.clear();
+          return false;
+        }
+        if (ref.name === "NamedExpression") bindings.clear();
+        if (ref.name !== "CallExpression" || results.length >= 64) return;
+        const call = ref.node;
+        const member = call.firstChild;
+        if (member?.name !== "MemberExpression" || !call.getChild("ArgList")?.getChild(")")) return;
+        const property = member.getChild("PropertyName");
+        if (!property || !member.firstChild) return;
+        const type = typeOf(member.firstChild);
+        const available = type && methods.get(type);
+        if (!available) return;
+        const name = textOf(state, property);
+        if (name.startsWith("_") || available.has(name)) return;
+        results.push({
+          from: property.from, to: property.to, severity: "error", source: "Python · AttributeError",
+          message: t("pyMissingMethod", { arg1: type, arg2: name }, locale),
+        });
+      });
+
+      if (statement.name !== "AssignStatement") continue;
+      const target = statement.firstChild;
+      const op = statement.getChild("AssignOp");
+      const value = op?.nextSibling;
+      if (target?.name === "MemberExpression" && target.nextSibling?.name === "AssignOp" && !value?.nextSibling) continue;
+      if (target?.name !== "VariableName" || !value || value.nextSibling || statement.getChild(",")) {
+        bindings.clear();
+        continue;
+      }
+      const type = typeOf(value);
+      const name = textOf(state, target);
+      if (type && methods.has(type)) bindings.set(name, type);
+      else bindings.delete(name);
+    }
+  }
+
+  tree.iterate({ enter(node) {
+    if (results.length >= 64) return false;
+    if (node.type.isTop || node.name === "Body") checkBlock(node.node);
+  } });
+  return results;
+}

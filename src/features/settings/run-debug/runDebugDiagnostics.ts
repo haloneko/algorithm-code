@@ -2,10 +2,11 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { DebugTimeoutPhase } from "../../../shared/debugDiagnostics";
 
 export interface RunDebugTool {
-  id: "cpp" | "python" | "gdb";
+  id: "cpp" | "python" | "gdb" | "ruff" | "clangd";
   status: "ready" | "missing" | "failed";
   path?: string;
   version?: string;
+  provider?: string;
   detail?: string;
 }
 
@@ -22,6 +23,10 @@ export interface RunDebugReport {
 }
 
 export type RunDebugProgress = RunDebugCheck;
+
+export function installRuff() {
+  return invoke<RunDebugTool>("install_ruff");
+}
 
 export function checkRunDebugEnvironment(runSelfTests: boolean, onProgress?: (progress: RunDebugProgress) => void) {
   return invoke<RunDebugReport>("check_run_debug_environment", {

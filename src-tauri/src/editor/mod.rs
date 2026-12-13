@@ -1,8 +1,14 @@
+pub(crate) mod clangd;
+pub(crate) mod cpp;
+mod lsp;
 pub(crate) mod process;
+pub(crate) mod python;
 pub(crate) mod toolchain;
 
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path, process::Command};
+
+pub(crate) const MAX_SOURCE_BYTES: usize = 256 * 1024;
 
 pub(crate) fn python_command(python: &Path, root: &Path) -> Command {
     let mut command = process::hidden_command(python);

@@ -45,7 +45,7 @@ export type SidebarMenuSection = SidebarSectionInfo & {
 };
 
 export type SidebarSection = SidebarMenuSection | (SidebarSectionInfo & {
-  Panel: ComponentType;
+  Panel: ComponentType<{ active?: boolean }>;
   children?: never;
 });
 

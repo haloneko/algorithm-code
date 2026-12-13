@@ -1,15 +1,18 @@
-use std::{path::Path, thread};
+use std::{fs, path::Path, sync::Mutex, thread, time::Duration};
 
 use serde::Serialize;
 use tauri::ipc::Channel;
 
 use crate::{
     editor::{
-        toolchain::{find_cpp, find_program, find_python},
+        clangd,
+        process::hidden_command,
+        python::PythonDiagnostics,
+        toolchain::{find_cpp, find_program, find_python, find_ruff, LOCAL_RUFF},
         EditorLanguage,
     },
     editor_debug::{verify_debug_fixture, DebugError, DebugPhase, EditorDebugState},
-    editor_run::{probe_editor_tool, verify_run_fixture},
+    editor_run::{probe_editor_tool, run_editor_tool, verify_run_fixture},
 };
 
 const SAMPLE_INPUT: &str = "21\n";
@@ -53,6 +56,8 @@ enum ToolId {
     Cpp,
     Python,
     Gdb,
+    Ruff,
+    Clangd,
 }
 
 impl ToolId {
@@ -60,6 +65,8 @@ impl ToolId {
         match self {
             Self::Cpp => "Install g++ or clang++ and add its executable directory to PATH.",
             Self::Python => "Install Python 3 and add its executable directory to PATH.",
+            Self::Ruff => "Ruff is optional for Python diagnostics.",
+            Self::Clangd => "Install clangd and add it to PATH for C++ diagnostics.",
             Self::Gdb => {
                 "Install GNU GDB for your C++ toolchain and add its executable directory to PATH."
             }
@@ -68,9 +75,11 @@ impl ToolId {
 }
 
 #[derive(Serialize)]
-struct ToolReport {
+pub(crate) struct ToolReport {
     id: ToolId,
     status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,7 +109,7 @@ pub(crate) struct CheckReport {
 
 #[derive(Serialize)]
 pub(crate) struct RunDebugReport {
-    tools: [ToolReport; 3],
+    tools: [ToolReport; 5],
     checks: [CheckReport; 4],
 }
 
@@ -154,8 +163,16 @@ fn collect_report(
     if !cfg!(desktop) {
         const DETAIL: &str = "Local runs and debugging are available in the desktop app.";
         return RunDebugReport {
-            tools: [ToolId::Cpp, ToolId::Python, ToolId::Gdb].map(|id| ToolReport {
+            tools: [
+                ToolId::Cpp,
+                ToolId::Python,
+                ToolId::Gdb,
+                ToolId::Ruff,
+                ToolId::Clangd,
+            ]
+            .map(|id| ToolReport {
                 id,
+                provider: None,
                 status: Status::Missing,
                 path: None,
                 version: None,
@@ -183,7 +200,9 @@ fn collect_report(
     let compiler = find_cpp().map(|(_, path)| path);
     let interpreter = find_python();
     let debugger = find_program("gdb");
-    let (cpp, python, gdb, python_bdb) = thread::scope(|scope| {
+    let (cpp, python, gdb, ruff, clangd, python_bdb) = thread::scope(|scope| {
+        let clangd = scope.spawn(probe_clangd);
+        let ruff = scope.spawn(|| probe_ruff(find_ruff().as_deref()));
         let cpp = scope.spawn(|| probe_version(ToolId::Cpp, compiler.as_deref()));
         let gdb = scope.spawn(|| probe_version(ToolId::Gdb, debugger.as_deref()));
         let python = probe_version(ToolId::Python, interpreter.as_deref());
@@ -201,6 +220,8 @@ fn collect_report(
             cpp.join().expect("C++ tool probe"),
             python,
             gdb.join().expect("GDB tool probe"),
+            ruff.join().expect("Ruff tool probe"),
+            clangd.join().expect("clangd tool probe"),
             python_bdb,
         )
     });
@@ -280,7 +301,7 @@ fn collect_report(
         [cpp_run, python_run, cpp_debug, python_debug]
     });
     RunDebugReport {
-        tools: [cpp, python, gdb],
+        tools: [cpp, python, gdb, ruff, clangd],
         checks,
     }
 }
@@ -289,6 +310,7 @@ fn probe_version(id: ToolId, path: Option<&Path>) -> ToolReport {
     let Some(path) = path else {
         return ToolReport {
             id,
+            provider: None,
             status: Status::Missing,
             path: None,
             version: None,
@@ -297,6 +319,7 @@ fn probe_version(id: ToolId, path: Option<&Path>) -> ToolReport {
     };
     let mut report = ToolReport {
         id,
+        provider: None,
         status: Status::Failed,
         path: Some(path.to_string_lossy().into_owned()),
         version: None,
@@ -319,6 +342,102 @@ fn probe_version(id: ToolId, path: Option<&Path>) -> ToolReport {
         Err(detail) => report.detail = Some(limited_detail(&detail)),
     }
     report
+}
+
+fn probe_clangd() -> ToolReport {
+    let mut first_error = None;
+    for candidate in clangd::candidates() {
+        let mut report = probe_version(ToolId::Clangd, Some(&candidate.path));
+        report.provider = Some(candidate.provider);
+        if report.status == Status::Ready {
+            return report;
+        }
+        first_error.get_or_insert(report);
+    }
+    first_error.unwrap_or_else(|| probe_version(ToolId::Clangd, None))
+}
+
+fn probe_ruff(path: Option<&Path>) -> ToolReport {
+    let mut report = probe_version(ToolId::Ruff, path);
+    if let Some(path) = path.filter(|_| report.status == Status::Ready) {
+        if let Err(error) = probe_editor_tool(path, &["server", "--isolated", "--help"]) {
+            report.status = Status::Failed;
+            report.detail = Some(limited_detail(&error));
+        }
+    }
+    report
+}
+
+fn install_ruff_binary(python: &Path, destination: &Path) -> Result<ToolReport, String> {
+    let tools = destination.parent().ok_or("Invalid tools directory")?;
+    fs::create_dir_all(tools).map_err(|e| e.to_string())?;
+    let staging = tempfile::tempdir_in(tools).map_err(|e| e.to_string())?;
+    let mut pip = hidden_command(python);
+    pip.args([
+        "-I",
+        "-X",
+        "utf8",
+        "-m",
+        "pip",
+        "--isolated",
+        "--disable-pip-version-check",
+        "--no-input",
+        "install",
+        "--only-binary=:all:",
+        "--no-deps",
+        "--retries",
+        "2",
+        "--index-url",
+        "https://pypi.tuna.tsinghua.edu.cn/simple",
+        "--target",
+    ])
+    .arg(staging.path())
+    .arg("ruff>=0.9")
+    .env(
+        "PIP_CONFIG_FILE",
+        if cfg!(windows) { "nul" } else { "/dev/null" },
+    );
+    run_editor_tool(&mut pip, Duration::from_secs(120)).map_err(|e| limited_detail(&e))?;
+
+    // Only publish the verified executable. Never overwrite a tool from PATH.
+    let name = destination.file_name().ok_or("Invalid Ruff filename")?;
+    let binary = ["bin", "Scripts"]
+        .iter()
+        .map(|dir| staging.path().join(dir).join(name))
+        .find(|path| path.is_file())
+        .ok_or("The wheel did not contain the Ruff executable.")?;
+    let mut report = probe_ruff(Some(&binary));
+    if report.status != Status::Ready {
+        return Err(report.detail.unwrap_or_default());
+    }
+    fs::rename(binary, destination).map_err(|e| e.to_string())?;
+    report.path = Some(destination.to_string_lossy().into_owned());
+    Ok(report)
+}
+
+#[tauri::command]
+pub(crate) async fn install_ruff(
+    state: tauri::State<'_, PythonDiagnostics>,
+) -> Result<ToolReport, String> {
+    static INSTALL: Mutex<()> = Mutex::new(());
+    let report = tauri::async_runtime::spawn_blocking(|| {
+        let _guard = INSTALL
+            .try_lock()
+            .map_err(|_| "Ruff installation already in progress.")?;
+        let current = probe_ruff(find_ruff().as_deref());
+        if current.status == Status::Ready {
+            return Ok(current);
+        }
+        let python = find_python().ok_or("Python 3 is required.")?;
+        let destination = LOCAL_RUFF
+            .get()
+            .ok_or("Application tools directory unavailable.")?;
+        install_ruff_binary(&python, destination)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    state.restart().await;
+    Ok(report)
 }
 
 fn probe_python_bdb(path: &Path) -> Result<(), Issue> {
@@ -419,6 +538,50 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "probes locally installed language servers"]
+    fn reports_first_available_clangd_with_provider() {
+        let selected = probe_clangd();
+        let mut first = None;
+        for tool in clangd::candidates() {
+            let report = probe_version(ToolId::Clangd, Some(&tool.path));
+            println!(
+                "{}: {:?} ({})",
+                tool.provider,
+                report.version,
+                tool.path.display()
+            );
+            if report.status == Status::Ready {
+                first.get_or_insert(tool);
+            }
+        }
+        if let Some(tool) = first {
+            assert_eq!(selected.provider, Some(tool.provider));
+            assert_eq!(selected.path.as_deref(), tool.path.to_str());
+        } else {
+            assert!(selected.status != Status::Ready);
+        }
+    }
+
+    #[test]
+    fn missing_ruff_has_its_own_tool_status() {
+        let report = serde_json::to_value(probe_ruff(None)).unwrap();
+        assert_eq!(report["id"], "ruff");
+        assert_eq!(report["status"], "missing");
+        assert!(report.get("path").is_none());
+    }
+
+    #[test]
+    fn failed_install_preserves_existing_executable_and_cleans_staging() {
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("ruff");
+        fs::write(&destination, b"previous").unwrap();
+        let result = install_ruff_binary(&root.path().join("missing-python"), &destination);
+        assert!(result.is_err());
+        assert_eq!(fs::read(destination).unwrap(), b"previous");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
+    #[test]
     fn missing_prerequisite_skips_the_sample() {
         let missing = probe_version(ToolId::Gdb, None);
         let check = check(
@@ -493,6 +656,9 @@ mod tests {
         let report = collect_report(&EditorDebugState::default(), true, None);
         let report = serde_json::to_value(report).unwrap();
         for tool in report["tools"].as_array().unwrap() {
+            if (tool["id"] == "ruff" || tool["id"] == "clangd") && tool["status"] == "missing" {
+                continue;
+            }
             assert_eq!(tool["status"], "ready", "{tool}");
             assert!(tool["path"].is_string());
             assert!(tool["version"].is_string());

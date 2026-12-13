@@ -32,6 +32,8 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init());
 
     builder
+        .manage(editor::python::PythonDiagnostics::default())
+        .manage(editor::cpp::CppDiagnostics::default())
         .manage(editor_debug::EditorDebugState::default())
         .manage(Arc::new(editor_run::InteractiveRunState::default()))
         .manage(file_document::FileState::default())
@@ -47,6 +49,11 @@ pub fn run() {
                 );
             }
             storage::setup(app)?;
+            if let Ok(root) = app.path().app_local_data_dir() {
+                let _ = editor::toolchain::LOCAL_RUFF.set(
+                    root.join("tools").join(format!("ruff{}", std::env::consts::EXE_SUFFIX)),
+                );
+            }
             let log_limit = settings::startup_log_limit(app);
             if let Err(error) = logging::setup(
                 app,
@@ -82,6 +89,8 @@ pub fn run() {
             settings::get_system_languages,
             settings::get_settings,
             settings::update_settings,
+            editor::python::python_diagnostics,
+            editor::cpp::cpp_diagnostics,
             editor_run::run_samples,
             editor_run::stop_samples,
             editor_run::interactive_run_start,
@@ -96,6 +105,7 @@ pub fn run() {
             editor_debug::debug_variables,
             editor_debug::debug_stop,
             run_debug_diagnostics::check_run_debug_environment,
+            run_debug_diagnostics::install_ruff,
             windowing::open_window,
             windowing::configure_main_window
         ])

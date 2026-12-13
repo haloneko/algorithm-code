@@ -17,12 +17,11 @@ use crate::editor::process::stop_process_group;
 use crate::editor::{
     process::{hidden_command, stop_child},
     toolchain::{find_cpp, find_python},
-    EditorLanguage,
+    EditorLanguage, MAX_SOURCE_BYTES,
 };
 use serde::Serialize;
 use tauri::{ipc::Channel, State};
 
-const MAX_SOURCE_BYTES: usize = 256 * 1024;
 const MAX_INPUT_BYTES: usize = 256 * 1024;
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const COMPILE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -331,15 +330,41 @@ pub(crate) fn verify_run_fixture(
     Err(RunError::new("run_failed", message))
 }
 
+pub(crate) fn check_cpp_syntax(command: &mut Command, source: &str) -> Option<(bool, String)> {
+    let directory = tempfile::tempdir().ok()?;
+    let result = run_process(
+        command,
+        directory.path(),
+        source,
+        Duration::from_secs(8),
+        || false,
+    )
+    .ok()?;
+    if let ProcessFinish::Exited(status) = result.finish {
+        Some((
+            status.success(),
+            String::from_utf8_lossy(&result.stderr).into_owned(),
+        ))
+    } else {
+        None
+    }
+}
+
 pub(crate) fn probe_editor_tool(
     executable: &Path,
     arguments: &[&str],
 ) -> std::result::Result<String, String> {
-    const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
-    let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
     let mut command = hidden_command(executable);
     command.args(arguments).env("LC_ALL", "C");
-    let result = run_process(&mut command, directory.path(), "", PROBE_TIMEOUT, || false)
+    run_editor_tool(&mut command, Duration::from_secs(3))
+}
+
+pub(crate) fn run_editor_tool(
+    command: &mut Command,
+    timeout: Duration,
+) -> std::result::Result<String, String> {
+    let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let result = run_process(command, directory.path(), "", timeout, || false)
         .map_err(|error| error.to_string())?;
     let stdout = String::from_utf8_lossy(&result.stdout);
     let stderr = String::from_utf8_lossy(&result.stderr);
@@ -355,7 +380,10 @@ pub(crate) fn probe_editor_tool(
                 Err(output.into())
             }
         }
-        ProcessFinish::TimedOut => Err("The tool did not respond within 3 seconds.".into()),
+        ProcessFinish::TimedOut => Err(format!(
+            "The tool did not respond within {} seconds.",
+            timeout.as_secs()
+        )),
         ProcessFinish::OutputLimit => Err("The tool exceeded the diagnostic output limit.".into()),
         ProcessFinish::Stopped => Err("The tool was stopped.".into()),
     }
