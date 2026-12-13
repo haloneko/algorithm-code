@@ -2,6 +2,7 @@ import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import { pythonAnalysis } from "./index";
+import { libraryParameters } from "./librarySignatures";
 import { annotation, hasDecorator, textOf } from "./symbols";
 
 // Only direct commas separate arguments. Nested calls, defaults and type hints have their own children.
@@ -68,16 +69,23 @@ export function pythonCallAt(state: EditorState, pos: number) {
   const callee = args?.parent?.firstChild;
   if (!args || !callee) return;
   const analysis = pythonAnalysis({ state, pos });
-  const symbol = analysis?.resolve(callee);
-  if (!analysis || !symbol) return;
-  const constructor = symbol.kind === "class";
-  const signature = constructor ? analysis.membersOf(symbol)?.get("__init__")?.signature : symbol.signature;
-  if (!signature) return;
-
-  const throughClass = callee.name === "MemberExpression" && callee.firstChild &&
-    analysis.resolve(callee.firstChild)?.kind === "class";
-  const bound = signature.bound && (!throughClass || hasDecorator(state, signature.params.parent!, "classmethod"));
-  const params = callParameters(state, signature.params, bound);
+  if (!analysis) return;
+  const symbol = analysis.resolve(callee);
+  const constructor = symbol?.kind === "class";
+  const signature = constructor ? analysis.membersOf(symbol)?.get("__init__")?.signature : symbol?.signature;
+  const receiver = callee.name === "MemberExpression" && callee.firstChild ? analysis.resolve(callee.firstChild) : undefined;
+  const label = callee.getChild("PropertyName") ?? callee;
+  const name = textOf(state, label);
+  let params: ReturnType<typeof callParameters> | undefined;
+  if (signature) {
+    const bound = signature.bound && (receiver?.kind !== "class" || hasDecorator(state, signature.params.parent!, "classmethod"));
+    params = callParameters(state, signature.params, bound);
+  } else {
+    const path = symbol?.importPath ?? (!symbol && callee.name === "VariableName" ? name
+      : !symbol && receiver?.typeName && !analysis.membersOf(receiver) ? receiver.typeName + "." + name : undefined);
+    if (path) params = libraryParameters(path, !!args.getChild(","));
+  }
+  if (!params) return;
   const used = new Set<string>();
   const positional = params.filter((param) => param.positional);
   let index = 0;
@@ -105,9 +113,8 @@ export function pythonCallAt(state: EditorState, pos: number) {
   const active = currentKey
     ? params.find((param) => param.name === currentKey) ?? params.find((param) => param.text.startsWith("**"))
     : !afterKeyword && next?.name && !used.has(next.name) ? next : keywords[0];
-  const label = callee.getChild("PropertyName") ?? callee;
   return {
-    name: textOf(state, label), params, active, result: constructor ? undefined : signature.result,
+    name, params, active, result: constructor ? undefined : signature?.result,
     anchor: Math.max(label.from, state.doc.lineAt(pos).from), argumentFrom,
     keywords: currentKey ? [] : keywords,
   };

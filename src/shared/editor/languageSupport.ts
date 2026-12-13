@@ -9,7 +9,9 @@ import type { EditorState, Extension } from "@codemirror/state";
 
 import type { CodeLanguage } from "../codeLanguages";
 import { pythonAnalysis } from "./analysis/python";
-import { pythonSignatureHelp } from "./analysis/python/signatureHelp";
+import { cppCallAt } from "./analysis/cpp/calls";
+import { pythonCallAt } from "./analysis/python/calls";
+import { signatureHelp } from "./analysis/signatureHelp";
 import { contestTemplates, cppCompletionCatalog, pythonCompletionCatalog } from "./completion/catalog";
 import { cppDirectiveCompletions, cppImportCompletions, pythonImportCompletions } from "./completion/imports";
 import { cppVariableCompletions, pythonArgumentCompletion, pythonForCompletion, pythonVariableCompletions } from "./completion/variables";
@@ -115,10 +117,10 @@ function completionSources(contextual: ContextCompletion, ...sources: Completion
 }
 
 const languageExtensions: Record<CodeLanguage, Extension> = {
-  cpp: [cppLanguage, completionSources((context) => templateCompletion(context, "cpp") ?? cppDirectiveCompletions(context),
+  cpp: [cppLanguage, signatureHelp(cppCallAt), completionSources((context) => templateCompletion(context, "cpp") ?? cppDirectiveCompletions(context),
     cppCompletions, cppImportCompletions, cppVariableCompletions)
     .map((autocomplete) => cppLanguage.data.of({ autocomplete }))],
-  python: [pythonLanguage, pythonSignatureHelp, completionSources((context) =>
+  python: [pythonLanguage, signatureHelp(pythonCallAt), completionSources((context) =>
     templateCompletion(context, "python") ?? pythonFunctionNameCompletion(context) ?? pythonForCompletion(context)
       ?? pythonArgumentCompletion(context),
     pythonCompletions, pythonImportCompletions, pythonVariableCompletions)

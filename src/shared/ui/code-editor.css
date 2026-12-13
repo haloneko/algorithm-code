@@ -50,7 +50,7 @@
   min-inline-size: 0;
 }
 
-.code-editor__surface .cm-tooltip.cm-python-signature {
+.code-editor__surface .cm-tooltip.cm-call-signature {
   max-inline-size: min(76ch, 92vw);
   padding: 5px var(--space-sm);
   border-radius: 4px;
@@ -59,7 +59,7 @@
   pointer-events: none;
 }
 
-.cm-python-signature strong {
+.cm-call-signature strong {
   background: var(--editor-focused-selection-background);
   color: var(--text-color);
   font-weight: 600;
