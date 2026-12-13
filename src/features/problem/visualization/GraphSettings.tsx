@@ -1,7 +1,7 @@
 import { t, type MessageKey } from "../../../i18n";
 import { Icon } from "../../../shared/Icon";
 import { ScrollArea } from "../../../shared/ui/ScrollArea";
-import { Select } from "../../../shared/ui/Select";
+import { Select, Switch } from "../../../shared/ui/Fields";
 import type { BindingRange, ResolveScope } from "../debugScopes";
 import type { GraphEdgeMode, GraphFormat } from "./graphData";
 import { bindingName, boundVariable, defaultGraphOptions, pointerBinding, pointerColors, stateBinding, stateLabel,
@@ -170,7 +170,7 @@ export function GraphSettings({ id, format, options, available, nodes, colors, v
             }} />
           {stateList && <label className="graph-settings__row graph-state-values">
             {t("debugGraphShowStateValues")}
-            <input type="checkbox" role="switch" checked={options.showStateValues}
+            <Switch checked={options.showStateValues}
               onChange={(event) => onChange({ ...options, showStateValues: event.currentTarget.checked })} />
           </label>}
           {states && stateColors.size > 0 && <div className="graph-settings__colors">

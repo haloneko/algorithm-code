@@ -80,11 +80,12 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     if (!mount.current) return;
     breakpoints.current = [];
     setPosition(initialPosition);
+    const syntax = filesRef.current.templateLanguage ?? filesRef.current.language;
     const instance = new EditorView({ parent: mount.current, state: EditorState.create({
       doc: filesRef.current.text,
       extensions: [
         codeEditorSurfaceExtensions,
-        ...(filesRef.current.language ? [codeLanguageExtensions(filesRef.current.language)] : []),
+        ...(syntax ? [codeLanguageExtensions(syntax)] : []),
         codeSyntaxHighlighting,
         codeEditorContent(t("fileEditor")), breakpointGutter.of([]),
         breakpointLines, debugLine, readOnly.of([]),
@@ -106,7 +107,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     editor.current = instance;
     setView(instance);
     return () => { editor.current = null; setView(undefined); instance.destroy(); };
-  }, [files.revision, files.language, readOnly, breakpointGutter]);
+  }, [files.revision, files.language, files.templateLanguage, readOnly, breakpointGutter]);
 
   useLayoutEffect(() => {
     if (files.language) view?.dispatch({ effects: setDiagnosticOptions.of({ environment, locale: diagnosticLocale }) });

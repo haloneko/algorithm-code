@@ -36,6 +36,29 @@
   font-size: var(--ui-font-size-small);
 }
 
+.template-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.template-actions button {
+  padding: 5px var(--space-sm);
+  color: var(--text-color);
+  font: inherit;
+  font-size: var(--ui-font-size-small);
+  background: var(--window-background);
+  border: 1px solid var(--control-border);
+  border-radius: 4px;
+}
+
+.template-actions button:enabled:hover {
+  cursor: pointer;
+  background: var(--navigation-hover);
+}
+
+.template-error { color: var(--error-color); }
+
 .settings-view .status-message {
   margin-block-start: var(--space-md);
 }

@@ -2,6 +2,7 @@ import type { ComponentType, ReactNode } from "react";
 import type { MessageKey } from "../i18n";
 import type { IconName } from "../shared/Icon";
 import type { WorkspaceTarget } from "./layout";
+import templates from "../features/templates/sidebar";
 import files from "../features/files/sidebar";
 import debug from "../features/problem/sidebar";
 import samples from "../features/samples/sidebar";
@@ -49,4 +50,4 @@ export type SidebarSection = SidebarMenuSection | (SidebarSectionInfo & {
   children?: never;
 });
 
-export const workspaceSections: SidebarSection[] = [files, samples, debug, settings].sort((a, b) => a.order - b.order);
+export const workspaceSections: SidebarSection[] = [files, templates, samples, debug, settings].sort((a, b) => a.order - b.order);

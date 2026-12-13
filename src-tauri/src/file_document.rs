@@ -196,7 +196,7 @@ pub(crate) struct FileDocument {
     content: String,
 }
 
-fn document(path: &Path, content: String) -> FileDocument {
+pub(crate) fn document(path: &Path, content: String) -> FileDocument {
     FileDocument {
         name: path
             .file_name()
@@ -291,7 +291,7 @@ pub(crate) async fn open_file(
     .map_err(|error| error.to_string())?
 }
 
-fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("无效的保存位置"))?;

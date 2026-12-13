@@ -12,18 +12,13 @@ import { pythonAnalysis } from "./analysis/python";
 import { cppCallAt } from "./analysis/cpp/calls";
 import { pythonCallAt } from "./analysis/python/calls";
 import { signatureHelp } from "./analysis/signatureHelp";
-import { contestTemplates, cppCompletionCatalog, pythonCompletionCatalog } from "./completion/catalog";
+import { templateOptions } from "./templates";
+import { cppCompletionCatalog, pythonCompletionCatalog } from "./completion/catalog";
 import { cppDirectiveCompletions, cppImportCompletions, pythonImportCompletions } from "./completion/imports";
 import { cppVariableCompletions, pythonArgumentCompletion, pythonForCompletion, pythonVariableCompletions } from "./completion/variables";
 import { cppLanguage, pythonLanguage } from "./syntaxHighlighting";
 import { variableTools } from "./variableTools";
 
-type ContextCompletion = (context: CompletionContext) => CompletionResult | null;
-
-const templateOptions = {
-  cpp: contestTemplates.cpp.map(contestSnippet),
-  python: contestTemplates.python.map(contestSnippet),
-};
 const templateExcluded = new Set(["Comment", "LineComment", "BlockComment", "String", "FormatString", "RawString", "CharLiteral", "PreprocDirective"]);
 const pythonFunctionNames = pythonCompletionCatalog.functionNames.map((label, index, names) => ({
   label, type: "function", boost: names.length - index,
@@ -65,16 +60,12 @@ const pythonCompletions: CompletionSource = async (context) => {
   };
 };
 
-function contestSnippet({ label, detail, lines }: { label: string; detail: string; lines: string[] }) {
-  return snippetCompletion(lines.join("\n"), { label, detail, type: "snippet" });
-}
-
-function templateCompletion({ state, pos }: CompletionContext, language: CodeLanguage): CompletionResult | null {
+function templateCompletion({ state, pos }: CompletionContext, language: CodeLanguage) {
   if (state.selection.ranges.length > 1) return null;
   const line = state.doc.lineAt(pos);
-  const prefix = /^[\t ]*(![\w-]*)$/.exec(state.sliceDoc(line.from, pos));
+  const prefix = /^[\t ]*(![\p{L}\p{N}_-]*)$/u.exec(state.sliceDoc(line.from, pos));
   if (!prefix) return null;
-  const suffix = /^([\w-]*)[\t ]*$/.exec(state.sliceDoc(pos, line.to));
+  const suffix = /^([\p{L}\p{N}_-]*)[\t ]*$/u.exec(state.sliceDoc(pos, line.to));
   if (!suffix) return null;
 
   const tree = ensureSyntaxTree(state, pos, 8);
@@ -82,7 +73,9 @@ function templateCompletion({ state, pos }: CompletionContext, language: CodeLan
   for (let node: typeof tree.topNode | null = tree.resolveInner(pos, -1); node; node = node.parent) {
     if (templateExcluded.has(node.name)) return null;
   }
-  return { from: pos - prefix[1].length, to: pos + suffix[1].length, options: templateOptions[language], validFor: /^![\w-]*$/ };
+  return templateOptions(language).then(options => ({
+    from: pos - prefix[1].length, to: pos + suffix[1].length, options, validFor: /^![\p{L}\p{N}_-]*$/u,
+  }));
 }
 
 function pythonFunctionNameCompletion({ state, pos }: CompletionContext): CompletionResult | null {
@@ -101,16 +94,23 @@ function pythonFunctionNameCompletion({ state, pos }: CompletionContext): Comple
   return { from: pos - prefix[1].length, to: pos + suffix.length, options: pythonFunctionNames, validFor: /^\p{ID_Continue}*$/u };
 }
 
-function completionSources(contextual: ContextCompletion, ...sources: CompletionSource[]): CompletionSource[] {
+function completionSources(contextual: CompletionSource, ...sources: CompletionSource[]): CompletionSource[] {
   // CodeMirror creates a separate context for each source, so share the result by editor state.
-  const contextualResults = new WeakMap<EditorState, { pos: number; explicit: boolean; result: CompletionResult | null }>();
-  const getContextualResult: ContextCompletion = (context) => {
+  const contextualResults = new WeakMap<EditorState, { pos: number; explicit: boolean; result: ReturnType<CompletionSource> }>();
+  const getContextualResult: CompletionSource = (context) => {
     const { state, pos, explicit } = context;
     const previous = contextualResults.get(state);
     if (previous?.pos === pos && previous.explicit === explicit) return previous.result;
 
     const result = contextual(context);
     contextualResults.set(state, { pos, explicit, result });
+    // A second request can follow a template edit outside the editor.
+    if (result instanceof Promise) {
+      const clear = () => {
+        if (contextualResults.get(state)?.result === result) contextualResults.delete(state);
+      };
+      void result.then(clear, clear);
+    }
     return result;
   };
   return [getContextualResult, ...sources.map((source): CompletionSource => (context) =>
