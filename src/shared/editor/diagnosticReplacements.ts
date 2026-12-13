@@ -8,6 +8,15 @@ type Rule = readonly [pattern: RegExp, key: Key];
 // Match one complete diagnostic line. Capture groups map to {{arg1}}, {{arg2}}, ...
 // in src/i18n/diagnostics/*.json. Put specific suggestions before broad matches.
 const python: Rule[] = [
+  [/^invalid syntax\. Maybe you meant '==' or ':=' instead of '='\?$/i, "pyCondition"],
+  [/^expected `:`, found `=`$/i, "pyCondition"],
+  [/^expected an identifier, but found a keyword `([^`]+)` that cannot be used here$/i, "pyKeyword"],
+  [/^expected an assignment target$/i, "pyTarget"],
+  [/^leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers$/i, "pyLeadingZero"],
+  [/^f-string: invalid conversion character(?:[,:].+)?$/i, "pyFormat"],
+  [/^f-string: (?:empty expression not allowed|valid expression required before '}'|expecting a valid expression after '{')$/i, "pyEmptyFormat"],
+  [/^generator expression must be parenthesized$/i, "pyComprehension"],
+  [/^expected `in`, found name$/i, "pyIn"],
   [/^expected an indented block after (?:function|class) definition$/i, "pyDefinition"],
   [/^expected `([^`]+)`, found end of file$/i, "pyEndToken"],
   [/^expected [`']:['`](?:, found newline)?$/i, "pyColon"],
@@ -51,6 +60,40 @@ const python: Rule[] = [
 ];
 
 const cpp: Rule[] = [
+  [/^for loop has empty body$/i, "cppEmptyFor"],
+  [/^while loop has empty body$/i, "cppEmptyWhile"],
+  [/^if statement has empty body$/i, "cppEmptyIf"],
+  [/^put the semicolon on a separate line to silence this warning$/i, "cppEmptyNote"],
+  [/^chained comparison '([^']+)' does not behave the same as a mathematical expression$/i, "cppChain"],
+  [/^comparisons like '([^']+)' do not have their mathematical meaning$/i, "cppChain"],
+  [/^result of comparison of constant (.+?) with expression of type '([^']+)' is always (true|false)$/i, "cppAlways"],
+  [/^comparison of constant '(.+?)' with boolean expression is always (true|false)$/i, "cppBool"],
+  [/^self-comparison always evaluates to (true|false)$/i, "cppSelf"],
+  [/^member reference type '(.+?)' is a pointer; did you mean to use '->'\?$/i, "cppPointerDot"],
+  [/^member reference type '(.+?)' is not a pointer; did you mean to use '\.'\?$/i, "cppObjectArrow"],
+  [/^comparison between pointer and integer \('(.+?)' and '(.+?)'\)$/i, "cppPointerInt"],
+  [/^array type '(.+?)' is not assignable$/i, "cppArrayAssign"],
+  [/^incompatible types in assignment of '.+?' to '([^']+\[\d*\])'$/i, "cppArrayAssign"],
+  [/^array initializer must be an initializer list$/i, "cppArrayInit"],
+  [/^'(.+?)' declared as an array with a negative size$/i, "cppNegativeSize"],
+  [/^size of array '(.+?)' is negative$/i, "cppNegativeSize"],
+  [/^variable length arrays (?:in C\+\+ )?are a (?:Clang |C99 )?extension$/i, "cppVariableArray"],
+  [/^read of non-const variable '(.+?)' is not allowed in a constant expression$/i, "cppNonConst"],
+  [/^declared here$/i, "cppDeclaredHere"],
+  [/^invalid range expression of type '(.+?)'; no viable 'begin' function available$/i, "cppRange"],
+  [/^remainder by zero is undefined$/i, "cppRemainder"],
+  [/^integer overflow in expression$/i, "cppOverflow"],
+  [/^overflow in expression; result is (.+?) with type '(.+?)'$/i, "cppOverflowValue"],
+  [/^integer literal is too large to be represented in a signed integer type, interpreting as unsigned$/i, "cppUnsigned"],
+  [/^implicit conversion from '(.+?)' to '(.+?)' changes value from (.+?) to (.+)$/i, "cppLiteral"],
+  [/^implicit conversion of out of range value from '(.+?)' to '(.+?)' is undefined$/i, "cppOutOfRange"],
+  [/^(?:(?:left|right) )?shift count is negative$/i, "cppNegativeShift"],
+  [/^(?:left|right) shift count >= width of type$/i, "cppShift"],
+  [/^shifting a negative signed value is undefined$/i, "cppNegativeValue"],
+  [/^multi-character character constant$/i, "cppMultiChar"],
+  [/^multiple unsequenced modifications to '(.+?)'$/i, "cppSequence"],
+  [/^unsequenced modification and access to '(.+?)'$/i, "cppReadWrite"],
+  [/^redefinition of '(.+?)' as different kind of symbol$/i, "cppDifferentKind"],
   [/^previous definition is here$/i, "cppDefinition"],
   [/^(?:array|variable) '(.+?)' declared here$/i, "cppDeclared"],
   [/^variable '(.+?)' declared const here$/i, "cppConstHere"],
@@ -163,31 +206,66 @@ function ruff(language: Locale, code: string, message: string, name: string) {
   }
 }
 
+// Only inspect characters flagged by the checker. Chinese text in comments,
+// strings and valid identifiers must not generate diagnostics of its own.
+const punctuation: Record<string, string> = {
+  "。": ".", "、": ",", "【": "[", "】": "]", "《": "<", "》": ">",
+  "“": '"', "”": '"', "‘": "'", "’": "'", "−": "-", "×": "*", "÷": "/",
+  "≤": "<=", "≥": ">=", "≠": "!=",
+};
+
+function characterHint(locale: Locale, input: string, sourceText: string) {
+  const point = input.match(/^character <U\+([\da-f]{4,6})> not allowed in an identifier$/i)
+    ?? input.match(/^unexpected character <U\+([\da-f]{4,6})>$/i)
+    ?? input.match(/^invalid character '.+' \(U\+([\da-f]{4,6})\)$/i)
+    ?? input.match(/^invalid non-printable character U\+([\da-f]{4,6})$/i);
+  let symbol = input.match(/^Got unexpected token (.)$/u)?.[1];
+  if (point) {
+    const value = parseInt(point[1], 16);
+    if (value > 0x10ffff) return;
+    symbol = String.fromCodePoint(value);
+  }
+  // Older GCC versions report the first UTF-8 byte as an octal escape.
+  if (/^stray '\\[0-7]{3}' in program$/.test(input)) symbol = sourceText;
+  if (input === "Treating Unicode character as whitespace") {
+    return render(locale, sourceText === "\u3000" ? "diagSpace" : "diagUnicodeSpace");
+  }
+  if (!symbol) return;
+  if (symbol === "\u3000") return render(locale, "diagSpace");
+  const ascii = /^[！-／：-＠［-｀｛-～]$/u.test(symbol) ? symbol.normalize("NFKC") : punctuation[symbol];
+  if (ascii) return render(locale, "diagPunctuation", symbol, ascii);
+  if (point) return render(locale, "diagInvalidChar", symbol, "U+" + symbol.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0"));
+}
+
 export function replaceDiagnosticMessage(
-  language: "python" | "cpp", { code, message }: LspDiagnostic, locale: Locale, name = "",
+  language: "python" | "cpp", { code, message }: LspDiagnostic, locale: Locale, sourceText = "",
 ) {
   const rules = language === "python" ? python : cpp;
   // Keep compiler flags, line endings and secondary notes intact.
   return message.replace(/[^\r\n]+/g, (line, offset) => {
     if (language === "python" && offset === 0) {
-      const translated = ruff(locale, code, line, name);
+      const translated = ruff(locale, code, line, sourceText);
       if (translated) return translated;
     }
     const location = language === "cpp" && line.match(/^(.+?:\d+:\d+: )(note|warning|error): /);
     const body = location ? line.slice(location[0].length) : line;
     const suffix = body.match(/(?: \[-[\w=+-]+\]| \(detected at line \d+\)| on line \d+| \(fix(?:es)? available\))$/)?.[0] ?? "";
-    const input = body.slice(0, body.length - suffix.length).replace(/[‘’]/g, "'");
-    for (const [pattern, key] of rules) {
-      const match = pattern.exec(input);
-      if (!match) continue;
-      let prefix = "";
-      if (location) {
-        const label = location[2] === "note" ? "cppNote" : location[2] === "error" ? "cppError" : "cppWarning";
-        prefix = location[1] + render(locale, label) + ": ";
+    const text = body.slice(0, body.length - suffix.length);
+    let translated = characterHint(locale, text, sourceText);
+    if (!translated) {
+      const input = text.replace(/[‘’]/g, "'");
+      for (const [pattern, key] of rules) {
+        const match = pattern.exec(input);
+        if (match) {
+          translated = render(locale, key, ...match.slice(1));
+          break;
+        }
       }
-      const tail = suffix.startsWith(" (fix") ? render(locale, "cppFix") : suffix;
-      return prefix + render(locale, key, ...match.slice(1)) + tail;
     }
-    return line;
+    if (!translated) return line;
+    const tail = suffix.startsWith(" (fix") ? render(locale, "cppFix") : suffix;
+    if (!location) return translated + tail;
+    const label = location[2] === "note" ? "cppNote" : location[2] === "error" ? "cppError" : "cppWarning";
+    return location[1] + render(locale, label) + ": " + translated + tail;
   });
 }

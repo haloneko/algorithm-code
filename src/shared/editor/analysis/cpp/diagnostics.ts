@@ -24,7 +24,8 @@ export function cppDiagnostics(doc: Text, items: LspDiagnostic[], prefix: string
     });
     diagnostics.push({
       ...range, severity: item.severity === 1 ? "error" : "warning",
-      message: locale ? replaceDiagnosticMessage("cpp", item, locale) : item.message, source: item.source || "clangd",
+      message: locale ? replaceDiagnosticMessage("cpp", item, locale, doc.sliceString(range.from, range.to)) : item.message,
+      source: item.source || "clangd",
     });
   }
   return diagnostics;

@@ -211,3 +211,19 @@ test("Built-in replacements preserve captures, extra notes and unmatched message
   ]);
   assert.equal(pythonDiagnostics(doc, [items[1]], undefined, "zh-Hant")[0].message, "此處缺少運算式。");
 });
+
+test("Full-width punctuation and spaces keep their own source range with C++ prefix lines", () => {
+  const { doc } = editor("int　a，b;").state;
+  const items = [
+    { ...item(1, 3, 4, "", "Treating Unicode character as whitespace"), source: "clang" },
+    { ...item(1, 5, 6, "", "stray '\\357' in program"), source: "g++" },
+  ];
+  const prefix = "#include <vector>\n";
+  const [space, comma] = cppDiagnostics(doc, items, prefix, "zh-CN");
+  assert.equal(doc.sliceString(space.from, space.to), "　");
+  assert.match(space.message, /全角空格/);
+  assert.equal(doc.sliceString(comma.from, comma.to), "，");
+  assert.equal(comma.message, "请将「，」换成半角符号「,」。");
+  assert.equal(cppDiagnostics(doc, items, prefix, "zh-Hant")[1].message, "請將「，」換成半形符號「,」。");
+  assert.deepEqual(cppDiagnostics(doc, items, prefix).map(d => d.message), items.map(d => d.message));
+});

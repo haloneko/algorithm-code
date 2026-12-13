@@ -72,3 +72,57 @@ test("Unrecognized lines are byte-for-byte preserved, including flags and typogr
   assert.equal(localize("cpp", raw), raw);
   assert.equal(localize("python", "Expected unqualified-id"), "Expected unqualified-id");
 });
+
+test("Ruff, CPython and clangd suggest the same ASCII punctuation", () => {
+  const symbols = [
+    ["，", ","], ["。", "."], ["；", ";"], ["：", ":"], ["（", "("], ["）", ")"],
+    ["【", "["], ["】", "]"], ["｛", "{"], ["｝", "}"], ["“", '"'], ["”", '"'],
+    ["‘", "'"], ["’", "'"], ["＝", "="], ["％", "%"], ["＋", "+"], ["！", "!"],
+    ["＜", "<"], ["＞", ">"], ["＆", "&"], ["｜", "|"], ["≤", "<="], ["≠", "!="],
+  ];
+  for (const [symbol, replacement] of symbols) {
+    const point = symbol.codePointAt(0).toString(16).toUpperCase();
+    const expected = `请将「${symbol}」换成半角符号「${replacement}」。`;
+    assert.equal(localize("python", "Got unexpected token " + symbol), expected);
+    assert.equal(localize("python", `invalid character '${symbol}' (U+${point})`), expected);
+    assert.equal(localize("cpp", `Character <U+${point}> not allowed in an identifier`), expected);
+    assert.equal(localize("cpp", `Unexpected character <U+${point}> (fix available)`), expected + "（有可用修复）");
+  }
+  assert.match(localize("python", "invalid non-printable character U+3000"), /全角空格.*半角空格/);
+  assert.equal(localize("cpp", "Unexpected character <U+FFFFFF>"), "Unexpected character <U+FFFFFF>");
+  assert.equal(localize("python", "Got unexpected token 中文"), "Got unexpected token 中文");
+  assert.equal(localize("python", "invalid syntax", "invalid-syntax", "，"), "请检查此处附近的语法。");
+});
+
+test("C++ algorithm diagnostics retain values, types, operators, notes and warning flags", () => {
+  for (const [message, expected] of [
+    ["For loop has empty body\n\na.cpp:1:5: note: put the semicolon on a separate line to silence this warning", /for 循环体为空.*分号.*\n\na.cpp:1:5: 说明: .*分号/],
+    ["If statement has empty body", /if 语句体为空/],
+    ["While loop has empty body", /while 循环体为空/],
+    ["Chained comparison 'X < Y < Z' does not behave the same as a mathematical expression", /X < Y < Z.*0 < x && x < 5/],
+    ["comparisons like 'X<=Y<=Z' do not have their mathematical meaning [-Wparentheses]", /X<=Y<=Z.*&&.*\[-Wparentheses\]/],
+    ["Member reference type 'Node *' is a pointer; did you mean to use '->'? (fix available)", /Node \*.*改为 ->/],
+    ["Member reference type 'Node' is not a pointer; did you mean to use '.'? (fix available)", /Node.*改为 \./],
+    ["Implicit conversion from 'double' to 'int' changes value from 3.14 to 3", /double.*int.*3\.14.*3/],
+    ["Overflow in expression; result is -2'147'483'648 with type 'int'", /溢出.*int.*-2'147'483'648/],
+    ["integer overflow in expression [-Woverflow]", /整数溢出.*\[-Woverflow\]/],
+    ["Remainder by zero is undefined", /取模.*零/],
+    ["'a' declared as an array with a negative size", /数组「a」.*负数/],
+    ["size of array 'q' is negative", /数组「q」.*负数/],
+    ["Multiple unsequenced modifications to 'a'", /「a」.*先后顺序/],
+    ["left shift count is negative [-Wshift-count-negative]", /移位.*负数.*\[-Wshift-count-negative\]/],
+    ["Variable length arrays in C++ are a Clang extension", /变长数组.*std::vector/],
+    ["Invalid range expression of type 'int'; no viable 'begin' function available", /遍历.*int.*begin/],
+  ]) assert.match(localize("cpp", message), expected, message);
+});
+
+test("Python algorithm errors explain assignments, iterables, formatting and numeric literals", () => {
+  for (const [message, expected] of [
+    ["Expected `:`, found `=`", /比较用 ==/],
+    ["invalid syntax. Maybe you meant '==' or ':=' instead of '='?", /比较用 ==.*:=/],
+    ["Expected `in`, found name", /缺少 in/],
+    ["Expected an identifier, but found a keyword `pass` that cannot be used here", /pass.*关键字/],
+    ["f-string: invalid conversion character", /!s.*!r.*!a/],
+    ["leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers", /前导零.*0o/],
+  ]) assert.match(localize("python", message, "invalid-syntax"), expected, message);
+});

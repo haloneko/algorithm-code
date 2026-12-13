@@ -22,7 +22,8 @@ function offset(doc: Text, { line, character }: Position) {
 export function visibleRange(doc: Text, { start, end }: LspDiagnostic["range"]) {
   const from = offset(doc, start);
   const to = offset(doc, end);
-  if (to > from && doc.sliceString(from, to).trim()) return { from, to };
+  // A full-width space can itself be the offending token.
+  if (to > from && /[\S\u3000]/.test(doc.sliceString(from, to))) return { from, to };
 
   // A missing token often points at a newline or EOF. Underline the nearest
   // visible character instead of rendering an empty marker on the next line.
