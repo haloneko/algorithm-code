@@ -5,6 +5,7 @@ import { fallbackLocale, t } from "../../i18n";
 import type { CodeLanguage } from "../codeLanguages";
 import { checkCpp, cppDiagnostics } from "./analysis/cpp/diagnostics";
 import { checkPython, pythonDiagnostics } from "./analysis/python/diagnostics";
+import { pythonMethodDiagnostics } from "./analysis/python/methodDiagnostics";
 import { diagnosticOptions } from "./diagnosticOptions";
 import { syntaxDiagnostics } from "./languageSupport";
 
@@ -27,9 +28,11 @@ export function pythonLintSource() {
     if (last?.doc !== doc) last = { doc, result: checkPython(doc) };
     const items = await last.result;
     if (view.state.doc !== doc) return [];
-    if (items === null) return localSyntax(view);
     const { environment, locale } = view.state.field(diagnosticOptions);
-    return pythonDiagnostics(doc, items, environment?.pythonBuiltins, locale);
+    const diagnostics = items === null ? localSyntax(view) : pythonDiagnostics(doc, items, environment?.pythonBuiltins, locale);
+    if (diagnostics.length >= 64) return diagnostics;
+    const methods = pythonMethodDiagnostics(view.state, locale);
+    return diagnostics.concat(methods).sort((a, b) => a.from - b.from).slice(0, 64);
   };
 }
 

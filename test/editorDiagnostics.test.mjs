@@ -227,3 +227,56 @@ test("Full-width punctuation and spaces keep their own source range with C++ pre
   assert.equal(cppDiagnostics(doc, items, prefix, "zh-Hant")[1].message, "請將「，」換成半形符號「,」。");
   assert.deepEqual(cppDiagnostics(doc, items, prefix).map(d => d.message), items.map(d => d.message));
 });
+
+test("Python reports only the missing list method and localizes it without rerunning Ruff", async (t) => {
+  const view = editor("a=[]\na.append(123)\na.aa()");
+  let calls = 0;
+  bridge(t, () => { calls++; return []; });
+  const lint = pythonLintSource();
+  const errors = await lint(view);
+  assert.equal(errors.length, 1);
+  assert.equal(view.state.sliceDoc(errors[0].from, errors[0].to), "aa");
+  assert.equal(errors[0].message, "'list' object has no attribute 'aa'");
+  assert.equal(errors[0].severity, "error");
+  view.state = view.state.update({ effects: setDiagnosticOptions.of({ locale: "zh-CN" }) }).state;
+  assert.equal((await lint(view))[0].message, "「list」类型没有「aa」方法。");
+  assert.equal(calls, 1);
+});
+
+test("Missing builtin methods are checked without native tools, including nested calls and aliases", async () => {
+  const view = editor(`def solve():
+    数据 = []
+    b = 数据
+    print("😀", b.pus())
+    d = {}
+    d.append(1)
+    {1}.push(2)
+    (1, 2).pop()
+    "abc".bad()`);
+  const errors = await pythonLintSource()(view);
+  assert.deepEqual(errors.map(d => view.state.sliceDoc(d.from, d.to)), ["pus", "append", "push", "pop", "bad"]);
+});
+
+test("Python skips valid methods, dynamic types, shadowed names and uncertain control flow", async (t) => {
+  bridge(t, () => []);
+  const view = editor(`a = []
+a.append(1)
+a.__len__()
+a = Custom()
+a.aa()
+{}.fromkeys([])
+{1}.isdisjoint({2})
+"abc".isalpha()
+xs = []
+def f(xs):
+    xs.aa()
+b = []
+if flag:
+    b = Custom()
+b.aa()
+c = []
+[c.aa() for c in objects]
+any(c.aa() for c in objects)
+c.aa`);
+  assert.deepEqual(await pythonLintSource()(view), []);
+});
