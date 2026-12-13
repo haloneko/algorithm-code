@@ -1,19 +1,9 @@
 import type { Diagnostic } from "@codemirror/lint";
 import type { Text } from "@codemirror/state";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { t } from "../../../../i18n";
+import type { Locale } from "../../../../i18n";
+import { replaceDiagnosticMessage } from "../../diagnosticReplacements";
 import { visibleRange, type LspDiagnostic } from "../../lsp";
-
-function messageFor(message: string) {
-  const unknown = /(?:use of undeclared identifier ['‘](.+?)['’]|['‘](.+?)['’] was not declared in this scope)/i.exec(message);
-  if (unknown) {
-    const suggestion = /did you mean ['‘](.+?)['’]/i.exec(message);
-    const name = unknown[1] ?? unknown[2];
-    return suggestion ? t("cppSuggestedName", { name, suggestion: suggestion[1] }) : t("cppUndefinedName", { name });
-  }
-  if (/^expected ['‘];['’]/i.test(message)) return t("cppMissingSemicolon");
-  return message;
-}
 
 export async function checkCpp(doc: Text, prefix: string): Promise<LspDiagnostic[] | null> {
   if (!isTauri() || doc.length > 256 * 1024) return null;
@@ -22,7 +12,7 @@ export async function checkCpp(doc: Text, prefix: string): Promise<LspDiagnostic
   return invoke<LspDiagnostic[] | null>("cpp_diagnostics", { source: prefix + text }).catch(() => null);
 }
 
-export function cppDiagnostics(doc: Text, items: LspDiagnostic[], prefix: string, localized: boolean): Diagnostic[] {
+export function cppDiagnostics(doc: Text, items: LspDiagnostic[], prefix: string, locale?: Locale): Diagnostic[] {
   const skip = prefix.split("\n").length - 1;
   const diagnostics: Diagnostic[] = [];
   for (const item of items) {
@@ -34,7 +24,7 @@ export function cppDiagnostics(doc: Text, items: LspDiagnostic[], prefix: string
     });
     diagnostics.push({
       ...range, severity: item.severity === 1 ? "error" : "warning",
-      message: localized ? messageFor(item.message) : item.message, source: item.source || "clangd",
+      message: locale ? replaceDiagnosticMessage("cpp", item, locale) : item.message, source: item.source || "clangd",
     });
   }
   return diagnostics;

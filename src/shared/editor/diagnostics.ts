@@ -40,7 +40,7 @@ export function pythonLintSource() {
     if (view.state.doc !== doc) return [];
     if (items === null) return localSyntax(view);
     const { environment, locale } = view.state.field(diagnosticOptions);
-    return pythonDiagnostics(doc, items, environment?.pythonBuiltins, !!locale);
+    return pythonDiagnostics(doc, items, environment?.pythonBuiltins, locale);
   };
 }
 
@@ -56,7 +56,7 @@ export function cppLintSource() {
       if (view.state.doc !== doc) return [];
       const { environment, locale } = view.state.field(diagnosticOptions);
       if ((environment?.cppPrefix ?? "") !== prefix) continue;
-      return items === null ? localSyntax(view) : cppDiagnostics(doc, items, prefix, !!locale);
+      return items === null ? localSyntax(view) : cppDiagnostics(doc, items, prefix, locale);
     }
     return [];
   };

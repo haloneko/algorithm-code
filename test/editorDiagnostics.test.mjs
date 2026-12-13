@@ -4,12 +4,13 @@ import { EditorState } from "@codemirror/state";
 import { loadModules } from "./loadModules.mjs";
 
 const [{ codeDiagnostics, cppLintSource, pythonLintSource, setDiagnosticOptions }, { pythonDiagnostics },
-  { codeLanguageExtensions }, { pythonBuiltins }, { changeLocale }] = await loadModules(
+  { codeLanguageExtensions }, { pythonBuiltins }, { changeLocale }, { cppDiagnostics }] = await loadModules(
   "/src/shared/editor/diagnostics.ts",
   "/src/shared/editor/analysis/python/diagnostics.ts",
   "/src/shared/editor/languageSupport.ts",
   "/src/features/samples/core/python.ts",
   "/src/i18n/index.ts",
+  "/src/shared/editor/analysis/cpp/diagnostics.ts",
 );
 
 function editor(doc) {
@@ -42,7 +43,7 @@ test("Python diagnostics use UTF-16 offsets and the current editor language", (t
   const line = 'print("😀", 错误名)';
   const { doc } = editor("# 中文\n" + line).state;
   const start = line.indexOf("错误名");
-  const [error] = pythonDiagnostics(doc, [item(1, start, start + 3)], undefined, true);
+  const [error] = pythonDiagnostics(doc, [item(1, start, start + 3)], undefined, "zh-CN");
   assert.equal(doc.sliceString(error.from, error.to), "错误名");
   assert.equal(error.severity, "error");
   assert.match(error.message, /未定义.*错误名/);
@@ -53,7 +54,7 @@ test("Missing tokens mark visible characters at newlines and EOF", () => {
   const { doc } = editor("if True\n    pass").state;
   const colon = item(0, 7, 7, "invalid-syntax", "Expected `:`, found newline");
   colon.range.end = { line: 1, character: 0 };
-  const [error] = pythonDiagnostics(doc, [colon], undefined, true);
+  const [error] = pythonDiagnostics(doc, [colon], undefined, "en");
   assert.match(error.message, /colon/);
   assert.equal(doc.sliceString(error.from, error.to), "e");
   const eof = editor("x = (\n\n").state.doc;
@@ -183,4 +184,30 @@ test("C++ still marks syntax errors without native tools", async () => {
   }) };
   const problems = await cppLintSource()(view);
   assert.equal(problems[0].severity, "error");
+});
+
+test("Clang localizes unknown types and missing unqualified IDs only in localized mode", (t) => {
+  t.after(() => changeLocale("en"));
+  changeLocale("zh-CN");
+  const { doc } = editor("adsad;").state;
+  const raw = ["Unknown type name 'adsad'", "Expected unqualified-id", "Unknown type name 'innt'; did you mean 'int'?"];
+  const items = raw.map(message => ({ ...item(0, 0, 5, "", message), source: "clang" }));
+  assert.deepEqual(cppDiagnostics(doc, items, "", "zh-CN").map(d => d.message), [
+    "未知类型名「adsad」。", "此处需要一个非限定标识符。", "未知类型名「innt」，你想写的是「int」吗？",
+  ]);
+  assert.deepEqual(cppDiagnostics(doc, items, "").map(d => d.message), raw);
+});
+
+test("Built-in replacements preserve captures, extra notes and unmatched messages", (t) => {
+  t.after(() => changeLocale("en"));
+  changeLocale("zh-Hant");
+  const { doc } = editor("x").state;
+  const raw = "Use of undeclared identifier 'totla'; did you mean 'total'?\n候選位置";
+  const messages = [raw, "Expected an expression", "No member named 'push' in 'Set'", "Expected ']'"];
+  const items = messages.map(message => item(0, 0, 1, "", message));
+  assert.deepEqual(cppDiagnostics(doc, items, "").map(d => d.message), messages);
+  assert.deepEqual(cppDiagnostics(doc, items, "", "zh-Hant").map(d => d.message), [
+    "未宣告「totla」，你想寫的是「total」嗎？\n候選位置", messages[1], "「Set」中沒有名為「push」的成員。", "此處缺少「]」。",
+  ]);
+  assert.equal(pythonDiagnostics(doc, [items[1]], undefined, "zh-Hant")[0].message, "此處缺少運算式。");
 });

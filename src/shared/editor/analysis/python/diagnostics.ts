@@ -1,7 +1,8 @@
 import type { Diagnostic } from "@codemirror/lint";
 import type { Text } from "@codemirror/state";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { t } from "../../../../i18n";
+import type { Locale } from "../../../../i18n";
+import { replaceDiagnosticMessage } from "../../diagnosticReplacements";
 import { visibleRange, type LspDiagnostic } from "../../lsp";
 
 export async function checkPython(doc: Text): Promise<LspDiagnostic[] | null> {
@@ -11,25 +12,7 @@ export async function checkPython(doc: Text): Promise<LspDiagnostic[] | null> {
   return invoke<LspDiagnostic[] | null>("python_diagnostics", { source }).catch(() => null);
 }
 
-function messageFor({ code, message }: LspDiagnostic, name: string) {
-  if (code === "F821") return t("pythonUndefinedName", { name });
-  if (code === "F823") return t("pythonUnboundLocal", { name });
-  if (code === "F701" || code === "F702" || /'(break|continue)' (outside|not properly)/.test(message)) {
-    return t("pythonOutsideLoop", { keyword: code === "F701" || message.includes("break") ? "break" : "continue" });
-  }
-  if (code === "F706" || message.includes("'return' outside function")) return t("pythonOutsideFunction");
-  if (code !== "invalid-syntax") return message;
-
-  if (/^expected [`']:[`'](, found newline|$)/i.test(message)) return t("pythonMissingColon");
-  if (/^expected an indented block/i.test(message)) return t("pythonMissingIndent");
-  if (/^unexpected indent/i.test(message)) return t("pythonUnexpectedIndent");
-  if (message === "Expected an expression") return t("pythonMissingExpression");
-  if (message === "unexpected EOF while parsing" || message.endsWith("was never closed")) return t("pythonUnexpectedEnd");
-  if (message === "invalid syntax") return t("problemEditorSyntaxError");
-  return message;
-}
-
-export function pythonDiagnostics(doc: Text, items: LspDiagnostic[], builtins?: ReadonlySet<string>, localized = false): Diagnostic[] {
+export function pythonDiagnostics(doc: Text, items: LspDiagnostic[], builtins?: ReadonlySet<string>, locale?: Locale): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   for (const item of items) {
     const { from, to } = visibleRange(doc, item.range);
@@ -40,7 +23,7 @@ export function pythonDiagnostics(doc: Text, items: LspDiagnostic[], builtins?: 
     const warning = item.severity === 2 && ["F631", "F632", "F634"].includes(item.code);
     diagnostics.push({
       from, to, severity: warning ? "warning" : "error",
-      message: localized ? messageFor(item, name) : item.message,
+      message: locale ? replaceDiagnosticMessage("python", item, locale, name) : item.message,
       source: item.code === "invalid-syntax" ? item.source : `${item.source} · ${item.code}`,
     });
     if (diagnostics.length >= 64) break;
