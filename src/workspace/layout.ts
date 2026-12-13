@@ -165,6 +165,13 @@ function insertBeside(root: PaneNode, target: Pane, pane: Pane, axis: SplitAxis,
   return replaceNode(root, target.id, { kind: "split", id, axis, children: nodes.map(node => ({ node, weight: 1 })) })!;
 }
 
+function findPreviewPane(root: PaneNode, source: Pane, targets: Layout["targets"], viewId: string) {
+  const matches = (tab: string) => targets.get(tab)?.id === viewId;
+  // Don't cover a file with a new graph if a preview is already visible elsewhere.
+  return findPane(root, pane => pane !== source && matches(pane.active))
+    ?? findPane(root, pane => pane !== source && pane.tabs.some(matches));
+}
+
 // A preview spans the entire editor height, including any stacked code panes.
 function appendPreview(root: PaneNode, pane: Pane, id: SplitId): SplitGroup {
   if (root.kind === "split" && root.axis === "horizontal") {
@@ -357,46 +364,42 @@ export function workspaceReducer(layout: Layout, action: LayoutAction): Layout {
       return { ...layout, targets: new Map(layout.targets).set(action.tabId, action.target) };
     }
     case "open": {
+      const { tabId, target, previewOf } = action;
+      const current = layout.targets.get(tabId);
+      const targets = sameTarget(current, target) ? layout.targets : new Map(layout.targets).set(tabId, target);
+      const existing = current && findPane(root, pane => pane.tabs.includes(tabId));
+      const source = previewOf && previewOf !== tabId ? findPane(root, pane => pane.tabs.includes(previewOf)) : undefined;
       let tree = root;
-      let existing = findPane(root, (pane) => pane.tabs.includes(action.tabId));
-      let pane = existing ?? paneById(layout.focused);
-      const targets = sameTarget(layout.targets.get(action.tabId), action.target)
-        ? layout.targets
-        : new Map(layout.targets).set(action.tabId, action.target);
-      const sourceTab = action.previewOf;
-      if (sourceTab && sourceTab !== action.tabId) {
-        const source = findPane(root, (candidate) => candidate.tabs.includes(sourceTab));
-        if (source) {
-          // An earlier drag may have merged the preview into its source pane.
-          if (existing === source) existing = undefined;
-          if (source.active !== sourceTab || source.tabs.includes(action.tabId)) {
-            tree = replaceNode(root, source.id, {
-              ...source, active: sourceTab, tabs: source.tabs.filter((tab) => tab !== action.tabId),
-            })!;
-          }
-          pane = existing ?? findPane(tree, (candidate) => candidate.id !== source.id &&
-            candidate.tabs.some((tab) => layout.targets.get(tab)?.id === action.target.id));
-          if (!pane) {
-            const preview = createPane(layout.nextPaneId, action.tabId);
-            return {
-              root: appendPreview(tree, preview, `split-${layout.nextPaneId}`),
-              focused: preview.id, nextPaneId: layout.nextPaneId + 1, targets,
-            };
-          }
+      let pane = existing;
+      if (source && previewOf) {
+        // Only detach a tab if the user merged it back into its source pane.
+        const tabs = existing === source ? source.tabs.filter(tab => tab !== tabId) : source.tabs;
+        if (source.active !== previewOf || tabs !== source.tabs) {
+          tree = replaceNode(root, source.id, { ...source, active: previewOf, tabs })!;
         }
+        if (!pane || pane === source) pane = findPreviewPane(root, source, layout.targets, target.id);
+        if (!pane) {
+          const preview = createPane(layout.nextPaneId, tabId);
+          return {
+            root: appendPreview(tree, preview, `split-${layout.nextPaneId}`),
+            focused: preview.id, nextPaneId: layout.nextPaneId + 1, targets,
+          };
+        }
+      } else {
+        pane ??= paneById(layout.focused);
       }
       if (!pane) return layout;
-      if (pane.active === action.tabId) {
+      if (pane.active === tabId) {
         if (tree === root && layout.focused === pane.id && targets === layout.targets) return layout;
         return { ...layout, root: tree, focused: pane.id, targets };
       }
 
       let tabs = pane.tabs;
-      if (!existing) {
+      if (pane !== existing) {
         tabs = [...tabs];
-        tabs.splice(tabs.indexOf(pane.active) + 1, 0, action.tabId);
+        tabs.splice(tabs.indexOf(pane.active) + 1, 0, tabId);
       }
-      const nextRoot = replaceNode(tree, pane.id, { ...pane, tabs, active: action.tabId });
+      const nextRoot = replaceNode(tree, pane.id, { ...pane, tabs, active: tabId });
       return { ...layout, root: nextRoot, focused: pane.id, targets };
     }
     case "select": {

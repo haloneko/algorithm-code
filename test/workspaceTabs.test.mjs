@@ -122,3 +122,22 @@ test("A graph merged into its source reopens beyond the other editors without du
   const { panes } = collectWorkspaceFrames(layout.root, size);
   assert.deepEqual(panes.map(({ pane }) => pane.tabs), [[source.tabId], [other.tabId], [graph.tabId]]);
 });
+
+test("A visible preview takes priority over a hidden graph tab in another editor", () => {
+  const source = openFile("main.py");
+  const other = openFile("helper.py");
+  const first = preview(source.tabId, "first");
+  const second = preview(source.tabId, "second");
+  const third = preview(source.tabId, "third");
+  let layout = [source, first, other].reduce(workspaceReducer, initialLayout);
+  const editor = layout.focused;
+  // Leave the first graph behind helper.py and put the second in its own pane.
+  layout = workspaceReducer(layout, second);
+  layout = workspaceReducer(layout, { type: "split", from: editor, target: editor, tabId: second.tabId, edge: "right" });
+  layout = workspaceReducer(layout, { type: "select", tabId: source.tabId });
+  layout = workspaceReducer(layout, third);
+  const { panes } = collectWorkspaceFrames(layout.root, size);
+  assert.deepEqual(panes.map(({ pane }) => pane.active), [source.tabId, other.tabId, third.tabId]);
+  assert.deepEqual(panes[2].pane.tabs, [second.tabId, third.tabId]);
+  assert.equal(workspaceReducer(layout, third), layout);
+});
