@@ -9,7 +9,7 @@ import { ScrollArea } from "../../shared/ui/ScrollArea";
 import "../../shared/ui/floating-surface.css";
 import { openWorkspaceTarget } from "../../workspace/navigation";
 import { debugVariableScope } from "./debugScopes";
-import { canLoadDebugVariables, type DebugVariable, type LocalDebug } from "./localDebug";
+import { canLoadDebugVariables, debugSourceTarget, type DebugVariable, type LocalDebug } from "./localDebug";
 import { readVariablePages } from "./variablePages";
 import { useDelayedBusy } from "./useDelayedBusy";
 import { isGraphContainer } from "./visualization/graphData";
@@ -482,7 +482,8 @@ export function ProblemDebugVariables({ state }: { state: LocalDebug }) {
       {menu && canInspect && <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} label={t("debugGraphInterpret")}
         entries={graphFormats.map(({ value, menuKey }) => ({
           id: value, label: t(menuKey),
-          run: () => openWorkspaceTarget(graphWorkspaceTarget(menu.target.global ? globalScope : scope, menu.target, value)),
+          run: () => openWorkspaceTarget(graphWorkspaceTarget(menu.target.global ? globalScope : scope, menu.target, value),
+            debugSourceTarget(state.problemId)),
         }))}
         onDismiss={(restore) => { if (restore) menu.anchor.focus(); setMenu(undefined); }} />}
     </div>

@@ -127,6 +127,10 @@ export function canLoadDebugVariables(session: DebugSession) {
   return session.status === "paused" && !session.inspecting && !session.stopping;
 }
 
+export function debugSourceTarget(problemId: string) {
+  return { id: "file-editor", params: { document: problemId.slice("file-editor:".length) } };
+}
+
 function debugError(error: unknown): Pick<DebugSession, "error" | "errorDetail" | "errorPhase"> {
   if (error && typeof error === "object" && "code" in error && typeof error.code === "string") {
     return {

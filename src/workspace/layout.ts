@@ -85,7 +85,7 @@ export interface SplitFrame {
 
 export type LayoutAction =
   | { type: "updateTarget"; tabId: string; target: WorkspaceTarget }
-  | { type: "open"; tabId: string; target: WorkspaceTarget }
+  | { type: "open"; tabId: string; target: WorkspaceTarget; previewOf?: string }
   | { type: "select"; pane?: PaneId; tabId: string }
   | { type: "focus"; pane: PaneId }
   | { type: "close"; pane: PaneId; tabId: string; scope?: TabCloseScope }
@@ -147,18 +147,30 @@ function parentGroup(node: PaneNode, pane: PaneId): SplitGroup | undefined {
   }
 }
 
+function averageWeight(children: SplitGroup["children"]) {
+  return children.reduce((sum, item) => sum + item.weight, 0) / children.length;
+}
+
 function insertBeside(root: PaneNode, target: Pane, pane: Pane, axis: SplitAxis, leading: boolean, id: SplitId): PaneNode {
   const group = parentGroup(root, target.id);
   if (group?.axis === axis) {
     const existing = group.children.find(child => child.node.id === pane.id);
     const children = group.children.filter(child => child !== existing);
     const index = children.findIndex(child => child.node.id === target.id);
-    const weight = children.reduce((sum, item) => sum + item.weight, 0) / children.length;
+    const weight = averageWeight(children);
     children.splice(index + (leading ? 0 : 1), 0, existing ?? { node: pane, weight });
     return replaceNode(root, group.id, { ...group, children })!;
   }
   const nodes = leading ? [pane, target] : [target, pane];
   return replaceNode(root, target.id, { kind: "split", id, axis, children: nodes.map(node => ({ node, weight: 1 })) })!;
+}
+
+// A preview spans the entire editor height, including any stacked code panes.
+function appendPreview(root: PaneNode, pane: Pane, id: SplitId): SplitGroup {
+  if (root.kind === "split" && root.axis === "horizontal") {
+    return { ...root, children: [...root.children, { node: pane, weight: averageWeight(root.children) }] };
+  }
+  return { kind: "split", id, axis: "horizontal", children: [{ node: root, weight: 1 }, { node: pane, weight: 1 }] };
 }
 
 function resizeSplit(node: PaneNode, frame: SplitFrame, ratio: number): PaneNode {
@@ -345,15 +357,38 @@ export function workspaceReducer(layout: Layout, action: LayoutAction): Layout {
       return { ...layout, targets: new Map(layout.targets).set(action.tabId, action.target) };
     }
     case "open": {
-      const existing = findPane(root, (pane) => pane.tabs.includes(action.tabId));
-      const pane = existing ?? paneById(layout.focused);
-      if (!pane) return layout;
+      let tree = root;
+      let existing = findPane(root, (pane) => pane.tabs.includes(action.tabId));
+      let pane = existing ?? paneById(layout.focused);
       const targets = sameTarget(layout.targets.get(action.tabId), action.target)
         ? layout.targets
         : new Map(layout.targets).set(action.tabId, action.target);
+      const sourceTab = action.previewOf;
+      if (sourceTab && sourceTab !== action.tabId) {
+        const source = findPane(root, (candidate) => candidate.tabs.includes(sourceTab));
+        if (source) {
+          // An earlier drag may have merged the preview into its source pane.
+          if (existing === source) existing = undefined;
+          if (source.active !== sourceTab || source.tabs.includes(action.tabId)) {
+            tree = replaceNode(root, source.id, {
+              ...source, active: sourceTab, tabs: source.tabs.filter((tab) => tab !== action.tabId),
+            })!;
+          }
+          pane = existing ?? findPane(tree, (candidate) => candidate.id !== source.id &&
+            candidate.tabs.some((tab) => layout.targets.get(tab)?.id === action.target.id));
+          if (!pane) {
+            const preview = createPane(layout.nextPaneId, action.tabId);
+            return {
+              root: appendPreview(tree, preview, `split-${layout.nextPaneId}`),
+              focused: preview.id, nextPaneId: layout.nextPaneId + 1, targets,
+            };
+          }
+        }
+      }
+      if (!pane) return layout;
       if (pane.active === action.tabId) {
-        if (layout.focused === pane.id && targets === layout.targets) return layout;
-        return { ...layout, focused: pane.id, targets };
+        if (tree === root && layout.focused === pane.id && targets === layout.targets) return layout;
+        return { ...layout, root: tree, focused: pane.id, targets };
       }
 
       let tabs = pane.tabs;
@@ -361,7 +396,7 @@ export function workspaceReducer(layout: Layout, action: LayoutAction): Layout {
         tabs = [...tabs];
         tabs.splice(tabs.indexOf(pane.active) + 1, 0, action.tabId);
       }
-      const nextRoot = replaceNode(root, pane.id, { ...pane, tabs, active: action.tabId });
+      const nextRoot = replaceNode(tree, pane.id, { ...pane, tabs, active: action.tabId });
       return { ...layout, root: nextRoot, focused: pane.id, targets };
     }
     case "select": {

@@ -4,7 +4,7 @@ import { t } from "../../i18n";
 import type { WorkspaceProviderProps } from "../../workspace/sidebarMenu";
 import { ExecutionPanelContext } from "../../workspace/executionPanelContext";
 import { sessionStatus } from "./debugLabels";
-import { isDebugActive, ProblemDebugContext, useLocalDebug, type LocalDebug, type ProblemDebugLaunch } from "./localDebug";
+import { debugSourceTarget, isDebugActive, ProblemDebugContext, useLocalDebug, type LocalDebug, type ProblemDebugLaunch } from "./localDebug";
 import { isSessionGraph } from "./visualization/graphTarget";
 
 export const problemDebugSidebarId = "debug";
@@ -60,7 +60,7 @@ export function ProblemDebugProvider({ activeTarget, openSidebar, revealTarget, 
     (problemId, pausedSessionId) => {
       // Stepping refreshes the graph in place. An explicit reveal still selects the source.
       if (pausedSessionId !== undefined && isSessionGraph(currentTarget.current, pausedSessionId)) return;
-      revealTarget({ id: "file-editor", params: { document: problemId.slice("file-editor:".length) } });
+      revealTarget(debugSourceTarget(problemId));
     },
   );
   useDebugTerminal(debug.state);

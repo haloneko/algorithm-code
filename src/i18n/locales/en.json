@@ -90,7 +90,7 @@
   "helpGraphTry": "Open the example in a new file, set a breakpoint on the print or std::cout line, and start debugging. When execution pauses, right-click g in the Debug sidebar and choose “Interpret as adjacency matrix”.",
   "helpGraphColor": "Open Graph settings and set Edge fields to Color. The values 1, 3, and 5 now represent three different colors. Zero still means no edge.",
   "helpGraphPointer": "Select u under Variable pointers and vis under Vertex states. Click Continue at each pause to follow the arrow from vertex 0 to 1 and then 2. In vis, 1 marks the current vertex, 2 marks a completed vertex, and 0 keeps the default color.",
-  "helpGraphView": "Drag the graph tab to the edge of the editor to see it alongside your code. The graph updates at each pause and keeps the last snapshot after debugging ends.",
+  "helpGraphView": "The editor splits automatically, with your code on the left and the graph on the right. Other graphs open in the same pane. Drag any tab to rearrange the layout. The graph updates at each pause and keeps the last snapshot after debugging ends.",
   "helpGraphFormats": "Graph representations",
   "helpGraphPreview": "The three formats below describe the same directed graph. The numbers on the edges in this preview represent distances. Drag a vertex or hover over it to see its connections.",
   "helpMatrix": "The entry at row i, column j represents the edge from i to j. Use a square matrix, with 0 for no edge. Nonzero values can represent distances or colors.",
