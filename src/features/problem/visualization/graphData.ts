@@ -1,14 +1,19 @@
 import type { DebugVariable } from "../localDebug";
 import { readVariablePages } from "../variablePages";
 
-export type GraphFormat = "array" | "matrix" | "list" | "edges";
+export type GraphFormat = "grid" | "array" | "matrix" | "list" | "edges";
 export type GraphEdgeMode = "distance" | "color" | "ignore" | "distanceColor" | "colorDistance";
 export type GraphEdge = { from: number; to: number; weight: number; color?: string };
-export type GraphData = { cells?: string[]; nodes: number[]; edges: GraphEdge[]; directed: boolean; weighted: boolean };
+export type GraphData = { grid?: string[][]; cells?: string[]; nodes: number[]; edges: GraphEdge[]; directed: boolean; weighted: boolean };
 
 // A fresh debugger reference doesn't necessarily mean any vertices or edges
 // changed. Keep the canvas's cached paths and color map for unchanged graphs.
 export function sameGraph(a: GraphData, b: GraphData) {
+  if (a.grid || b.grid) {
+    const right = b.grid;
+    return !!a.grid && !!right && a.grid.length === right.length && a.grid.every((row, i) =>
+      row.length === right[i].length && row.every((cell, j) => cell === right[i][j]));
+  }
   if (a.cells || b.cells) {
     const right = b.cells;
     return !!a.cells && !!right && a.cells.length === right.length && a.cells.every((cell, i) => cell === right[i]);
@@ -107,6 +112,24 @@ export async function loadGraph(
   const combined = mode === "distanceColor" || mode === "colorDistance";
   if (format === "matrix" && combined) throw new GraphDataError("invalid");
   const rows = await children(variable);
+  if (format === "grid") {
+    const grid: string[][] = [];
+    for (const row of rows) {
+      signal.throwIfAborted();
+      if (row.type === "str" && row.reference == null) {
+        // The Python driver returns repr(). Never split an escape or a truncated preview into fake cells.
+        if (row.value.endsWith("…")) throw new GraphDataError("truncated");
+        if (!/^(['"])[^\\]*\1$/u.test(row.value)) throw new GraphDataError("invalid");
+        grid.push(Array.from(row.value.slice(1, -1)));
+      } else {
+        const items = await children(row, true);
+        const pair = items[0]?.name === "first";
+        grid.push(arrayCells(pair ? items.map((item, i) => ({ ...item, name: `[${i}]` })) : items));
+      }
+      onProgress?.(grid.length, rows.length);
+    }
+    return { grid, nodes: [], edges: [], directed: false, weighted: false };
+  }
   if (format === "array") {
     return { cells: arrayCells(rows), nodes: rows.map((_, i) => i), edges: [], directed: false, weighted: false };
   }

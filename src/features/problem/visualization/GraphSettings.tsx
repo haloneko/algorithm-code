@@ -36,6 +36,8 @@ interface GraphSettingsProps {
   lists: readonly StateVariable[];
   states?: VertexStates;
   stateColors: ReadonlyMap<number, string>;
+  grid?: string[][];
+  pathError?: MessageKey;
   stateError?: MessageKey;
   resolveScope?: ResolveScope;
   globalsFailed?: boolean;
@@ -63,20 +65,27 @@ function RangeSelect({ label, value, available, change }: {
     ]} />;
 }
 
-function ArraySettings({ options, onChange, available, variables, lists, resolveScope }: Pick<GraphSettingsProps,
-  "options" | "onChange" | "available" | "variables" | "lists" | "resolveScope">) {
+function SequenceSettings({ options, onChange, available, variables, lists, resolveScope, format, pathError }: Pick<GraphSettingsProps,
+  "options" | "onChange" | "available" | "variables" | "lists" | "resolveScope" | "format" | "pathError">) {
   const array = options.array;
   const patch = (fields: Partial<ArrayOptions>) => onChange({ ...options, array: { ...array, ...fields } });
 
-  function binding(field: "left" | "right" | "auxiliary" | "length", label: string) {
-    const selected = array[field];
-    const choices = field === "auxiliary" ? lists : variables;
+  const grid = options.grid;
+  const updateGrid = (fields: Partial<typeof grid>) => onChange({ ...options, grid: { ...grid, ...fields } });
+
+  function binding(field: "left" | "right" | "auxiliary" | "length" | "row" | "column" | "path", label: string) {
+    const selected = field === "row" || field === "column" || field === "path" ? grid[field] : array[field];
+    const choices = field === "auxiliary" || field === "path" ? lists : variables;
+    const change = (value: typeof selected) => {
+      if (field === "row" || field === "column" || field === "path") updateGrid({ [field]: value });
+      else patch({ [field]: value, ...(field === "auxiliary" && value?.key !== selected?.key ? { length: undefined } : {}) });
+    };
     const current = selected && boundVariable<PointerVariable | StateVariable>(selected, choices, resolveScope);
     return <>
       <div className="graph-settings__row">
         <span>{label}</span>
         {selected && <RangeSelect label={t("debugArrayRange", { name: label })} value={selected.range}
-          available={available} change={range => patch({ [field]: { ...selected, range } })} />}
+          available={available} change={range => change({ ...selected, range })} />}
       </div>
       <Select value={selected?.key ?? ""} aria-label={label} disabled={!available}
         triggerLabel={selected ? bindingName(selected) + (current ? "vertex" in current ? " = " + current.vertex : ""
@@ -86,11 +95,29 @@ function ArraySettings({ options, onChange, available, variables, lists, resolve
         }))]}
         onValueChange={key => {
           const choice = choices.find(v => v.key === key);
-          patch({ [field]: choice && ("vertex" in choice ? indexBinding(choice, resolveScope) : stateBinding(choice)),
-            ...(field === "auxiliary" ? { length: undefined } : {}) });
+          change(choice && ("vertex" in choice ? indexBinding(choice, resolveScope) : stateBinding(choice)));
         }} />
     </>;
   }
+  if (format === "grid") return <>
+    <div className="graph-settings__group">
+      <label className="graph-settings__row">{t("debugGridHeat")}
+        <Switch checked={grid.heat} onChange={e => updateGrid({ heat: e.target.checked })} />
+      </label>
+      <label className="graph-settings__row">{t("debugGridChanges")}
+        <Switch checked={grid.changes} onChange={e => updateGrid({ changes: e.target.checked })} />
+      </label>
+    </div>
+    <div className="graph-settings__group">
+      <strong>{t("debugGridCursor")}</strong>
+      {binding("row", t("debugGridRow"))}
+      {binding("column", t("debugGridColumn"))}
+    </div>
+    <div className="graph-settings__group">
+      {binding("path", t("debugGridPath"))}
+      {pathError && <p role="status">{t(pathError)}</p>}
+    </div>
+  </>;
   return <>
     <div className="graph-settings__group">
       <strong>{t("debugArrayWindow")}</strong>
@@ -115,10 +142,15 @@ function ArraySettings({ options, onChange, available, variables, lists, resolve
   </>;
 }
 
-export function GraphSettings({ id, format, options, available, nodes, colors, variables, lists, states, stateColors, stateError, globalsFailed, resolveScope,
+export function GraphSettings({ id, format, grid, pathError, options, available, nodes, colors, variables, lists, states, stateColors, stateError, globalsFailed, resolveScope,
   onChange, onClose }: GraphSettingsProps) {
   const mode = options.modes[format] ?? "distance";
-  const { pointers, spacing, stateList } = options;
+  const { pointers, spacing } = options;
+  const isGrid = format === "grid";
+  const stateList = isGrid ? options.grid.vis : options.stateList;
+  const stateCount = grid ? grid.reduce((n, row) => n + row.length, 0) : nodes.length;
+  const setStateList = (value: typeof stateList) => onChange(isGrid
+    ? { ...options, grid: { ...options.grid, vis: value } } : { ...options, stateList: value });
   const used = new Set(pointers.flatMap((pointer) => [pointer.key, boundVariable(pointer, variables, resolveScope)?.key]));
   const choices = variables.filter((variable) => !used.has(variable.key));
   const stateName = stateList && bindingName(stateList);
@@ -152,7 +184,7 @@ export function GraphSettings({ id, format, options, available, nodes, colors, v
             <RangeSelect label={t("debugGraphBinding")} value={options.graphRange} available={available}
               change={(graphRange) => onChange({ ...options, graphRange })} />
           </div>
-          {format !== "array" && <>
+          {format !== "array" && !isGrid && <>
             <div className="graph-settings__row">
               <strong>{t("debugGraphFields")}</strong>
               <code>{fieldExample(format, mode)}</code>
@@ -169,9 +201,9 @@ export function GraphSettings({ id, format, options, available, nodes, colors, v
               value={Math.round(spacing * 100)} onChange={(event) => onChange({ ...options, spacing: event.target.valueAsNumber / 100 })} />
           </>}
         </div>
-        {format === "array" && <ArraySettings options={options} onChange={onChange} available={available}
+        {(format === "array" || isGrid) && <SequenceSettings format={format} pathError={pathError} options={options} onChange={onChange} available={available}
           variables={variables} lists={lists} resolveScope={resolveScope} />}
-        <div className="graph-settings__group">
+        {!isGrid && <div className="graph-settings__group">
           <div className="graph-settings__row">
             <strong>{t("debugGraphPointers")}</strong>
             <span>{pointers.length} / {pointerColors.length}</span>
@@ -188,7 +220,7 @@ export function GraphSettings({ id, format, options, available, nodes, colors, v
             const vertex = boundVariable(pointer, variables, resolveScope)?.vertex;
             const missing = vertex === undefined || !nodes.includes(vertex);
             const value = vertex === undefined ? t("debugGraphUnavailable") :
-              missing ? t(format === "array" ? "debugArrayOutside" : "debugGraphUnknownVertex", { id: vertex }) : `→ ${vertex}`;
+              missing ? t(format === "array" || isGrid ? "debugArrayOutside" : "debugGraphUnknownVertex", { id: vertex }) : `→ ${vertex}`;
             const remove = t("debugGraphRemovePointer", { name });
             return (
               <div key={key} className="graph-pointer">
@@ -207,14 +239,14 @@ export function GraphSettings({ id, format, options, available, nodes, colors, v
               </div>
             );
           })}
-        </div>
+        </div>}
         <div className="graph-settings__group">
           <div className="graph-settings__row">
-            <strong>{t(format === "array" ? "debugArrayStates" : "debugGraphStates")}</strong>
-            {stateList && <RangeSelect label={t("debugGraphStateBinding")} value={stateList.range} available={available}
-              change={(range) => onChange({ ...options, stateList: { ...stateList, range } })} />}
+            <strong>{t(format === "array" || isGrid ? "debugArrayStates" : "debugGraphStates")}</strong>
+            {stateList && <RangeSelect label={t(isGrid ? "debugGridStateScope" : "debugGraphStateBinding")} value={stateList.range} available={available}
+              change={(range) => setStateList({ ...stateList, range })} />}
           </div>
-          <Select aria-label={t(format === "array" ? "debugArrayStates" : "debugGraphStates")} value={stateList?.key ?? ""}
+          <Select aria-label={t(format === "array" || isGrid ? "debugArrayStates" : "debugGraphStates")} value={stateList?.key ?? ""}
             disabled={!available || (!stateList && !lists.length)}
             triggerLabel={stateName ?? t("debugGraphChooseStates")}
             options={[{ value: "", label: t("debugGraphNoStates") }, ...stateChoices.map((list) => ({
@@ -222,7 +254,7 @@ export function GraphSettings({ id, format, options, available, nodes, colors, v
             }))]}
             onValueChange={(key) => {
               const list = lists.find((item) => item.key === key);
-              onChange({ ...options, stateList: list && stateBinding(list) });
+              setStateList(list && stateBinding(list));
             }} />
           {stateList && <label className="graph-settings__row graph-state-values">
             {t("debugGraphShowStateValues")}
@@ -240,8 +272,8 @@ export function GraphSettings({ id, format, options, available, nodes, colors, v
             })}
           </div>}
           {stateError && <p role="status">{t(stateError)}</p>}
-          {states && states.values.size < nodes.length &&
-            <p role="status">{t(format === "array" ? "debugArrayMissingStates" : "debugGraphMissingStates", { count: nodes.length - states.values.size })}</p>}
+          {states && states.values.size < stateCount &&
+            <p role="status">{t(format === "array" || isGrid ? "debugArrayMissingStates" : "debugGraphMissingStates", { count: stateCount - states.values.size })}</p>}
           {globalsFailed && <p role="status">{t("debugGraphGlobalsFailed")}</p>}
         </div>
         {colors.size > 0 && <div className="graph-settings__group">

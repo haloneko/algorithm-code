@@ -1,0 +1,100 @@
+.grid-view {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px;
+  min-block-size: 0;
+  color: var(--text-color);
+  --trail-color: #e88832;
+}
+
+.grid-summary, .grid-scale {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.grid-summary {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--ui-font-size-caption);
+  color: var(--muted-color);
+}
+.grid-summary strong { color: var(--text-color); }
+.grid-summary code { color: var(--workbench-accent); font-family: var(--editor-font-family); }
+.grid-summary .grid-trail-key { color: var(--trail-color); }
+.grid-summary [data-warning], .grid-summary [role="status"] { color: var(--warning-color); }
+.grid-scale { gap: 5px; }
+.grid-scale i {
+  inline-size: 54px;
+  block-size: 7px;
+  border-radius: 3px;
+  background: linear-gradient(to right, transparent, var(--workbench-accent));
+}
+
+.grid-scroll > .scroll-area__viewport { display: flex; }
+.grid-scroll p, .grid-board { margin: auto; }
+.grid-board {
+  flex: none;
+  position: relative;
+  isolation: isolate;
+  font-family: var(--editor-font-family);
+}
+.grid-axis, .grid-cell {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.grid-axis {
+  z-index: 3;
+  font-size: var(--ui-font-size-caption);
+  color: var(--muted-color);
+  background: var(--graph-surface);
+}
+.grid-axis[data-active] { color: var(--workbench-accent); font-weight: 700; }
+.grid-cell {
+  padding-inline: 3px;
+  border-radius: 5px;
+  border: 1px solid var(--control-border);
+  background: color-mix(in srgb, var(--text-color) 5%, var(--graph-surface));
+}
+.grid-cell > * {
+  position: relative;
+  z-index: 2;
+  max-inline-size: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.grid-cell[data-axis] { border-color: var(--workbench-accent); }
+.grid-cell:hover { outline: 1px solid var(--text-color); }
+.grid-cell[data-current] { outline: 3px solid var(--workbench-accent); outline-offset: -2px; }
+.grid-cell[data-changed]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  border: 5px solid transparent;
+  border-top-color: var(--warning-color);
+  border-right-color: var(--warning-color);
+}
+.grid-trail {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+.grid-trail polyline {
+  fill: none;
+  stroke: var(--trail-color);
+  stroke-width: .11;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  opacity: .72;
+}
+.grid-trail circle { fill: var(--trail-color); }
+@media (prefers-reduced-motion: no-preference) {
+  .grid-cell { transition: background-color 150ms, border-color 150ms; }
+}

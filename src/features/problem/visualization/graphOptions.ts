@@ -25,7 +25,17 @@ export interface ArrayOptions {
   indices: boolean;
 }
 
+export interface GridOptions {
+  row?: VariableBinding;
+  column?: VariableBinding;
+  path?: VariableBinding;
+  vis?: VariableBinding;
+  heat: boolean;
+  changes: boolean;
+}
+
 export interface GraphOptions {
+  grid: GridOptions;
   array: ArrayOptions;
   graphRange: BindingRange;
   modes: Partial<Record<GraphFormat, GraphEdgeMode>>;
@@ -38,6 +48,7 @@ export interface GraphOptions {
 }
 
 export const defaultGraphOptions: GraphOptions = {
+  grid: { heat: false, changes: true },
   array: { exclusive: false, structure: "stack", indices: true },
   graphRange: "fixed", modes: {}, spacing: 1, colors: new Map(), pointers: [],
   showStateValues: false, stateColors: new Map(),
