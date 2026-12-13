@@ -29,7 +29,7 @@ function messageFor({ code, message }: LspDiagnostic, name: string) {
   return message;
 }
 
-export function pythonDiagnostics(doc: Text, items: LspDiagnostic[], builtins?: ReadonlySet<string>): Diagnostic[] {
+export function pythonDiagnostics(doc: Text, items: LspDiagnostic[], builtins?: ReadonlySet<string>, localized = false): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   for (const item of items) {
     const { from, to } = visibleRange(doc, item.range);
@@ -40,7 +40,7 @@ export function pythonDiagnostics(doc: Text, items: LspDiagnostic[], builtins?: 
     const warning = item.severity === 2 && ["F631", "F632", "F634"].includes(item.code);
     diagnostics.push({
       from, to, severity: warning ? "warning" : "error",
-      message: messageFor(item, name),
+      message: localized ? messageFor(item, name) : item.message,
       source: item.code === "invalid-syntax" ? item.source : `${item.source} · ${item.code}`,
     });
     if (diagnostics.length >= 64) break;

@@ -6,11 +6,11 @@ import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { t } from "../../i18n";
+import { locale, t } from "../../i18n";
 import { useClipboardMenu } from "../../shared/ClipboardMenu";
 import { editorKeymap, shortcutFor } from "../../shared/commands";
 import { useSettings } from "../../shared/settings";
-import { codeDiagnostics, setCoreEnvironment } from "../../shared/editor/diagnostics";
+import { codeDiagnostics, setDiagnosticOptions } from "../../shared/editor/diagnostics";
 import { codeLanguageExtensions, codeAutocomplete } from "../../shared/editor/languageSupport";
 import { useFileSession } from "../../shared/fileSession";
 import { codeEditorBreakpointGutter, breakpointLines, debugLine, showDebugLine } from "../../shared/ui/codeEditorDebug";
@@ -69,6 +69,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   const [readOnly] = useState(() => new Compartment());
   const [breakpointGutter] = useState(() => new Compartment());
   const { settings } = useSettings();
+  const diagnosticLocale = settings?.editorDiagnosticLanguage === "localized" ? locale : undefined;
   const breakpointKey = shortcutFor("editor.toggleBreakpoint", settings?.keybindings);
   const breakpointHint = t("problemDebugToggleBreakpoint");
 
@@ -108,8 +109,8 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   }, [files.revision, files.language, readOnly, breakpointGutter]);
 
   useLayoutEffect(() => {
-    if (files.language) view?.dispatch({ effects: setCoreEnvironment.of(environment) });
-  }, [view, files.language, environment]);
+    if (files.language) view?.dispatch({ effects: setDiagnosticOptions.of({ environment, locale: diagnosticLocale }) });
+  }, [view, files.language, environment, diagnosticLocale]);
 
   useLayoutEffect(() => {
     view?.dispatch({ effects: breakpointGutter.reconfigure(codeEditorBreakpointGutter(breakpointHint, breakpointKey)) });

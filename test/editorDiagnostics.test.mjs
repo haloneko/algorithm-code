@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { EditorState } from "@codemirror/state";
 import { loadModules } from "./loadModules.mjs";
 
-const [{ codeDiagnostics, cppLintSource, pythonLintSource, setCoreEnvironment }, { pythonDiagnostics },
+const [{ codeDiagnostics, cppLintSource, pythonLintSource, setDiagnosticOptions }, { pythonDiagnostics },
   { codeLanguageExtensions }, { pythonBuiltins }, { changeLocale }] = await loadModules(
   "/src/shared/editor/diagnostics.ts",
   "/src/shared/editor/analysis/python/diagnostics.ts",
@@ -17,7 +17,7 @@ function editor(doc) {
   return { state: EditorState.create({ doc, extensions }) };
 }
 
-function item(line, start, end, code = "F821", message = "") {
+function item(line, start, end, code = "F821", message = "Undefined name `typo`") {
   return {
     code, message, severity: 1, source: "Ruff",
     range: { start: { line, character: start }, end: { line, character: end } },
@@ -42,7 +42,7 @@ test("Python diagnostics use UTF-16 offsets and the current editor language", (t
   const line = 'print("😀", 错误名)';
   const { doc } = editor("# 中文\n" + line).state;
   const start = line.indexOf("错误名");
-  const [error] = pythonDiagnostics(doc, [item(1, start, start + 3)]);
+  const [error] = pythonDiagnostics(doc, [item(1, start, start + 3)], undefined, true);
   assert.equal(doc.sliceString(error.from, error.to), "错误名");
   assert.equal(error.severity, "error");
   assert.match(error.message, /未定义.*错误名/);
@@ -53,7 +53,7 @@ test("Missing tokens mark visible characters at newlines and EOF", () => {
   const { doc } = editor("if True\n    pass").state;
   const colon = item(0, 7, 7, "invalid-syntax", "Expected `:`, found newline");
   colon.range.end = { line: 1, character: 0 };
-  const [error] = pythonDiagnostics(doc, [colon]);
+  const [error] = pythonDiagnostics(doc, [colon], undefined, true);
   assert.match(error.message, /colon/);
   assert.equal(doc.sliceString(error.from, error.to), "e");
   const eof = editor("x = (\n\n").state.doc;
@@ -70,11 +70,11 @@ test("Core, ACM and ordinary drafts share a check but filter only implicit names
     return [item(0, 0, 5), item(0, 6, 10), item(0, 12, 16)];
   });
   assert.equal((await lint(view)).length, 3);
-  view.state = view.state.update({ effects: setCoreEnvironment.of({ pythonBuiltins, cppPrefix: "" }) }).state;
+  view.state = view.state.update({ effects: setDiagnosticOptions.of({ environment: { pythonBuiltins, cppPrefix: "" } }) }).state;
   const diagnostics = await lint(view);
   assert.equal(diagnostics.length, 1);
   assert.match(diagnostics[0].message, /typo/);
-  view.state = view.state.update({ effects: setCoreEnvironment.of(undefined) }).state;
+  view.state = view.state.update({ effects: setDiagnosticOptions.of({}) }).state;
   assert.equal((await lint(view)).length, 3);
   assert.deepEqual(calls, ["deque(List, typo)"]);
 });
@@ -130,7 +130,7 @@ test("C++ uses unsaved text and maps core headers back to the original line", as
   }, "cpp_diagnostics");
   const first = await lint(view);
   const cppPrefix = "#include <vector>\nusing namespace std;\n";
-  view.state = view.state.update({ effects: setCoreEnvironment.of({ pythonBuiltins, cppPrefix }) }).state;
+  view.state = view.state.update({ effects: setDiagnosticOptions.of({ environment: { pythonBuiltins, cppPrefix } }) }).state;
   const second = await lint(view);
   assert.deepEqual(calls, [text, cppPrefix + text]);
   assert.deepEqual(first, second);
@@ -140,6 +140,7 @@ test("C++ uses unsaved text and maps core headers back to the original line", as
 
 test("C++ compiler suggestions and severity survive localization", async (t) => {
   const view = { state: EditorState.create({ doc: "return totla;", extensions: codeDiagnostics("cpp") }) };
+  view.state = view.state.update({ effects: setDiagnosticOptions.of({ locale: "en" }) }).state;
   bridge(t, () => [
     { ...item(0, 7, 12, "", "'totla' was not declared in this scope; did you mean 'total'?"), source: "g++" },
     { ...item(0, 0, 6, "", "Warning"), source: "g++", severity: 2 },
@@ -149,6 +150,32 @@ test("C++ compiler suggestions and severity survive localization", async (t) => 
   assert.equal(error.source, "g++");
   assert.equal(warning.severity, "warning");
 });
+
+for (const [language, source, raw, translated] of [
+  ["python", "typo", "Undefined name `typo`", "未定义名称「typo」。"],
+  ["cpp", "typo;", "Use of undeclared identifier 'typo'", "未声明标识符「typo」。"],
+]) {
+  test(`${language} switches diagnostic language without rechecking the document`, async (t) => {
+    changeLocale("zh-CN");
+    t.after(() => changeLocale("en"));
+    const view = { state: EditorState.create({ doc: source, extensions: codeDiagnostics(language) }) };
+    const lint = language === "python" ? pythonLintSource() : cppLintSource();
+    let calls = 0;
+    bridge(t, () => {
+      calls++;
+      return [item(0, 0, 4, language === "python" ? "F821" : "undeclared_var_use", raw),
+        item(0, 0, 4, "unknown", "Untranslated diagnostic")];
+    }, language + "_diagnostics");
+    const original = await lint(view);
+    assert.equal(original[0].message, raw);
+    view.state = view.state.update({ effects: setDiagnosticOptions.of({ locale: "zh-CN" }) }).state;
+    const localized = await lint(view);
+    assert.deepEqual(localized, [{ ...original[0], message: translated }, original[1]]);
+    view.state = view.state.update({ effects: setDiagnosticOptions.of({}) }).state;
+    assert.deepEqual(await lint(view), original);
+    assert.equal(calls, 1);
+  });
+}
 
 test("C++ still marks syntax errors without native tools", async () => {
   const view = { state: EditorState.create({

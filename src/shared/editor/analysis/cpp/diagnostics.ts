@@ -15,13 +15,14 @@ function messageFor(message: string) {
   return message;
 }
 
-export async function checkCpp(doc: Text, prefix: string): Promise<Diagnostic[] | null> {
+export async function checkCpp(doc: Text, prefix: string): Promise<LspDiagnostic[] | null> {
   if (!isTauri() || doc.length > 256 * 1024) return null;
   const text = doc.toString();
   if (!text.trim()) return [];
-  const items = await invoke<LspDiagnostic[] | null>("cpp_diagnostics", { source: prefix + text }).catch(() => null);
-  if (!items) return null;
+  return invoke<LspDiagnostic[] | null>("cpp_diagnostics", { source: prefix + text }).catch(() => null);
+}
 
+export function cppDiagnostics(doc: Text, items: LspDiagnostic[], prefix: string, localized: boolean): Diagnostic[] {
   const skip = prefix.split("\n").length - 1;
   const diagnostics: Diagnostic[] = [];
   for (const item of items) {
@@ -33,7 +34,7 @@ export async function checkCpp(doc: Text, prefix: string): Promise<Diagnostic[] 
     });
     diagnostics.push({
       ...range, severity: item.severity === 1 ? "error" : "warning",
-      message: messageFor(item.message), source: item.source || "clangd",
+      message: localized ? messageFor(item.message) : item.message, source: item.source || "clangd",
     });
   }
   return diagnostics;

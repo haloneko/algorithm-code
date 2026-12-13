@@ -1,24 +1,30 @@
 import { linter, type Diagnostic } from "@codemirror/lint";
 import { EditorState, StateEffect, StateField, type Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { t } from "../../i18n";
+import { fallbackLocale, t, type Locale } from "../../i18n";
 import type { CodeLanguage } from "../codeLanguages";
-import { checkCpp } from "./analysis/cpp/diagnostics";
+import { checkCpp, cppDiagnostics } from "./analysis/cpp/diagnostics";
 import { checkPython, pythonDiagnostics } from "./analysis/python/diagnostics";
 import { syntaxDiagnostics } from "./languageSupport";
 
-type Environment = { pythonBuiltins: ReadonlySet<string>; cppPrefix: string } | undefined;
-export const setCoreEnvironment = StateEffect.define<Environment>();
-const coreEnvironment = StateField.define<Environment>({
-  create: () => undefined,
+interface DiagnosticOptions {
+  environment?: { pythonBuiltins: ReadonlySet<string>; cppPrefix: string };
+  locale?: Locale;
+}
+
+export const setDiagnosticOptions = StateEffect.define<DiagnosticOptions>();
+const diagnosticOptions = StateField.define<DiagnosticOptions>({
+  create: () => ({}),
   update(value, transaction) {
-    for (const effect of transaction.effects) if (effect.is(setCoreEnvironment)) return effect.value;
+    for (const effect of transaction.effects) if (effect.is(setDiagnosticOptions)) return effect.value;
     return value;
   },
 });
 
 function localSyntax(view: EditorView): Diagnostic[] {
-  return syntaxDiagnostics(view.state, t("problemEditorSyntaxError")).map((item) => ({ ...item, severity: "error" }));
+  const language = view.state.field(diagnosticOptions).locale ?? fallbackLocale;
+  return syntaxDiagnostics(view.state, t("problemEditorSyntaxError", undefined, language))
+    .map((item) => ({ ...item, severity: "error" }));
 }
 
 export function pythonLintSource() {
@@ -33,7 +39,8 @@ export function pythonLintSource() {
     const items = await last.result;
     if (view.state.doc !== doc) return [];
     if (items === null) return localSyntax(view);
-    return pythonDiagnostics(doc, items, view.state.field(coreEnvironment)?.pythonBuiltins);
+    const { environment, locale } = view.state.field(diagnosticOptions);
+    return pythonDiagnostics(doc, items, environment?.pythonBuiltins, !!locale);
   };
 }
 
@@ -43,11 +50,13 @@ export function cppLintSource() {
     const { doc } = view.state;
     if (last) await last.result;
     while (view.state.doc === doc) {
-      const prefix = view.state.field(coreEnvironment)?.cppPrefix ?? "";
+      const prefix = view.state.field(diagnosticOptions).environment?.cppPrefix ?? "";
       if (last?.doc !== doc || last.prefix !== prefix) last = { doc, prefix, result: checkCpp(doc, prefix) };
       const items = await last.result;
       if (view.state.doc !== doc) return [];
-      if ((view.state.field(coreEnvironment)?.cppPrefix ?? "") === prefix) return items ?? localSyntax(view);
+      const { environment, locale } = view.state.field(diagnosticOptions);
+      if ((environment?.cppPrefix ?? "") !== prefix) continue;
+      return items === null ? localSyntax(view) : cppDiagnostics(doc, items, prefix, !!locale);
     }
     return [];
   };
@@ -58,8 +67,8 @@ export function codeDiagnostics(language?: CodeLanguage) {
     "Diagnostics": t("editorDiagnostics"), "No diagnostics": t("editorNoDiagnostics"), "close": t("close"),
   });
   if (!language) return [];
-  return [phrases, coreEnvironment, linter(language === "python" ? pythonLintSource() : cppLintSource(), {
+  return [phrases, diagnosticOptions, linter(language === "python" ? pythonLintSource() : cppLintSource(), {
     delay: language === "python" ? 350 : 550,
-    needsRefresh: ({ startState, state }) => startState.field(coreEnvironment) !== state.field(coreEnvironment),
+    needsRefresh: ({ startState, state }) => startState.field(diagnosticOptions) !== state.field(diagnosticOptions),
   })];
 }
