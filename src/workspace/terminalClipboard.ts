@@ -13,15 +13,17 @@ export function terminalClipboardTarget(origin: EventTarget | null, viewport: HT
   const end = field?.selectionEnd ?? start;
   const selected = origin === field ? value.slice(start, end) : "";
   const text = selected || output;
-  const canEdit = () => field?.isConnected && document.activeElement === field && field.value === value &&
+  const editable = field && !field.readOnly;
+  // A step can make the same field read-only while a clipboard request is pending.
+  const canEdit = () => field?.isConnected && !field.readOnly && document.activeElement === field && field.value === value &&
     field.selectionStart === start && field.selectionEnd === end;
   return {
     focus: () => (field ?? viewport).focus({ preventScroll: true }),
     copy: text ? () => text : undefined,
-    removeSelection: selected ? () => {
+    removeSelection: editable && selected ? () => {
       if (canEdit()) field?.setRangeText("", start, end, "end");
     } : undefined,
-    paste: field ? (text) => {
+    paste: editable ? (text) => {
       if (text && canEdit()) paste(text);
     } : undefined,
   };

@@ -1,27 +1,33 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { locale, t, type MessageKey } from "../../../i18n";
 import { Icon } from "../../../shared/Icon";
 import { RetryButton } from "../../../shared/ui/RetryButton";
 import { Select } from "../../../shared/ui/Select";
 import type { WorkspaceViewProps } from "../../../workspace/views";
-import { canLoadDebugVariables, debugVariableScope, isDebugActive, ProblemDebugContext,
+import { debugVariableScope, readVariableScopes, type BindingRange, type ResolveScope } from "../debugScopes";
+import { canLoadDebugVariables, isDebugActive, ProblemDebugContext,
   type DebugVariable, type LocalDebug } from "../localDebug";
+import { useDelayedBusy } from "../useDelayedBusy";
+import { readVariablePages } from "../variablePages";
 import { GraphCanvas } from "./GraphCanvas";
-import { GraphDataError, loadGraph, type GraphData, type GraphFormat } from "./graphData";
+import { GraphDataError, loadGraph, sameGraph, type GraphData, type GraphEdgeMode, type GraphFormat } from "./graphData";
+import { activePointers, bindingName, boundVariable, defaultGraphOptions, graphColors, graphVariables, statePalette, vertexStates,
+  type GraphOptions, type PointerVariable, type StateVariable, type VertexStates } from "./graphOptions";
+import { GraphSettings } from "./GraphSettings";
 import { graphFormats, graphWorkspaceTarget, isSessionGraph, type GraphTarget } from "./graphTarget";
 import "./variable-graph.css";
 
 // References expire on every step. Resolve the selected local, global or nested
 // member again by its path, independently of which tree branches are expanded.
-async function resolveVariable(target: GraphTarget, variables: readonly DebugVariable[] | undefined,
-  globalsReference: number | undefined, loadChildren: LocalDebug["loadVariableChildren"], signal: AbortSignal) {
-  let items = target.global ? (globalsReference == null ? undefined : await loadChildren(globalsReference)) : variables;
+async function resolveVariable(target: GraphTarget, range: BindingRange, variables: readonly DebugVariable[],
+  loadChildren: LocalDebug["loadVariableChildren"], signal: AbortSignal) {
+  let items = variables;
   for (const [index, { name, occurrence }] of target.path.entries()) {
     signal.throwIfAborted();
-    const row = items?.filter((item) => item.name === name)[occurrence];
+    const row = items.filter((item) => item.name === name)[index === 0 && range !== "fixed" ? 0 : occurrence];
     if (!row || index === target.path.length - 1) return row;
     if (row.reference == null) return;
-    items = await loadChildren(row.reference);
+    items = await readVariablePages(await loadChildren(row.reference), loadChildren, signal);
   }
 }
 
@@ -29,31 +35,105 @@ interface Result {
   revision: number;
   target: GraphTarget;
   format: GraphFormat;
+  mode: GraphEdgeMode;
+  graphRange: BindingRange;
+  graphGlobal?: boolean;
+  resolveScope?: ResolveScope;
+  bindingsKey?: string;
   data?: GraphData;
+  graphReference?: number;
+  values?: PointerVariable[];
+  lists?: StateVariable[];
+  stateKey?: string;
+  states?: VertexStates;
+  stateError?: MessageKey;
+  globalsRead?: boolean;
+  globalsFailed?: boolean;
   error?: MessageKey;
 }
 
-function useGraph(target: GraphTarget, format: GraphFormat, debug?: LocalDebug) {
-  const { variableRevision: revision, variables, globalsReference, loadVariableChildren: loadChildren } = debug ?? {};
+async function readStates(list: StateVariable | undefined, nodes: readonly number[],
+  load: LocalDebug["loadVariableChildren"], signal: AbortSignal): Promise<Pick<Result, "states" | "stateError">> {
+  if (!list) return { stateError: "debugGraphUnavailable" };
+  try {
+    // IDs are sorted. Stop after the last vertex even if vis is preallocated.
+    const neededRows = nodes[nodes.length - 1] + 1;
+    const rows = list.reference == null ? [] :
+      await readVariablePages(await load(list.reference), load, signal, { neededRows });
+    const states = vertexStates(nodes, rows);
+    return states ? { states } : { stateError: "debugGraphInvalidStates" };
+  } catch {
+    return { stateError: "problemDebugVariableLoadFailed" };
+  }
+}
+
+// Publish the graph and its arrows together. While rows are loading, the canvas
+// keeps the previous complete stop, including the starting positions of the arrows.
+function useGraph(target: GraphTarget, targetScope: string, format: GraphFormat, mode: GraphEdgeMode,
+  debug: LocalDebug | undefined, showSettings: boolean, { graphRange, stateList, pointers }: GraphOptions) {
+  // Reading a page toggles the debugger's busy flag. Only a new revision
+  // (a step or frame selection) changes the variable snapshot.
+  const getPause = useEffectEvent(() => debug);
+  const revision = debug?.variableRevision;
+  const globalScope = debug && debugVariableScope(debug, true);
+  const stateKey = stateList && JSON.stringify([stateList.key, stateList.range]);
+  const bindings = useMemo(() => stateList ? [...pointers, stateList] : pointers, [pointers, stateList]);
+  const bindingsKey = JSON.stringify(bindings.map(({ key, range }) => [key, range]));
   const [result, setResult] = useState<Result>();
-  const current = result?.target === target && result.format === format ? result : undefined;
-  const pending = revision !== undefined && current?.revision !== revision;
+  const [progress, setProgress] = useState<{ completed: number; total: number }>();
+  const controller = useRef<AbortController>(undefined);
+  const current = result?.target === target ? result : undefined;
+  const previous = current?.data;
+  const cached = current && current.revision === revision && current.format === format && current.mode === mode &&
+    current.graphRange === graphRange ? current : undefined;
+  const pending = revision !== undefined && (!cached ||
+    !!(cached.data && (cached.bindingsKey !== bindingsKey || (showSettings && !cached.globalsRead))));
   useEffect(() => {
-    if (!pending || revision === undefined || !loadChildren) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const request = { target, format, revision };
+    const pause = getPause();
+    if (!pending || revision === undefined || !pause) return;
+    const { loadVariableChildren: loadChildren } = pause;
+    const requestController = new AbortController();
+    controller.current = requestController;
+    const { signal } = requestController;
+    const request = { target, format, mode, revision, graphRange };
+    setProgress(undefined);
+    let lastReport = -Infinity;
+    function report(completed: number, total: number) {
+      const now = performance.now();
+      if (signal.aborted || now - lastReport < 120) return;
+      lastReport = now;
+      setProgress({ completed, total });
+    }
     queueMicrotask(async () => {
       if (signal.aborted) return;
       try {
-        const variable = await resolveVariable(target, variables, globalsReference, loadChildren, signal);
-        if (signal.aborted) return;
-        if (!variable) {
-          setResult({ ...request, error: "debugGraphMissing" });
-          return;
+        const primary = { range: graphRange, scope: targetScope, rawName: target.path[0].name };
+        const { sources, primaryScope, resolveScope, globalsFailed } =
+          await readVariableScopes(pause, primary, bindings, signal, showSettings);
+        let data = cached?.data;
+        let graphReference = cached?.graphReference;
+        if (!data) {
+          const variable = await resolveVariable(target, graphRange, sources.get(primaryScope)?.rows ?? [], loadChildren, signal);
+          if (signal.aborted) return;
+          if (!variable) {
+            setResult({ ...request, error: "debugGraphMissing" });
+            return;
+          }
+          graphReference = variable.reference;
+          data = await loadGraph(variable, format, loadChildren, signal, mode, report);
+          if (previous && sameGraph(previous, data)) data = previous;
         }
-        const data = await loadGraph(variable, format, loadChildren, signal);
-        if (!signal.aborted) setResult({ ...request, data });
+        if (signal.aborted) return;
+        const choices = Array.from(sources, ([key, { rows, frame }]) =>
+          graphVariables(rows, key, key === globalScope, graphReference, frame));
+        const values = choices.flatMap((source) => source.pointers);
+        const lists = choices.flatMap((source) => source.lists);
+        // A pointer change at the same stop doesn't require paging through vis again.
+        const marks = cached?.states && cached.stateKey === stateKey ? { states: cached.states }
+          : stateList ? await readStates(boundVariable(stateList, lists, resolveScope), data.nodes, loadChildren, signal) : {};
+        if (!signal.aborted) setResult({ ...request, data, graphReference, values, lists, stateKey, ...marks,
+          graphGlobal: primaryScope === globalScope, resolveScope, bindingsKey,
+          globalsRead: showSettings || (globalScope !== undefined && sources.has(globalScope)), globalsFailed });
       } catch (error) {
         if (signal.aborted) return;
         const code = error instanceof GraphDataError ? error.code : "failed";
@@ -62,9 +142,19 @@ function useGraph(target: GraphTarget, format: GraphFormat, debug?: LocalDebug) 
         setResult({ ...request, error: message });
       }
     });
-    return () => controller.abort();
-  }, [target, format, revision, variables, globalsReference, pending, loadChildren]);
-  return { data: current?.data, pending, error: current?.error, retry: () => setResult(undefined) };
+    return () => requestController.abort();
+  }, [target, targetScope, format, mode, revision, pending, cached, previous, globalScope, graphRange, showSettings,
+    stateList, stateKey, bindings, bindingsKey]);
+
+  function cancel() {
+    if (!pending || revision === undefined) return;
+    controller.current?.abort();
+    setResult({ target, format, mode, revision, graphRange, error: "debugGraphCancelled" });
+  }
+  return { ...current, states: current?.stateKey === stateKey ? current?.states : undefined,
+    stateError: current?.stateKey === stateKey ? current?.stateError : undefined,
+    pending, progress: pending ? progress : undefined,
+    cancel: pending && !cached ? cancel : undefined, retry: () => setResult(undefined) };
 }
 
 export default function VariableGraph(props: WorkspaceViewProps) {
@@ -73,36 +163,78 @@ export default function VariableGraph(props: WorkspaceViewProps) {
   const format = params.format as GraphFormat;
   const state = useContext(ProblemDebugContext)?.state;
   const session = state && isDebugActive(state) && isSessionGraph(props, state.sessionId) ? state : undefined;
-  const sameScope = session && debugVariableScope(session, target.global) === params.scope;
   const waiting = session && !canLoadDebugVariables(session);
-  const available = sameScope && !waiting;
-  const { data, pending, error, retry } = useGraph(target, format, visible && available ? session : undefined);
+  const available = session && !waiting;
+  const debug = visible && available ? session : undefined;
+  const [options, setOptions] = useState(defaultGraphOptions);
+  const [showSettings, setShowSettings] = useState(false);
+  const settingsId = useId();
+  const settingsButton = useRef<HTMLButtonElement>(null);
+  const mode = options.modes[format] ?? "distance";
+  const { stateList } = options;
+  const result = useGraph(target, params.scope, format, mode, debug, showSettings, options);
+  const { data, values, lists, states, resolveScope, globalsFailed, pending, progress, cancel, error, retry } = result;
+  const stateColors = useMemo(() => statePalette(states, options.stateColors), [states, options.stateColors]);
+  const pointers = useMemo(() => options.pointers.length && data && values
+    ? activePointers(options.pointers, values, data.nodes, resolveScope) : undefined, [options.pointers, values, data, resolveScope]);
+  const colors = useMemo(() => graphColors(data, options.colors), [data, options.colors]);
+  const busy = !!waiting || pending;
+  const showBusy = useDelayedBusy(visible && busy);
   const message = !session ? (data ? undefined : "problemDebugFinished")
-    : waiting ? "debugGraphWaiting" : !sameScope ? "debugGraphMissing"
-    : pending ? "problemDebugInspecting" : error;
+    : busy ? showBusy ? (waiting ? "debugGraphWaiting" : "problemDebugInspecting") : undefined
+    : error;
+
+  function closeSettings() {
+    setShowSettings(false);
+    settingsButton.current?.focus();
+  }
 
   return (
-    <section className="variable-graph workbench-page" aria-label={title}>
+    <section className="variable-graph workbench-page" aria-label={title}
+      onKeyDown={(event) => {
+        if (showSettings && event.key === "Escape" && !event.defaultPrevented) {
+          event.stopPropagation();
+          closeSettings();
+        }
+      }}>
       <header>
-        <span>{t(target.global ? "problemDebugVariableGlobals" : "problemDebugVariableLocals")}</span>
+        <span>{t((result.graphGlobal ?? target.global) ? "problemDebugVariableGlobals" : "problemDebugVariableLocals")}</span>
         <Icon name="chevronRight" size={12} />
         <h3 title={title}>{title}</h3>
-        {!session && data && <span role="status">{t("debugGraphSnapshot")}</span>}
+        {!session && data && <span className="graph-snapshot" role="status">{t("debugGraphSnapshot")}</span>}
         <Select<GraphFormat> className="ui-select--quiet" value={format} disabled={!available}
           onValueChange={(value) => open(graphWorkspaceTarget(params.scope, target, value))}
           aria-label={t("debugGraphInterpret")} options={graphFormats.map(({ value, label }) => ({ value, label: t(label) }))} />
+        <button type="button" className="ui-icon-button graph-settings-toggle" ref={settingsButton}
+          title={t("debugGraphSettings")} aria-label={t("debugGraphSettings")} aria-expanded={showSettings}
+          aria-controls={showSettings ? settingsId : undefined} onClick={() => setShowSettings(!showSettings)}>
+          <Icon name="settings" size={15} /><span>{t("debugGraphSettings")}</span>
+        </button>
         {session && <button type="button" className="ui-icon-button" title={t("problemDebugShowSource")}
           aria-label={t("problemDebugShowSource")} onClick={session.reveal}>
           <Icon name="editor" size={14} />
         </button>}
       </header>
-      <div className="variable-graph__body" aria-busy={pending || waiting}>
-        {data && <GraphCanvas key={locale + data.nodes.join(",")} graph={data} />}
-        {message && <div className="variable-graph__message" role="status">
-          <Icon name={pending || waiting ? "pending" : "warning"} size={24} />
-          <p>{t(message)}</p>
-          {message === "problemDebugVariableLoadFailed" && <RetryButton onRetry={retry} />}
-        </div>}
+      <div className="graph-stage">
+        <div className="variable-graph__body" aria-busy={busy}>
+          {data && <GraphCanvas key={locale + data.nodes.join(",")} graph={data}
+            states={states} stateName={stateList && bindingName(stateList)} stateColors={stateColors}
+            showStateValues={options.showStateValues}
+            colors={colors} pointers={pointers} spacing={options.spacing} />}
+          {message && <div className={busy && data ? "graph-refresh" : "variable-graph__message"} role="status">
+            <Icon name={busy ? "pending" : "warning"} size={busy && data ? 14 : 24} />
+            <p>{progress ? t("debugGraphReading", progress) : t(message)}</p>
+            {cancel && <button type="button" className="ui-field graph-cancel" onClick={cancel}>{t("cancel")}</button>}
+            {(message === "problemDebugVariableLoadFailed" || message === "debugGraphCancelled") && <RetryButton onRetry={retry} />}
+            {message === graphFormats.find((item) => item.value === format)?.invalid && !showSettings &&
+              <button type="button" className="ui-field" onClick={() => setShowSettings(true)}>{t("debugGraphSettings")}</button>}
+          </div>}
+        </div>
+        {showSettings && <GraphSettings id={settingsId} options={options} onChange={setOptions}
+          format={format} available={!!available} colors={colors} nodes={data?.nodes ?? []}
+          lists={lists ?? []} states={states} stateColors={stateColors}
+          stateError={result.stateError} resolveScope={resolveScope}
+          variables={values ?? []} globalsFailed={globalsFailed} onClose={closeSettings} />}
       </div>
     </section>
   );

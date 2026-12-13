@@ -418,16 +418,17 @@ export function Workbench() {
     dispatch({ type: "select", tabId: id });
   }
 
-  const changeTarget = useCallback((target: WorkspaceTarget, type: "open" | "updateTarget") => {
+  const changeTarget = useCallback((target: WorkspaceTarget, type: "open" | "updateTarget", previewOf?: WorkspaceTarget) => {
     const view = workspaceViews.get(target.id);
     if (!view) return;
     const id = workspaceTabId(target, view);
     if (type === "open") revealTab(id);
-    rawDispatch({ type, tabId: id, target });
+    rawDispatch({ type, tabId: id, target,
+      previewOf: previewOf && workspaceTabId(previewOf, workspaceViews.get(previewOf.id)) });
   }, []);
 
-  const openTarget = useCallback((target: WorkspaceTarget) => {
-    changeTarget(target, "open");
+  const openTarget = useCallback((target: WorkspaceTarget, previewOf?: WorkspaceTarget) => {
+    changeTarget(target, "open", previewOf);
   }, [changeTarget]);
 
   useEffect(() => onOpenWorkspaceTarget(openTarget), [openTarget]);

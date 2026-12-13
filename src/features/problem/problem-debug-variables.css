@@ -145,7 +145,13 @@
   border-radius: 2px;
   background: var(--debug-variable-changed-background);
   color: var(--debug-variable-changed);
-  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .problem-debug-variable__value,
+  .problem-debug-variable__name:only-child {
+    transition: background-color 140ms ease-out, color 140ms ease-out;
+  }
 }
 
 .problem-debug-variable__status {
@@ -153,6 +159,20 @@
   color: var(--muted-color);
   font-family: var(--ui-font-family);
   white-space: normal;
+}
+
+.problem-debug__variables button.problem-debug-variable__more {
+  min-block-size: 24px;
+  padding: 2px 4px;
+  border-radius: 3px;
+  color: var(--accent-color);
+  font-size: var(--ui-font-size-caption);
+  white-space: normal;
+  text-align: start;
+}
+
+.problem-debug__variables button.problem-debug-variable__more:disabled {
+  cursor: default;
 }
 
 .problem-debug-variable-tooltip,

@@ -4,12 +4,20 @@ import type { WorkspaceTarget } from "./layout";
 // The title bar and file session live outside the workbench.
 const navigation = new EventTarget();
 
-export function openWorkspaceTarget(target: WorkspaceTarget) {
-  navigation.dispatchEvent(new CustomEvent("open", { detail: target }));
+interface OpenRequest {
+  target: WorkspaceTarget;
+  previewOf?: WorkspaceTarget;
 }
 
-export function onOpenWorkspaceTarget(open: (target: WorkspaceTarget) => void) {
-  const handle = (event: Event) => open((event as CustomEvent<WorkspaceTarget>).detail);
+export function openWorkspaceTarget(target: WorkspaceTarget, previewOf?: WorkspaceTarget) {
+  navigation.dispatchEvent(new CustomEvent<OpenRequest>("open", { detail: { target, previewOf } }));
+}
+
+export function onOpenWorkspaceTarget(open: typeof openWorkspaceTarget) {
+  const handle = (event: Event) => {
+    const { target, previewOf } = (event as CustomEvent<OpenRequest>).detail;
+    open(target, previewOf);
+  };
   navigation.addEventListener("open", handle);
   return () => navigation.removeEventListener("open", handle);
 }

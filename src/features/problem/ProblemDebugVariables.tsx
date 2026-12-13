@@ -8,7 +8,10 @@ import { Icon } from "../../shared/Icon";
 import { ScrollArea } from "../../shared/ui/ScrollArea";
 import "../../shared/ui/floating-surface.css";
 import { openWorkspaceTarget } from "../../workspace/navigation";
-import { canLoadDebugVariables, debugVariableScope, type DebugVariable, type LocalDebug } from "./localDebug";
+import { debugVariableScope } from "./debugScopes";
+import { canLoadDebugVariables, debugSourceTarget, type DebugVariable, type LocalDebug } from "./localDebug";
+import { readVariablePages } from "./variablePages";
+import { useDelayedBusy } from "./useDelayedBusy";
 import { isGraphContainer } from "./visualization/graphData";
 import { graphFormats, graphWorkspaceTarget, type GraphTarget } from "./visualization/graphTarget";
 import "./problem-debug-variables.css";
@@ -66,11 +69,61 @@ function variableRows(variables: readonly DebugVariable[], context: VariableCont
   });
 }
 
-function VariableList({ variables, context, grouped }: {
+interface VariableListProps {
   variables: readonly DebugVariable[];
   context: VariableContext;
   grouped?: boolean;
-}) {
+}
+
+interface LoadedPages {
+  first: readonly DebugVariable[];
+  rows: readonly DebugVariable[];
+  revision: number;
+  count: number;
+}
+
+// Re-read the same number of pages after stepping. Keep the old rows in place
+// until the replacement is ready so expanded descendants and scroll stay put.
+function PagedVariableList({ variables, context, grouped }: VariableListProps) {
+  const { canInspect, loadChildren, valueRevision } = context;
+  const [count, setCount] = useState(1);
+  const [loaded, setLoaded] = useState<LoadedPages>();
+  const [error, setError] = useState<readonly DebugVariable[]>();
+  const failed = error === variables;
+  const current = loaded?.first === variables ? loaded : undefined;
+  const more = variables.at(-1)?.nextReference != null;
+  const pending = more && count > 1 && !failed && current?.count !== count;
+  const display = current ?? (pending ? loaded : undefined);
+  const rows = display?.rows ?? variables;
+  const next = rows.at(-1)?.nextReference;
+  const busy = pending && canInspect;
+  const showBusy = useDelayedBusy(busy);
+  useEffect(() => {
+    if (!busy) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const pages = current ? count - current.count + 1 : count;
+    void readVariablePages(current?.rows ?? variables, loadChildren, signal, { pages }).then((rows) => {
+      if (!signal.aborted) setLoaded({ first: variables, rows, revision: valueRevision, count });
+    }, () => {
+      if (!signal.aborted) setError(variables);
+    });
+    return () => controller.abort();
+  }, [busy, current, variables, loadChildren, valueRevision, count]);
+
+  return <>
+    <VariableList grouped={grouped} variables={next == null ? rows : rows.slice(0, -1)}
+      context={display && !current ? { ...context, canInspect: false, valueRevision: display.revision } : context} />
+    {failed && <p className="problem-debug-variable__status" role="status">{t("problemDebugVariableLoadFailed")}</p>}
+    {next != null && <button type="button" className="problem-debug-variable__more"
+      aria-busy={busy || undefined} disabled={!canInspect || busy}
+      onClick={() => failed ? setError(undefined) : setCount(count + 1)}>
+      {showBusy ? t("problemDebugInspecting") : failed ? t("retry") : t("problemDebugLoadMore", { shown: rows.length - 1 })}
+    </button>}
+  </>;
+}
+
+function VariableList({ variables, context, grouped }: VariableListProps) {
   return (
     <ul className="problem-debug-variable__list">
       {grouped ? categories.map((category) => {
@@ -250,7 +303,7 @@ function VariableChildren({ reference, expanded, context, grouped }: {
 
   return (
     <div aria-busy={expanded && !current && !failed || undefined}>
-      {result && <VariableList grouped={grouped} variables={result.children}
+      {result && <PagedVariableList key={scope} grouped={grouped} variables={result.children}
         context={{ ...context, valueRevision: result.revision, canInspect: expanded && canInspect && current }} />}
       {!children && !failed && <p className="problem-debug-variable__status" role="status">{t("problemDebugInspecting")}</p>}
       {current && children?.length === 0 && <p className="problem-debug-variable__status">{t("problemDebugVariableEmpty")}</p>}
@@ -388,7 +441,7 @@ export function ProblemDebugVariables({ state }: { state: LocalDebug }) {
 
   const context: VariableContext = {
     revision, valueRevision: revision, scope, collapsedAt, canInspect: expanded && canInspect, loadChildren,
-    target: { global: false, path: [] },
+    target: { global: scope === globalScope, path: [] },
     openMenu(menu) { close(); setMenu(menu); },
   };
 
@@ -412,7 +465,7 @@ export function ProblemDebugVariables({ state }: { state: LocalDebug }) {
       <div id={controls} className="problem-debug-variable__scopes" hidden={!expanded}>
         <ScopeGroup label={t("problemDebugVariableLocals")} expanded={localsOpen} id={`${controls}-locals`}
           toggle={() => { close(); setLocalsOpen(!localsOpen); }}>
-          {variables && <VariableList grouped variables={variables} context={{ ...context, canInspect: context.canInspect && localsOpen }} />}
+          {variables && <PagedVariableList key={scope} grouped variables={variables} context={{ ...context, canInspect: context.canInspect && localsOpen }} />}
           {variables?.length === 0 && <p className="problem-debug-variable__status">{t("problemDebugNoVariables")}</p>}
         </ScopeGroup>
         {globalsReference != null && (
@@ -429,7 +482,8 @@ export function ProblemDebugVariables({ state }: { state: LocalDebug }) {
       {menu && canInspect && <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} label={t("debugGraphInterpret")}
         entries={graphFormats.map(({ value, menuKey }) => ({
           id: value, label: t(menuKey),
-          run: () => openWorkspaceTarget(graphWorkspaceTarget(menu.target.global ? globalScope : scope, menu.target, value)),
+          run: () => openWorkspaceTarget(graphWorkspaceTarget(menu.target.global ? globalScope : scope, menu.target, value),
+            debugSourceTarget(state.problemId)),
         }))}
         onDismiss={(restore) => { if (restore) menu.anchor.focus(); setMenu(undefined); }} />}
     </div>

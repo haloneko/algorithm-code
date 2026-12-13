@@ -42,6 +42,23 @@ export const debugLine = StateField.define<number | undefined>({
   }),
 });
 
+export function showDebugLine(view: EditorView, requested: number | undefined, reveal: boolean) {
+  const { doc } = view.state;
+  const line = requested && requested > 0 && requested <= doc.lines ? requested : undefined;
+  const changed = view.state.field(debugLine) !== line;
+  if (!changed && !reveal) return;
+  const effects: StateEffect<unknown>[] = changed ? [setDebugLine.of(line)] : [];
+  if (line !== undefined) {
+    const pos = doc.line(line).from;
+    const block = view.lineBlockAt(pos);
+    const top = view.scrollDOM.scrollTop * view.scaleY;
+    const bottom = top + view.scrollDOM.clientHeight * view.scaleY - view.documentPadding.top;
+    // Leave horizontal scrolling alone while stepping through visible code.
+    if (reveal || block.top < top || block.bottom > bottom) effects.push(EditorView.scrollIntoView(pos));
+  }
+  if (effects.length) view.dispatch({ effects });
+}
+
 class DebugGutterMarker extends GutterMarker {
   constructor(readonly elementClass: string) { super(); }
 }

@@ -1,8 +1,22 @@
 import type { DebugVariable } from "../localDebug";
+import { readVariablePages } from "../variablePages";
 
 export type GraphFormat = "matrix" | "list" | "edges";
-export type GraphEdge = { from: number; to: number; weight: number };
+export type GraphEdgeMode = "distance" | "color" | "ignore" | "distanceColor" | "colorDistance";
+export type GraphEdge = { from: number; to: number; weight: number; color?: string };
 export type GraphData = { nodes: number[]; edges: GraphEdge[]; directed: boolean; weighted: boolean };
+
+// A fresh debugger reference doesn't necessarily mean any vertices or edges
+// changed. Keep the canvas's cached paths and color map for unchanged graphs.
+export function sameGraph(a: GraphData, b: GraphData) {
+  return a.directed === b.directed && a.weighted === b.weighted &&
+    a.nodes.length === b.nodes.length && a.edges.length === b.edges.length &&
+    a.nodes.every((id, index) => id === b.nodes[index]) &&
+    a.edges.every(({ from, to, weight, color }, index) => {
+      const edge = b.edges[index];
+      return from === edge.from && to === edge.to && weight === edge.weight && color === edge.color;
+    });
+}
 
 export class GraphDataError extends Error {
   readonly code: "invalid" | "truncated" | "empty";
@@ -29,12 +43,23 @@ function scalar({ value, reference }: DebugVariable, vertex = false) {
   return number;
 }
 
+// Keep quoted labels distinct from numeric zero, which denotes a missing matrix edge.
+function colorValue(cell: DebugVariable): number | string {
+  const text = cell.value.trim();
+  if (text.length >= 2 && (text[0] === '"' || text[0] === "'") && text.at(-1) === text[0]) {
+    const label = text.slice(1, -1).trim();
+    if (!label) throw new GraphDataError("invalid");
+    return label;
+  }
+  return scalar(cell);
+}
+
 // Count both directions, including repeated neighbors in an adjacency list.
 function isSymmetric(edges: GraphEdge[]) {
   const counts = new Map<string, number>();
-  for (const { from, to, weight } of edges) {
+  for (const { from, to, weight, color } of edges) {
     if (from === to) continue;
-    const key = `${Math.min(from, to)}:${Math.max(from, to)}:${weight}`;
+    const key = `${Math.min(from, to)}:${Math.max(from, to)}:${weight}:${color ?? ""}`;
     counts.set(key, (counts.get(key) ?? 0) + (from < to ? 1 : -1));
   }
   return [...counts.values()].every((count) => count === 0);
@@ -45,6 +70,8 @@ export async function loadGraph(
   format: GraphFormat,
   loadChildren: (reference: number) => Promise<readonly DebugVariable[]>,
   signal: AbortSignal,
+  mode: GraphEdgeMode = "distance",
+  onProgress?: (completed: number, total: number) => void,
 ): Promise<GraphData> {
   async function children({ reference, type, value }: DebugVariable, allowPair = false) {
     signal.throwIfAborted();
@@ -54,8 +81,7 @@ export async function loadGraph(
       if (type === "list" || type === "tuple") throw new GraphDataError("truncated");
       throw new GraphDataError("invalid");
     }
-    const items = await loadChildren(reference);
-    signal.throwIfAborted();
+    const items = await readVariablePages(await loadChildren(reference), loadChildren, signal);
     if (items.some(({ name }) => name === "…" || name === "...")) throw new GraphDataError("truncated");
     // GDB exposes std::pair by member name for both edges and weighted neighbors.
     if (allowPair && /^(?:const )?std::pair</.test(type) && items.length === 2 &&
@@ -64,48 +90,68 @@ export async function loadGraph(
     return items;
   }
 
+  const combined = mode === "distanceColor" || mode === "colorDistance";
+  if (format === "matrix" && combined) throw new GraphDataError("invalid");
   const rows = await children(variable);
   if (!rows.length) throw new GraphDataError("empty");
+  onProgress?.(0, rows.length);
   const edges: GraphEdge[] = [];
   const vertices = new Set<number>();
-  let hasWeightedNeighbors = false;
+  let explicitDistance = false;
+
+  // Adjacency entries and edge rows share the same optional fields after the vertex IDs.
+  function addEdge(from: number, to: number, fields: readonly DebugVariable[]) {
+    if (!fields.length || mode === "ignore") {
+      edges.push({ from, to, weight: 1 });
+      return;
+    }
+    if (fields.length !== (combined ? 2 : 1)) throw new GraphDataError("invalid");
+    const weight = mode === "color" ? 1 : scalar(fields[mode === "colorDistance" ? 1 : 0]);
+    const edge: GraphEdge = { from, to, weight };
+    if (mode !== "distance") edge.color = String(colorValue(fields[mode === "distanceColor" ? 1 : 0]));
+    if (combined || (format === "list" && mode === "distance")) explicitDistance = true;
+    edges.push(edge);
+  }
+
   // The debugger services one reference at a time. Don't enqueue the remaining rows after cancellation.
   for (const [i, row] of rows.entries()) {
     const cells = await children(row, format === "edges");
     if (format === "matrix") {
       if (cells.length !== rows.length) throw new GraphDataError("invalid");
       for (const [j, cell] of cells.entries()) {
-        const weight = scalar(cell);
-        if (weight !== 0) edges.push({ from: i, to: j, weight });
+        if (mode === "distance") {
+          const weight = scalar(cell);
+          if (weight !== 0) edges.push({ from: i, to: j, weight });
+        } else {
+          const value = colorValue(cell);
+          if (value === 0) continue;
+          const edge: GraphEdge = { from: i, to: j, weight: 1 };
+          if (mode === "color") edge.color = String(value);
+          edges.push(edge);
+        }
       }
     } else if (format === "list") {
       for (const cell of cells) {
-        let neighbor = cell;
-        let weight = 1;
-        if (isGraphContainer(cell)) {
-          const pair = await children(cell, true);
-          if (pair.length !== 2) throw new GraphDataError("invalid");
-          neighbor = pair[0];
-          weight = scalar(pair[1]);
-          hasWeightedNeighbors = true;
-        }
-        const to = scalar(neighbor, true);
+        const entry = isGraphContainer(cell) ? await children(cell, true) : undefined;
+        if (entry && entry.length < 2) throw new GraphDataError("invalid");
+        const to = scalar(entry ? entry[0] : cell, true);
         if (to >= rows.length) throw new GraphDataError("invalid");
-        edges.push({ from: i, to, weight });
+        addEdge(i, to, entry ? entry.slice(1) : []);
       }
     } else {
-      if (cells.length !== 2 && cells.length !== 3) throw new GraphDataError("invalid");
+      if (cells.length < 2) throw new GraphDataError("invalid");
       const from = scalar(cells[0], true);
       const to = scalar(cells[1], true);
       vertices.add(from).add(to);
-      edges.push({ from, to, weight: cells.length === 3 ? scalar(cells[2]) : 1 });
+      addEdge(from, to, cells.slice(2));
     }
+    onProgress?.(i + 1, rows.length);
   }
   const directed = format === "edges" || !isSymmetric(edges);
   return {
     nodes: format === "edges" ? [...vertices].sort((a, b) => a - b) : [...rows.keys()],
     edges: directed ? edges : edges.filter(({ from, to }) => from <= to),
     directed,
-    weighted: hasWeightedNeighbors || edges.some(({ weight }) => weight !== 1),
+    weighted: explicitDistance || edges.some(({ weight }) => weight !== 1),
   };
 }

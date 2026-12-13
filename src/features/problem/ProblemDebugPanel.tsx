@@ -4,8 +4,9 @@ import { debugTimeoutMessages } from "../../shared/debugDiagnostics";
 import { Icon, type IconName } from "../../shared/Icon";
 import { canLoadDebugVariables, isDebugActive, ProblemDebugContext,
   type DebugAction, type ProblemDebugLaunch } from "./localDebug";
-import { actionLabels, sessionStatus } from "./debugLabels";
+import { actionLabels } from "./debugLabels";
 import { ProblemDebugVariables } from "./ProblemDebugVariables";
+import { useDebugFeedback } from "./useDebugFeedback";
 import "./problem-debug.css";
 
 const pauseActions = Object.keys(actionLabels) as DebugAction[];
@@ -46,6 +47,7 @@ export function ProblemDebugPanel() {
   const state = debug?.state;
   const launch = debug?.launch;
   const titleId = useId();
+  const { holdPause, transient, text } = useDebugFeedback(state);
   if (!state) return (
     <section className="problem-debug" aria-labelledby={titleId} data-status="idle">
       <header className="problem-debug__header"><h2 id={titleId}>{t("problemDebugSidebar")}</h2></header>
@@ -62,7 +64,8 @@ export function ProblemDebugPanel() {
   const errorText = error && t(errorPhase ? debugTimeoutMessages[errorPhase] : errorKey ?? "problemDebugOperationFailed");
 
   return (
-    <section className="problem-debug" aria-labelledby={titleId} data-status={status}>
+    <section className="problem-debug" aria-labelledby={titleId} data-status={holdPause ? "paused" : status}
+      data-refreshing={transient || undefined}>
       <header className="problem-debug__header">
         <h2 id={titleId}>{t("problemDebugSidebar")}</h2>
         {active ? (
@@ -86,7 +89,7 @@ export function ProblemDebugPanel() {
         )}
       </header>
       <div className="problem-debug__status">
-        <p role="status">{sessionStatus(state)}</p>
+        <p role="status" title={text}>{text}</p>
         {active && (
           <button type="button" className="problem-debug__action" aria-label={t("problemDebugShowSource")}
             title={t("problemDebugShowSource")} onClick={state.reveal}><Icon name="editor" size={14} /></button>

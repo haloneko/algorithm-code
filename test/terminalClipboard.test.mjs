@@ -41,8 +41,17 @@ test("Terminal output can be copied but never cut, even with an old input select
   assert.equal(busy.paste, undefined);
 });
 
+test("A command held during a debug step can be copied but not cut or pasted into", () => {
+  const { field, viewport } = terminal();
+  field.readOnly = true;
+  const target = terminalClipboardTarget(field, viewport, field, assert.fail);
+  assert.equal(target.copy(), "bcd");
+  assert.equal(target.removeSelection, undefined);
+  assert.equal(target.paste, undefined);
+});
+
 test("A delayed clipboard response cannot change a stale terminal input", () => {
-  for (const change of [{ value: "new" }, { selectionStart: 0 }, { isConnected: false }]) {
+  for (const change of [{ value: "new" }, { selectionStart: 0 }, { isConnected: false }, { readOnly: true }]) {
     const { field, viewport } = terminal();
     const target = terminalClipboardTarget(field, viewport, field, assert.fail);
     Object.assign(field, change);

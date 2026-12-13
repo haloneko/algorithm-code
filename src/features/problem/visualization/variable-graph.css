@@ -58,8 +58,6 @@
   min-block-size: 0;
   cursor: grab;
   touch-action: none;
-  background: radial-gradient(circle, color-mix(in srgb, var(--muted-color) 16%, transparent) 0.8px, transparent 1px)
-    center / 18px 18px;
 }
 
 .variable-graph__canvas:active { cursor: grabbing; }
@@ -92,10 +90,34 @@
   font-size: 13px;
 }
 
+.variable-graph__pointers path {
+  fill: currentColor;
+  stroke: var(--graph-surface);
+  stroke-width: 3px;
+  paint-order: stroke;
+}
+
+.variable-graph__pointers rect {
+  fill: color-mix(in srgb, currentColor 15%, var(--graph-surface));
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+
+.variable-graph__pointers text {
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .variable-graph [data-vertex] circle {
   fill: color-mix(in srgb, var(--accent-color) 11%, var(--window-background));
   stroke: var(--accent-color);
   stroke-width: 1.8;
+}
+
+.variable-graph__canvas .variable-graph__state-value {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.85;
 }
 
 .variable-graph [data-state="neighbor"] circle {
@@ -105,6 +127,21 @@
 
 .variable-graph [data-state="active"] circle { fill: var(--accent-color); }
 .variable-graph [data-state="active"] text { fill: var(--window-background); }
+
+.variable-graph [data-visit]:not([data-visit="0"]):not([data-state]) circle {
+  stroke: color-mix(in srgb, currentColor 75%, var(--text-color));
+}
+
+.variable-graph [data-visit][data-state="active"] circle {
+  stroke-width: 3;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .variable-graph [data-visit] circle,
+  .variable-graph [data-visit] text {
+    transition: fill 140ms ease-out, stroke 140ms ease-out;
+  }
+}
 
 .variable-graph footer {
   border-block-start: 1px solid var(--workbench-border);
@@ -120,7 +157,8 @@
   font-size: var(--ui-font-size-caption);
 }
 
-.variable-graph__details span {
+.variable-graph__details span,
+.variable-graph__details code {
   overflow: hidden;
   text-overflow: ellipsis;
 }

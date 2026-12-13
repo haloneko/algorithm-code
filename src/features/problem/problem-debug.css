@@ -72,7 +72,8 @@
   color: var(--muted-color);
 }
 
-.problem-debug button.problem-debug__action:not([aria-disabled="true"]):hover {
+.problem-debug button.problem-debug__action:not([aria-disabled="true"]):hover,
+.problem-debug[data-refreshing] button.problem-debug__action:hover {
   color: var(--text-color);
 }
 
@@ -80,7 +81,7 @@
   color: var(--error-color);
 }
 
-.problem-debug button.problem-debug__action[aria-disabled="true"] {
+.problem-debug:not([data-refreshing]) button.problem-debug__action[aria-disabled="true"] {
   background: transparent;
   color: var(--muted-color);
   cursor: default;
@@ -88,9 +89,22 @@
 }
 
 .problem-debug__status {
+  flex-wrap: nowrap;
   min-block-size: 28px;
   margin-block-start: 2px;
   color: var(--muted-color);
+}
+
+.problem-debug__status p {
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.problem-debug__status button {
+  flex: none;
 }
 
 .problem-debug[data-status="paused"] .problem-debug__status {

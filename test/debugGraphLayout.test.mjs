@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { layoutGraph } from "../src/features/problem/visualization/layout.ts";
+import { layoutGraph, pointBounds, prepareLayout } from "../src/features/problem/visualization/layout.ts";
+import { spaceVertices } from "../src/features/problem/visualization/graphGeometry.ts";
 import { routeEdges } from "../src/features/problem/visualization/edges.ts";
 
 function graph(nodes, pairs, directed = false) {
@@ -11,6 +12,56 @@ function graph(nodes, pairs, directed = false) {
 function distance(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
+
+function compactLayout(data) {
+  const layout = prepareLayout(data);
+  const { right, bottom } = pointBounds(layout.points);
+  const center = { x: right / 2, y: bottom / 2 };
+  const points = spaceVertices(layout.atSpacing(0.35), center, 0.35);
+  const box = pointBounds(points);
+  assert.ok(Math.abs(box.left + box.right - right) < 1e-6);
+  assert.ok(Math.abs(box.top + box.bottom - bottom) < 1e-6);
+  assert.equal(layout.atSpacing(0.65), layout.points);
+  for (const [id, point] of points) {
+    for (const [other, neighbor] of points) {
+      if (id < other) assert.ok(distance(point, neighbor) >= 39, `nodes ${id} and ${other} overlap`);
+    }
+  }
+  return points;
+}
+
+test("Compact paths and rings reach 42-unit gaps, with space for arrowheads and weights", () => {
+  const path = compactLayout(graph([0, 1], [[0, 1]]));
+  assert.equal(distance(path.get(0), path.get(1)), 42);
+  const [forward] = routeEdges([{ from: 0, to: 1 }], path, { x: 60, y: 20 });
+  assert.match(forward.path, /Q/);
+  const [x, y, , , endX, endY] = forward.path.slice(1).split(/ Q?/).map(Number);
+  assert.ok(Math.hypot(x - endX, y - endY) > 9);
+  assert.ok(forward.y < -24);
+  const ring = compactLayout(graph([0, 1, 2, 3], [[0, 1], [1, 2], [2, 3], [3, 0]]));
+  assert.equal(Math.round(distance(ring.get(0), ring.get(1))), 42);
+  const [loop] = routeEdges([{ from: 2, to: 2 }], ring, { x: ring.get(0).x, y: ring.get(1).y });
+  assert.ok(loop.y > ring.get(2).y);
+  const regular = new Map([[0, { x: 0, y: 0 }], [1, { x: 78, y: 0 }]]);
+  assert.equal(routeEdges([forward.edge], regular)[0].path, "M20 0 L58 0");
+});
+
+test("Compact trees, folded paths and stars leave clearance for adjacent vertices", () => {
+  const nodes = Array.from({ length: 19 }, (_, i) => i);
+  const path = compactLayout(graph(nodes, nodes.slice(1).map((id) => [id - 1, id])));
+  assert.ok(path.get(6).y - path.get(0).y > 60);
+  compactLayout(graph(nodes, nodes.slice(1).map((id) => [0, id])));
+  compactLayout(graph(nodes, nodes.slice(1).map((id) => [Math.floor((id - 1) / 2), id])));
+});
+
+test("A close pair in the force layout does not prevent the rest of the graph from shrinking", () => {
+  const nodes = Array.from({ length: 25 }, (_, i) => i);
+  const pairs = nodes.flatMap((i) => nodes.slice(i + 1).filter((j) =>
+    j === i + 1 || (i * 13 + j * 17) % 5 === 0).map((j) => [i, j]));
+  const data = graph(nodes, pairs);
+  const box = pointBounds(compactLayout(data));
+  assert.ok(box.right - box.left < pointBounds(layoutGraph(data)).right * 0.5);
+});
 
 test("Opposite arrows, parallel edges and loops use distinct curves and labels", () => {
   const data = graph([0, 1], [[0, 1], [1, 0], [0, 0], [0, 0]], true);
@@ -66,4 +117,32 @@ test("Mixed and dense 128-node graphs are deterministic and have no node overlap
   const pairs = nodes.flatMap((id) => nodes.slice(id + 1).map((other) => [id, other]));
   checkLayout(graph(nodes, pairs.filter(([a, b]) => (a * 13 + b * 7) % 5 < 2)));
   checkLayout(graph(nodes, pairs));
+});
+
+test("Large branched trees place every descendant without recursive calls", () => {
+  const nodes = Array.from({ length: 20000 }, (_, id) => id);
+  const pairs = nodes.slice(1).map((id) => [id - 1, id]);
+  pairs.push([0, nodes.length], [0, nodes.length + 1]);
+  const points = layoutGraph(graph([...nodes, nodes.length, nodes.length + 1], pairs, true));
+  assert.equal(points.size, nodes.length + 2);
+  assert.ok(points.get(0).x > points.get(1).x && points.get(0).x < points.get(nodes.length + 1).x);
+  assert.equal(points.get(nodes.length - 1).y, (nodes.length - 1) * 120);
+});
+
+test("Large mixed components retain all IDs in a compact, deterministic layout", () => {
+  const nodes = Array.from({ length: 8000 }, (_, id) => id * 2);
+  const pairs = nodes.flatMap((id, i) => [[id, nodes[(i + 1) % nodes.length]], [id, nodes[(i + 3) % nodes.length]]]);
+  const data = graph(nodes, pairs, true);
+  const points = layoutGraph(data);
+  assert.deepEqual(points, layoutGraph(data));
+  assert.deepEqual(new Set(points.keys()), new Set(nodes));
+  assert.equal(new Set(Array.from(points.values(), ({ x, y }) => `${x},${y}`)).size, nodes.length);
+  const { right, bottom } = pointBounds(points);
+  assert.ok(right < 15000 && bottom < 15000);
+});
+
+test("Bounds do not expand a large point set into function arguments", () => {
+  const points = new Map();
+  for (let id = 0; id < 150000; id++) points.set(id, { x: id, y: 10 - id });
+  assert.deepEqual(pointBounds(points), { left: 0, top: -149989, right: 149999, bottom: 10 });
 });

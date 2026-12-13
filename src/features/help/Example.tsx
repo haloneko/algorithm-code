@@ -34,7 +34,14 @@ int main() {
   },
   graph: {
     python: `g = ${matrix}
-print(g[0][1])`,
+n = len(g)
+vis = [0] * n
+for u in range(n):
+    vis[u] = 1
+    for v in range(n):
+        if g[u][v] != 0:
+            print(u, v, g[u][v])
+    vis[u] = 2`,
     cpp: `#include <iostream>
 #include <vector>
 
@@ -42,7 +49,16 @@ int main() {
     std::vector<std::vector<int>> g = {
         {0, 1, 0}, {0, 0, 3}, {0, 5, 0}
     };
-    std::cout << g[0][1] << '\\n';
+    const int n = static_cast<int>(g.size());
+    std::vector<int> vis(n, 0);
+    for (int u = 0; u < n; ++u) {
+        vis[u] = 1;
+        for (int v = 0; v < n; ++v) {
+            if (g[u][v] == 0) continue;
+            std::cout << u << ' ' << v << ' ' << g[u][v] << '\\n';
+        }
+        vis[u] = 2;
+    }
 }`,
   },
 } satisfies Record<SampleMode | "graph", Record<CodeLanguage, string>>;
