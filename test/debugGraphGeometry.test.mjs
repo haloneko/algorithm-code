@@ -1,13 +1,30 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { badgeOffset, interpolatePointer, placePointers, spaceVertices } from "../src/features/problem/visualization/graphGeometry.ts";
-import { routeEdges } from "../src/features/problem/visualization/edges.ts";
+import { arrowSize, routeEdges } from "../src/features/problem/visualization/edges.ts";
 
 const frame = { x: 0, y: 0, width: 410, height: 250 };
 
 function pointer(name, vertex = 0) {
   return { name, vertex, color: "#316bd2" };
 }
+
+test("Directed shafts end inside the arrowhead without moving the tip on lines, curves or loops", () => {
+  const positions = new Map([[0, { x: 0, y: 0 }], [1, { x: 120, y: 0 }], [2, { x: 0, y: 42 }]]);
+  const edges = [[0, 1], [0, 2], [1, 2], [2, 1], [2, 2]].map(([from, to]) => ({ from, to, weight: 1 }));
+  const center = { x: 60, y: 21 };
+  const plain = routeEdges(edges, positions, center);
+  const directed = routeEdges(edges, positions, center, true);
+  const coords = (path) => path.replace(/[MLQC]/g, "").split(" ").map(Number);
+  assert.equal(plain[0].path, "M20 0 L100 0");
+  for (const [i, { path }] of directed.entries()) {
+    const [cx, cy, x, y] = coords(path).slice(-4);
+    const [tipX, tipY] = coords(plain[i].path).slice(-2);
+    const scale = arrowSize / 2 / Math.hypot(x - cx, y - cy);
+    assert.ok(Math.abs(x + (x - cx) * scale - tipX) < 1e-8);
+    assert.ok(Math.abs(y + (y - cy) * scale - tipY) < 1e-8);
+  }
+});
 
 test("Spacing is relative to the layout center and preserves dragged coordinates", () => {
   const center = { x: 120, y: 60 };
@@ -18,6 +35,11 @@ test("Spacing is relative to the layout center and preserves dragged coordinates
   assert.deepEqual(enlarged.get(1), { x: 156, y: 114 });
   assert.deepEqual(spaceVertices(enlarged, center, 1 / 1.8), points);
   assert.deepEqual(points.get(1), { x: 140, y: 90 });
+  const dragged = new Map([[1, { x: 140, y: 80 }]]);
+  const tight = spaceVertices(points, center, 0.35, dragged);
+  assert.deepEqual(tight.get(0), { x: 78, y: 60 });
+  assert.deepEqual(tight.get(1), { x: 127, y: 67 });
+  assert.deepEqual(spaceVertices(points, center, 1, dragged).get(1), dragged.get(1));
 });
 
 test("Four pointers targeting the same vertex have separate labels and arrows", () => {
@@ -75,4 +97,12 @@ test("An unchanged pointer keeps its slot when another pointer leaves and return
   assert.deepEqual(apart[1], together[1]);
   const again = placePointers([a, b], points, frame, [], apart);
   assert.deepEqual(again, together);
+});
+
+test("Nearby edge labels still reserve space in large graphs", () => {
+  const points = new Map([[0, { x: 0, y: 0 }], [1, { x: 0, y: -120 }]]);
+  const edges = routeEdges([{ from: 0, to: 1, weight: 12 }], points);
+  for (let i = 0; i < 500; i++) edges.push({ ...edges[0], x: i * 120 + 400 });
+  const [label] = placePointers([pointer("i")], points, frame, edges);
+  assert.equal(label.angle, 90);
 });

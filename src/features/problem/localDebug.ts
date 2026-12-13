@@ -16,6 +16,7 @@ export interface DebugVariable {
   value: string;
   type: string;
   reference?: number;
+  nextReference?: number;
   group?: "special" | "function" | "class";
   previous?: { value: string; type: string };
 }
@@ -66,13 +67,20 @@ interface DebugSession {
   stopping?: boolean;
 }
 
+type VariableRequestKey = number | `frame:${number}`;
+
 interface VariableRequests {
   sessionId: number;
   revision: number;
   tail: Promise<void>;
-  pending: Map<number, Promise<readonly DebugVariable[]>>;
-  resolved: Map<number, readonly DebugVariable[]>;
+  pending: Map<VariableRequestKey, Promise<readonly DebugVariable[]>>;
+  resolved: Map<VariableRequestKey, readonly DebugVariable[]>;
+  cachedRows: number;
+  idleTimer?: number;
 }
+
+// Reuse recent pages without retaining every cell of a large matrix at a stop.
+const maxCachedRows = 32_768;
 
 export interface LocalDebug extends DebugSession {
   action(action: DebugAction | "stop"): void;
@@ -80,6 +88,7 @@ export interface LocalDebug extends DebugSession {
   selectFrame(id: number): void;
   reveal(): void;
   loadVariableChildren(reference: number): Promise<readonly DebugVariable[]>;
+  loadFrameVariables(frameId: number): Promise<readonly DebugVariable[]>;
 }
 
 type DebugSource = { language: CodeLanguage; source: string; breakpoints: readonly number[]; readBreakpoints(): readonly number[] };
@@ -116,12 +125,6 @@ export function isDebugActive(session?: DebugSession) {
 
 export function canLoadDebugVariables(session: DebugSession) {
   return session.status === "paused" && !session.inspecting && !session.stopping;
-}
-
-export function debugVariableScope({ sessionId, selectedFrame, frames }: DebugSession, global = false) {
-  if (global) return `${sessionId}:global`;
-  const frame = frames?.find(({ id }) => id === selectedFrame);
-  return `${sessionId}:${selectedFrame ?? 0}:${frame?.name ?? ""}`;
 }
 
 function debugError(error: unknown): Pick<DebugSession, "error" | "errorDetail" | "errorPhase"> {
@@ -338,7 +341,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     }
   }
 
-  const loadVariableChildren = useCallback((reference: number) => {
+  const loadVariables = useCallback((target: { reference: number } | { frameId: number }) => {
     const current = active.current;
     if (!current || !canLoadDebugVariables(current)) {
       return Promise.reject(new Error("Variable data is unavailable at this stop."));
@@ -346,43 +349,64 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     const { sessionId, variableRevision } = current;
     let queue = variableRequests.current;
     if (queue?.sessionId !== sessionId || queue.revision !== variableRevision) {
-      queue = { sessionId, revision: variableRevision, tail: Promise.resolve(), pending: new Map(), resolved: new Map() };
+      queue = { sessionId, revision: variableRevision, tail: Promise.resolve(), pending: new Map(), resolved: new Map(), cachedRows: 0 };
       variableRequests.current = queue;
     }
     // The variable tree and graph inspect the same immutable snapshot.
     const { pending, resolved } = queue;
-    const cached = resolved.get(reference);
+    const key: VariableRequestKey = "frameId" in target ? `frame:${target.frameId}` : target.reference;
+    const cached = resolved.get(key);
     if (cached) return Promise.resolve(cached);
-    const existing = pending.get(reference);
+    const existing = pending.get(key);
     if (existing) return existing;
 
     // The native debugger reads one variable object at a time while the program is paused.
-    if (pending.size === 0) replace({ ...current, readingVariables: true });
+    window.clearTimeout(queue.idleTimer);
+    if (!current.readingVariables) replace({ ...current, readingVariables: true });
     const result = queue.tail.then(() => {
       const latest = active.current;
       if (latest?.sessionId !== sessionId || latest.variableRevision !== variableRevision ||
           latest.status !== "paused" || latest.stopping) {
         throw new Error("Variable data is unavailable at this stop.");
       }
-      return invoke<DebugVariable[]>("debug_variables", { request: { sessionId, reference } }).catch((error) => {
+      const request = "frameId" in target
+        ? invoke<DebugFrameVariables>("debug_inspect", { request: { sessionId, ...target, background: true } })
+          .then((scope) => scope.variables)
+        : invoke<DebugVariable[]>("debug_variables", { request: { sessionId, ...target } });
+      return request.catch((error) => {
         const failure = debugError(error);
         if (failure.error !== "invalid_request" && failure.error !== "debug_busy") fail(sessionId, error);
         throw error;
       });
     }).then((children) => {
-      resolved.set(reference, children);
+      resolved.set(key, children);
+      queue.cachedRows += children.length + 1;
+      while (queue.cachedRows > maxCachedRows) {
+        const oldest = resolved.keys().next().value!;
+        queue.cachedRows -= resolved.get(oldest)!.length + 1;
+        resolved.delete(oldest);
+      }
       return children;
     }).finally(() => {
-      pending.delete(reference);
-      const latest = active.current;
-      if (pending.size === 0 && latest?.sessionId === sessionId && latest.variableRevision === variableRevision) {
-        replace({ ...latest, readingVariables: false });
+      pending.delete(key);
+      if (pending.size === 0) {
+        // The graph may immediately request the next page. Avoid toggling all
+        // debugger controls and rerendering the tree between consecutive reads.
+        queue.idleTimer = window.setTimeout(() => {
+          const latest = active.current;
+          if (variableRequests.current === queue && latest?.readingVariables) {
+            replace({ ...latest, readingVariables: false });
+          }
+        }, 0);
       }
     });
-    pending.set(reference, result);
+    pending.set(key, result);
     queue.tail = result.then(() => {}, () => {});
     return result;
   }, [fail, replace]);
 
-  return { state: session && { ...session, action, sendInput, selectFrame, reveal, loadVariableChildren }, start, release };
+  const loadVariableChildren = useCallback((reference: number) => loadVariables({ reference }), [loadVariables]);
+  const loadFrameVariables = useCallback((frameId: number) => loadVariables({ frameId }), [loadVariables]);
+
+  return { state: session && { ...session, action, sendInput, selectFrame, reveal, loadVariableChildren, loadFrameVariables }, start, release };
 }

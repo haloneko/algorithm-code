@@ -136,6 +136,8 @@ pub(crate) struct DebugStepRequest {
 pub(crate) struct DebugInspectRequest {
     session_id: u64,
     frame_id: u32,
+    #[serde(default)]
+    background: bool,
 }
 
 #[derive(Deserialize)]
@@ -168,10 +170,32 @@ pub(crate) struct DebugVariable {
     r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reference: Option<u32>,
+    // Continuations share the pause's reference table but are siblings, not
+    // expandable children. History must never follow them while stepping.
+    #[serde(
+        rename = "nextReference",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    next_reference: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     group: Option<DebugVariableGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous: Option<DebugVariableValue>,
+}
+
+impl DebugVariable {
+    fn continuation(next_reference: u32) -> Self {
+        Self {
+            name: "…".into(),
+            value: String::new(),
+            r#type: String::new(),
+            reference: None,
+            next_reference: Some(next_reference),
+            group: None,
+            previous: None,
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -504,7 +528,7 @@ pub(crate) async fn debug_inspect(
     request: DebugInspectRequest,
 ) -> Result<DebugFrameVariables> {
     load_variables(&state, request.session_id, move |session, active| {
-        session.inspect(request.frame_id, active)
+        session.inspect(request.frame_id, request.background, active)
     })
     .await
 }
@@ -683,7 +707,12 @@ impl DebugSession {
         Ok(self.snapshot(request.session_id, location))
     }
 
-    fn inspect(&mut self, frame: u32, active: &ActiveDebug) -> Result<DebugFrameVariables> {
+    fn inspect(
+        &mut self,
+        frame: u32,
+        background: bool,
+        active: &ActiveDebug,
+    ) -> Result<DebugFrameVariables> {
         active.check_cancelled()?;
         let Some(index) = self
             .frames
@@ -698,6 +727,10 @@ impl DebugSession {
             Engine::Cpp(engine) => engine.inspect(frame, active),
             Engine::Python(engine) => engine.inspect(frame, active),
         }?;
+        // A graph can read a caller without selecting it in the variables pane.
+        if background {
+            return Ok(scope);
+        }
         self.variable_history.show(
             self.frames[index..]
                 .iter()
@@ -972,6 +1005,114 @@ mod tests {
             .unwrap()
     }
 
+    fn all_pages(
+        session: &mut DebugSession,
+        active: &ActiveDebug,
+        mut rows: Vec<DebugVariable>,
+    ) -> Vec<DebugVariable> {
+        let mut seen = std::collections::HashSet::new();
+        while let Some(next) = rows.last().and_then(|row| row.next_reference) {
+            assert!(seen.insert(next), "duplicate continuation {next}");
+            let marker = rows.pop().unwrap();
+            assert!(marker.reference.is_none());
+            assert_eq!(serde_json::to_value(marker).unwrap()["nextReference"], next);
+            let page = session.children(next, active).unwrap();
+            assert!(!page.is_empty());
+            rows.extend(page);
+        }
+        rows
+    }
+
+    fn check_container_pages(language: EditorLanguage, source: &str, line: u32) {
+        let active = active();
+        let (mut session, paused) =
+            start_session(request(language, source, &[line]), &active).unwrap();
+        assert_eq!(paused.location.line, Some(line));
+        let variables = &paused.location.scope.variables;
+        let mut stale = Vec::new();
+        for name in ["values", "edges"] {
+            let root = variable_reference(variables, name);
+            let first = session.children(root, &active).unwrap();
+            let next = first.last().unwrap().next_reference.unwrap();
+            assert!(first.len() <= 129);
+            let rows = all_pages(&mut session, &active, first);
+            assert_eq!(rows.len(), 301);
+            for (index, row) in rows.iter().enumerate() {
+                assert_eq!(row.name, format!("[{index}]"));
+                if name == "values" {
+                    assert_eq!(row.value, index.to_string());
+                }
+            }
+            if name == "edges" {
+                let edge = session
+                    .children(rows[300].reference.unwrap(), &active)
+                    .unwrap();
+                assert_eq!(edge[0].value, "300");
+                assert_eq!(edge[1].value, "301");
+            }
+            let again = session.children(root, &active).unwrap();
+            assert_eq!(again.last().unwrap().next_reference, Some(next));
+            stale.push(next);
+        }
+        let stepped = session
+            .step(
+                &DebugStepRequest {
+                    session_id: 1,
+                    action: DebugAction::StepOver,
+                    breakpoints: vec![],
+                },
+                &active,
+            )
+            .unwrap();
+        assert_eq!(stepped.location.line, Some(line + 1));
+        for reference in stale {
+            assert_eq!(
+                session.children(reference, &active).err().unwrap().code,
+                "invalid_request"
+            );
+        }
+        let values = variable_reference(&stepped.location.scope.variables, "values");
+        let first = session.children(values, &active).unwrap();
+        assert_eq!(all_pages(&mut session, &active, first)[300].value, "99");
+    }
+
+    #[test]
+    fn python_container_pages() {
+        if find_python().is_none() {
+            return;
+        }
+        check_container_pages(
+            EditorLanguage::Python,
+            concat!(
+                "values = list(range(301))\n",
+                "edges = [(i, i + 1) for i in range(301)]\n",
+                "values[300] = 99\n",
+                "print(values[300])\n",
+            ),
+            3,
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an installed GDB and OS permission to debug a child process"]
+    fn cpp_container_pages() {
+        let _gdb = GDB_TEST.lock().unwrap();
+        check_container_pages(
+            EditorLanguage::Cpp,
+            concat!(
+                "#include <vector>\n",
+                "int main() {\n",
+                "    int values[301];\n",
+                "    std::vector<std::vector<int>> edges(301);\n",
+                "    for (int i = 0; i <= 300; ++i) { values[i] = i; edges[i] = {i, i+1}; }\n",
+                "    values[300] = 99;\n",
+                "    return values[300];\n",
+                "}\n",
+            ),
+            6,
+        );
+    }
+
     fn check_previously_unopened_variables(
         language: EditorLanguage,
         source: &str,
@@ -1058,6 +1199,62 @@ mod tests {
         );
     }
 
+    fn check_background_inspection(language: EditorLanguage, source: &str) {
+        let active = active();
+        let (mut session, paused) =
+            start_session(request(language, source, &[2]), &active).unwrap();
+        assert_eq!(paused.location.frames[0].name, "visit");
+        assert_eq!(
+            session.inspect(u32::MAX, true, &active).err().unwrap().code,
+            "invalid_request"
+        );
+        let caller = session
+            .inspect(paused.location.frames[1].id, true, &active)
+            .unwrap();
+        let graph = variable_reference(&caller.variables, "graph");
+        assert_eq!(session.children(graph, &active).unwrap()[0].value, "7");
+
+        let stepped = session
+            .step(
+                &DebugStepRequest {
+                    session_id: active.id,
+                    action: DebugAction::StepOver,
+                    breakpoints: vec![],
+                },
+                &active,
+            )
+            .unwrap();
+        let v = stepped
+            .location
+            .scope
+            .variables
+            .iter()
+            .find(|row| row.name == "v")
+            .unwrap();
+        assert_eq!(v.value, "8");
+        assert_eq!(v.previous.as_ref().map(|old| old.value.as_str()), Some("7"));
+    }
+
+    #[test]
+    fn python_background_inspection_preserves_selected_frame_history() {
+        if find_python().is_some() {
+            check_background_inspection(
+                EditorLanguage::Python,
+                "def visit(v):\n    v += 1\n    return v\ndef main():\n    graph = [7]\n    return visit(graph[0])\nmain()\n",
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an installed GDB and OS permission to debug a child process"]
+    fn cpp_background_inspection_preserves_selected_frame_history() {
+        let _gdb = GDB_TEST.lock().unwrap();
+        check_background_inspection(
+            EditorLanguage::Cpp,
+            "int visit(int v) {\n    ++v;\n    return v;\n}\nint main() {\n    int graph[] = {7};\n    return visit(graph[0]);\n}\n",
+        );
+    }
+
     fn inspect_and_run(
         request: DebugStartRequest,
         breakpoint: u32,
@@ -1078,7 +1275,7 @@ mod tests {
             .variables
             .iter()
             .any(|value| { value.name == "y" && value.value == "18" && value.r#type == "int" }));
-        let caller = session.inspect(frames[1].id, &active).unwrap();
+        let caller = session.inspect(frames[1].id, false, &active).unwrap();
         assert!(caller
             .variables
             .iter()
@@ -1170,7 +1367,7 @@ mod tests {
             .iter()
             .any(|variable| variable.name == "shared" && variable.reference.is_some()));
         let caller = session
-            .inspect(paused.location.frames[1].id, &active)
+            .inspect(paused.location.frames[1].id, false, &active)
             .unwrap();
         assert_eq!(caller.globals_reference, Some(globals_reference));
     }
@@ -1299,7 +1496,7 @@ mod tests {
             .iter()
             .any(|value| value.name == "[0]" && value.value == "17"));
         let same_frame = session
-            .inspect(paused.location.frames[0].id, &active)
+            .inspect(paused.location.frames[0].id, false, &active)
             .unwrap();
         assert_eq!(variable_reference(&same_frame.variables, "item"), item);
         let fields = session.children(item, &active).unwrap();

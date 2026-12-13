@@ -13,10 +13,11 @@ interface Box extends Point {
 }
 
 // Store dragged positions in layout units so adjusting spacing is reversible.
-export function spaceVertices(points: Map<number, Point>, center: Point, spacing: number) {
-  if (spacing === 1) return points;
+export function spaceVertices(points: Map<number, Point>, center: Point, spacing: number, moved?: Map<number, Point>) {
+  if (spacing === 1 && !moved) return points;
   const result = new Map<number, Point>();
-  for (const [id, point] of points) {
+  for (const [id, initial] of points) {
+    const point = moved?.get(id) ?? initial;
     result.set(id, {
       x: center.x + (point.x - center.x) * spacing,
       y: center.y + (point.y - center.y) * spacing,
@@ -70,15 +71,28 @@ export function placePointers(
 ) {
   const placed: Marker[] = [];
   if (!pointers.length) return placed;
-  const vertices = Array.from(points.values(), (point) => ({ ...point, width: 40, height: 40 }));
+  const targets = pointers.flatMap(({ vertex }) => points.has(vertex) ? [points.get(vertex)!] : []);
+  // A badge spans at most 12 wide glyphs plus its arrow. Only nearby objects
+  // can block it, including edge weights shown on hover in a dense graph.
+  function nearby(x: number, y: number) {
+    for (const target of targets) {
+      if (Math.abs(x - target.x) < 220 && Math.abs(y - target.y) < 90) return true;
+    }
+    return false;
+  }
+  const vertices: Box[] = [];
+  for (const point of points.values()) {
+    if (nearby(point.x, point.y)) vertices.push({ ...point, width: 40, height: 40 });
+  }
   const obstacles: Box[] = [];
-  // The top of a self-loop sits above its vertex. Avoid the arc as well as
-  // the label. On dense graphs individual edge labels are normally hidden.
+  const loops: Box[] = [];
   for (const { x, y, edge } of edges) {
+    if (nearby(x, y)) obstacles.push({ x, y, width: 26, height: 16 });
     if (edge.from === edge.to) {
-      const height = points.get(edge.from)!.y - y;
-      obstacles.push({ x, y: y + height / 2, width: 60, height: height + 16 });
-    } else if (edges.length <= 200) obstacles.push({ x, y, width: 26, height: 16 });
+      const p = points.get(edge.from)!;
+      const cx = (p.x + x) / 2, cy = (p.y + y) / 2;
+      if (nearby(cx, cy)) loops.push({ x: cx, y: cy, width: 60, height: 60 });
+    }
   }
 
   // Let stationary pointers keep their slots when another variable joins or
@@ -107,6 +121,7 @@ export function placePointers(
       const score = overflow + (vertices.some((v) => overlaps(box, v)) ? 150 : 0)
         + (placed.some((p) => p.angle === angle && p.pointer.vertex === pointer.vertex) ? 500 : 0)
         + (placed.some((p) => overlaps(box, p)) ? 100 : 0)
+        + (loops.some((o) => overlaps(box, o)) ? 5 : 0)
         + (obstacles.some((o) => overlaps(box, o)) ? 10 : 0);
       if (score < bestScore) {
         best = { ...box, pointer, angle, label };

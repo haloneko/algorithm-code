@@ -161,6 +161,20 @@
   white-space: normal;
 }
 
+.problem-debug__variables button.problem-debug-variable__more {
+  min-block-size: 24px;
+  padding: 2px 4px;
+  border-radius: 3px;
+  color: var(--accent-color);
+  font-size: var(--ui-font-size-caption);
+  white-space: normal;
+  text-align: start;
+}
+
+.problem-debug__variables button.problem-debug-variable__more:disabled {
+  cursor: default;
+}
+
 .problem-debug-variable-tooltip,
 .problem-debug-variable-tooltip-bridge {
   position: fixed;

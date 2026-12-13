@@ -1,4 +1,5 @@
 import type { DebugVariable } from "../localDebug";
+import { readVariablePages } from "../variablePages";
 
 export type GraphFormat = "matrix" | "list" | "edges";
 export type GraphEdgeMode = "distance" | "color" | "ignore" | "distanceColor" | "colorDistance";
@@ -70,6 +71,7 @@ export async function loadGraph(
   loadChildren: (reference: number) => Promise<readonly DebugVariable[]>,
   signal: AbortSignal,
   mode: GraphEdgeMode = "distance",
+  onProgress?: (completed: number, total: number) => void,
 ): Promise<GraphData> {
   async function children({ reference, type, value }: DebugVariable, allowPair = false) {
     signal.throwIfAborted();
@@ -79,8 +81,7 @@ export async function loadGraph(
       if (type === "list" || type === "tuple") throw new GraphDataError("truncated");
       throw new GraphDataError("invalid");
     }
-    const items = await loadChildren(reference);
-    signal.throwIfAborted();
+    const items = await readVariablePages(await loadChildren(reference), loadChildren, signal);
     if (items.some(({ name }) => name === "…" || name === "...")) throw new GraphDataError("truncated");
     // GDB exposes std::pair by member name for both edges and weighted neighbors.
     if (allowPair && /^(?:const )?std::pair</.test(type) && items.length === 2 &&
@@ -93,6 +94,7 @@ export async function loadGraph(
   if (format === "matrix" && combined) throw new GraphDataError("invalid");
   const rows = await children(variable);
   if (!rows.length) throw new GraphDataError("empty");
+  onProgress?.(0, rows.length);
   const edges: GraphEdge[] = [];
   const vertices = new Set<number>();
   let explicitDistance = false;
@@ -143,6 +145,7 @@ export async function loadGraph(
       vertices.add(from).add(to);
       addEdge(from, to, cells.slice(2));
     }
+    onProgress?.(i + 1, rows.length);
   }
   const directed = format === "edges" || !isSymmetric(edges);
   return {

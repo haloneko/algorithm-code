@@ -1,17 +1,17 @@
-use std::time::Instant;
+use std::{collections::BTreeSet, time::Instant};
 
 use super::{
-    is_draft_file, mi,
-    variables::{variable, MAX_CHILDREN},
-    ActiveDebug, DebugError, DebugVariable, Debugger, Result,
+    is_draft_file, mi, variables::MAX_CHILDREN, ActiveDebug, DebugError, DebugVariable, Debugger,
+    Result,
 };
 
 const MAX_SYMBOL_LINE_BYTES: usize = 4096;
+const MAX_GLOBALS: usize = 65_536;
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(super) struct DraftGlobals {
     symbols: Vec<GlobalSymbol>,
-    truncated: bool,
+    overflow: bool,
 }
 
 #[derive(Clone)]
@@ -24,30 +24,34 @@ impl Debugger {
     pub(super) fn global_variables(
         &mut self,
         frame: u32,
+        offset: usize,
         deadline: Instant,
         active: &ActiveDebug,
-    ) -> Result<Vec<DebugVariable>> {
-        let globals = match &self.globals {
-            Some(globals) => globals.clone(),
-            None => {
-                let mut scan = GlobalScan::default();
-                // The console command also works on GDB versions predating
-                // -symbol-info-variables. Its output is consumed incrementally.
-                let result = self.exchange_with_console(
-                    r#"-interpreter-exec console "info variables""#,
-                    deadline,
-                    active,
-                    |chunk| scan.push(chunk),
-                )?;
-                if result.class != "done" {
-                    return Err(DebugError::invalid("Global symbols are unavailable."));
-                }
-                self.globals = Some(scan.globals.clone());
-                scan.globals
+    ) -> Result<(Vec<DebugVariable>, bool)> {
+        if self.globals.is_none() {
+            let mut scan = GlobalScan::default();
+            // The console command also works on GDB versions predating
+            // -symbol-info-variables. Its output is consumed incrementally.
+            let result = self.exchange_with_console(
+                r#"-interpreter-exec console "info variables""#,
+                deadline,
+                active,
+                |chunk| scan.push(chunk),
+            )?;
+            if result.class != "done" {
+                return Err(DebugError::invalid("Global symbols are unavailable."));
             }
-        };
-        let mut variables = Vec::with_capacity(globals.symbols.len());
-        for symbol in globals.symbols {
+            self.globals = Some(scan.globals);
+        }
+        let globals = self.globals.as_ref().unwrap();
+        if offset >= globals.symbols.len() && globals.overflow {
+            return Err(DebugError::invalid("Too many global variables to inspect."));
+        }
+        let end = (offset + MAX_CHILDREN).min(globals.symbols.len());
+        let more = end < globals.symbols.len() || globals.overflow;
+        let symbols = globals.symbols[offset..end].to_vec();
+        let mut variables = Vec::with_capacity(symbols.len());
+        for symbol in symbols {
             // The leading :: resolves the global even if a local has the same name.
             let expression = format!("::{}", symbol.name);
             let result = self.exchange(
@@ -55,20 +59,15 @@ impl Debugger {
                 deadline,
                 active,
             )?;
-            if let Some(value) = result.values.string("value") {
-                variables.push(self.expression_variable(
-                    frame,
-                    &symbol.name,
-                    &expression,
-                    &symbol.kind,
-                    value,
-                ));
-            }
+            variables.push(self.expression_variable(
+                frame,
+                &symbol.name,
+                &expression,
+                &symbol.kind,
+                result.values.string("value").unwrap_or("…"),
+            )?);
         }
-        if globals.truncated {
-            variables.push(variable("…", "", "", None));
-        }
-        Ok(variables)
+        Ok((variables, more))
     }
 }
 
@@ -76,6 +75,7 @@ impl Debugger {
 struct GlobalScan {
     pending: String,
     in_draft: bool,
+    seen: BTreeSet<String>,
     globals: DraftGlobals,
 }
 
@@ -110,18 +110,13 @@ impl GlobalScan {
         let Some(symbol) = declaration(line) else {
             return;
         };
-        if self
-            .globals
-            .symbols
-            .iter()
-            .any(|known| known.name == symbol.name)
-        {
+        if self.globals.overflow || !self.seen.insert(symbol.name.clone()) {
             return;
         }
-        if self.globals.symbols.len() < MAX_CHILDREN {
+        if self.globals.symbols.len() < MAX_GLOBALS {
             self.globals.symbols.push(symbol);
         } else {
-            self.globals.truncated = true;
+            self.globals.overflow = true;
         }
     }
 }

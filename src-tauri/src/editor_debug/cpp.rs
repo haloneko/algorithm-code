@@ -535,10 +535,135 @@ fn is_draft_file(filename: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[cfg(windows)]
-    use super::super::{
-        input, tests::GDB_TEST, DebugSession, DebugStartRequest, DebugStepRequest, EditorLanguage,
-    };
+    use super::super::{input, DebugStepRequest};
+    use super::super::{tests::GDB_TEST, DebugSession, DebugStartRequest, EditorLanguage};
     use super::*;
+
+    #[test]
+    #[ignore = "requires local GDB, g++ and permission to debug the compiled draft"]
+    fn cpp_pages_bool_arrays_and_packed_vectors() {
+        let _gdb = GDB_TEST.lock().unwrap();
+        let active = ActiveDebug {
+            id: 1,
+            ..Default::default()
+        };
+        let request = DebugStartRequest {
+            python_imports: None,
+            session_id: active.id,
+            language: EditorLanguage::Cpp,
+            source: concat!(
+                "#include <vector>\n",
+                "int main() {\n",
+                "    bool raw[225];\n",
+                "    std::vector<bool> vis(225), empty;\n",
+                "    for (int i = 0; i < 225; ++i) vis[i] = raw[i] = i % 3 == 0 || i >= 192;\n",
+                "    return raw[0];\n",
+                "}\n",
+            )
+            .into(),
+            stdin: String::new(),
+            breakpoints: vec![6],
+        };
+        let (mut session, paused) =
+            DebugSession::start(request, &active, &Pool::default()).unwrap();
+        let reference = |name| {
+            paused
+                .location
+                .scope
+                .variables
+                .iter()
+                .find(|row| row.name == name)
+                .unwrap()
+                .reference
+                .unwrap()
+        };
+        assert!(session
+            .children(reference("empty"), &active)
+            .unwrap()
+            .is_empty());
+        for name in ["raw", "vis"] {
+            let mut rows = session.children(reference(name), &active).unwrap();
+            for _ in 0..2 {
+                let next = rows.pop().unwrap().next_reference.unwrap();
+                rows.extend(session.children(next, &active).unwrap());
+            }
+            assert_eq!(rows.len(), 225, "{name}");
+            for (i, row) in rows.iter().enumerate() {
+                assert_eq!(row.name, format!("[{i}]"));
+                let expected = i % 3 == 0 || i >= 192;
+                // Some libstdc++ Python printers expose vector<bool> as 0/1.
+                if name == "vis" && row.r#type != "bool" {
+                    assert_eq!(row.value, u8::from(expected).to_string(), "{name}[{i}]");
+                } else {
+                    assert_eq!(row.r#type, "bool");
+                    assert_eq!(row.value, expected.to_string(), "{name}[{i}]");
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires local GDB, g++ and permission to debug the compiled draft"]
+    fn cpp_pages_locals_globals_and_fields() {
+        let _gdb = GDB_TEST.lock().unwrap();
+        let declarations = |prefix: &str, count: usize| {
+            (0..count)
+                .map(|i| format!("int {prefix}{i} = {i}; "))
+                .collect::<String>()
+        };
+        let source = format!(
+            "{}\nstruct Item {{ {} private: {} }};\nint main() {{\n{}\nItem item;\nreturn local1;\n}}\n",
+            declarations("global", 200),
+            declarations("pub", 120),
+            declarations("priv", 80),
+            declarations("local", 255),
+        );
+        let active = ActiveDebug {
+            id: 1,
+            ..Default::default()
+        };
+        let request = DebugStartRequest {
+            python_imports: None,
+            session_id: active.id,
+            language: EditorLanguage::Cpp,
+            source,
+            stdin: String::new(),
+            breakpoints: vec![6],
+        };
+        let (mut session, paused) =
+            DebugSession::start(request, &active, &Pool::default()).unwrap();
+        let two_pages =
+            |session: &mut DebugSession, mut first: Vec<DebugVariable>, page_size: usize| {
+                assert_eq!(first.len(), page_size + 1);
+                let next = first.pop().unwrap().next_reference.unwrap();
+                let second = session.children(next, &active).unwrap();
+                assert_eq!(second.len(), page_size);
+                assert!(second.iter().all(|row| row.next_reference.is_none()));
+                first.extend(second);
+                first
+            };
+        let scope = paused.location.scope;
+        let locals = two_pages(&mut session, scope.variables, 128);
+        let item = locals.iter().find(|row| row.name == "item").unwrap();
+        let fields = session.children(item.reference.unwrap(), &active).unwrap();
+        let fields = two_pages(&mut session, fields, 100);
+        let globals = session
+            .children(scope.globals_reference.unwrap(), &active)
+            .unwrap();
+        let globals = two_pages(&mut session, globals, 100);
+        for (rows, prefix, count) in [
+            (&locals, "local", 255),
+            (&globals, "global", 200),
+            (&fields, "pub", 120),
+            (&fields, "priv", 80),
+        ] {
+            for i in 0..count {
+                let name = format!("{prefix}{i}");
+                let row = rows.iter().find(|row| row.name == name).unwrap();
+                assert_eq!(row.value, i.to_string(), "{name}");
+            }
+        }
+    }
 
     #[cfg(windows)]
     #[test]

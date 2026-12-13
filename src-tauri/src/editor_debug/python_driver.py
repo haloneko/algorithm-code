@@ -9,7 +9,10 @@ import types
 from itertools import islice
 
 MAX_ROWS = 128
-MAX_REFERENCES = 2048
+# A graph can have an expandable object per vertex and per edge. Page handles
+# have a separate budget so large containers can still be read to the end.
+MAX_REFERENCES = 65536
+MAX_PAGES = 65536
 MAX_REFERENCE_DEPTH = 32
 VALUE_BUDGET = 320 * 1024
 MAX_VALUE_TEXT = 8 * 1024
@@ -167,8 +170,28 @@ def child_items(value):
     return None
 
 
+def frame_locals_type():
+    # Python 3.13 introduced a native proxy before types exported its type.
+    return type(sys._getframe().f_locals)
+
+
+FRAME_LOCALS_TYPE = frame_locals_type()
+
+
+def namespace_items(mapping):
+    # Never call an arbitrary mapping's methods while inspecting a class body.
+    if any(base is dict for base in TYPE_BASES(type(mapping))):
+        items = dict.items(mapping)
+    elif type(mapping) is FRAME_LOCALS_TYPE:
+        items = mapping.items()
+    else:
+        return ()
+    return ((name, value) for name, value in items if type(name) is str)
+
+
 def limit_wire_text(text, limit):
     # The debugger transport limits encoded JSON rather than Unicode code points.
+    text = str.__getitem__(text, slice(limit))
     text = str.encode(text, "utf-8", "backslashreplace").decode("utf-8")
     if len(json.dumps(text)) <= limit:
         return text
@@ -186,21 +209,32 @@ class Variables:
     def __init__(self):
         self.references = {}
         self.reference_ids = {}
+        self.next_pages = {}
+        self.cursors = {}
+        self.locals = {}
+        self.last_page = None
         self.next_reference = 1
 
     def reset(self):
         self.references.clear()
         self.reference_ids.clear()
+        self.next_pages.clear()
+        self.cursors.clear()
+        self.locals.clear()
+        self.last_page = None
 
     def frame(self, frame):
+        # Re-reading f_locals may create a new proxy for the same paused frame.
+        if frame not in self.locals:
+            self.locals[frame] = frame.f_locals
         return {
             "globalsReference": self.reference(frame.f_globals, (), namespace=True),
-            "variables": self.namespace(frame.f_locals),
+            "variables": self.namespace(self.locals[frame]),
         }
 
     def namespace(self, mapping, ancestors=()):
-        items = ((name, value) for name, value in mapping.copy().items() if type(name) is str)
-        return self.rows(items, ancestors, namespace=True)
+        reference = self.reference(mapping, ancestors, namespace=True)
+        return self.children(reference)
 
     def reference(self, value, ancestors, namespace=False):
         identity = id(value)
@@ -210,29 +244,64 @@ class Variables:
         reference = self.reference_ids.get(key)
         if reference is not None:
             return reference
-        if len(self.references) >= MAX_REFERENCES or (not namespace and child_items(value) is None):
+        if not namespace and (len(self.reference_ids) >= MAX_REFERENCES or child_items(value) is None):
             return None
         reference = self.next_reference
         self.next_reference += 1
-        self.references[reference] = (value, (*ancestors, identity), namespace)
+        self.references[reference] = (value, (*ancestors, identity), namespace, 0)
         self.reference_ids[key] = reference
         return reference
 
+    def page(self, value, namespace, offset):
+        kind = type(value)
+        if not namespace and (kind is list or kind is tuple):
+            end = min(offset + MAX_ROWS, len(value))
+            return [(f"[{i}]", value[i]) for i in range(offset, end)], end < len(value)
+
+        # Keep one lookahead item and the original iterator for each open
+        # mapping or set. An out-of-order request can restart at its offset.
+        key = (id(value), namespace)
+        cursor = self.cursors.pop(key, None)
+        if cursor and cursor[0] == offset:
+            _, first, items = cursor
+            visible = [first]
+        else:
+            source = namespace_items(value) if namespace else child_items(value)
+            items = islice(source or (), offset, None)
+            visible = []
+        visible.extend(islice(items, MAX_ROWS - len(visible)))
+        following = next(items, None)
+        if following is not None:
+            self.cursors[key] = (offset + MAX_ROWS, following, items)
+        return visible, following is not None
+
     def children(self, reference):
+        if self.last_page and self.last_page[0] == reference:
+            return self.last_page[1]
         entry = self.references.get(reference)
         if entry is not None:
-            value, ancestors, namespace = entry
+            value, ancestors, namespace, offset = entry
             try:
-                if namespace:
-                    return self.namespace(value, ancestors)
-                return self.rows(child_items(value) or (), ancestors)
+                visible, more = self.page(value, namespace, offset)
+                result = self.rows(visible, ancestors, namespace)
+                if more:
+                    marker = {"name": "…", "value": "", "type": ""}
+                    continuation = self.next_pages.get(reference)
+                    if continuation is None and len(self.next_pages) < MAX_PAGES:
+                        continuation = self.next_reference
+                        self.next_reference += 1
+                        self.next_pages[reference] = continuation
+                        self.references[continuation] = (value, ancestors, namespace, offset + MAX_ROWS)
+                    if continuation is not None:
+                        marker["nextReference"] = continuation
+                    result.append(marker)
+                self.last_page = (reference, result)
+                return result
             except RuntimeError:
                 pass
         return {"invalidReference": "These variable children are no longer available."}
 
-    def rows(self, items, ancestors=(), namespace=False):
-        items = list(islice(items, MAX_ROWS + 1))
-        visible = items[:MAX_ROWS]
+    def rows(self, visible, ancestors=(), namespace=False):
         value_limit = min(MAX_VALUE_TEXT, VALUE_BUDGET // max(1, len(visible)))
         result = []
         for name, value in visible:
@@ -256,8 +325,6 @@ class Variables:
                 row.setdefault("type", "")
                 row.setdefault("value", "…")
             result.append(row)
-        if len(items) > MAX_ROWS:
-            result.append({"name": "…", "value": "", "type": ""})
         return result
 
 

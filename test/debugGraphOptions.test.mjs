@@ -1,10 +1,65 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activePointers, categoryColor, graphColors, pointerVariables } from "../src/features/problem/visualization/graphOptions.ts";
+import { activePointers, categoryColor, graphColors, graphVariables, stateLabel, statePalette, stateTextColor, vertexStates } from "../src/features/problem/visualization/graphOptions.ts";
 
 const integer = (name, value) => ({ name, value: String(value), type: "int" });
-const locals = (variables, scope = "1:0:walk") => pointerVariables(variables, scope, false);
-const globals = (variables) => pointerVariables(variables, "1:global", true);
+const locals = (variables, scope = "1:0:walk") => graphVariables(variables, scope, false).pointers;
+const globals = (variables) => graphVariables(variables, "1:global", true).pointers;
+
+function list(values) {
+  return values.map((value, index) => integer(`[${index}]`, value));
+}
+
+test("State bindings follow a named container across stops, excluding the graph and internal objects", () => {
+  const vis = { name: "vis", type: "list", reference: 8, value: "[False, True]" };
+  const variables = [vis, { ...vis, name: "g", reference: 9 }, { ...vis, name: "__x__", group: "special" },
+    { ...vis, name: "module", type: "module" }, integer("other", 1)];
+  const { lists } = graphVariables(variables, "1:0:walk", false, 9);
+  assert.equal(lists.length, 1);
+  for (const type of ["tuple", "bool [200]", "int [3]", "std::vector<int>", "const std::vector<bool, std::allocator<bool> > &"]) {
+    const [next] = graphVariables([{ ...vis, type, reference: 33 }], "1:0:walk", false).lists;
+    assert.equal(next.key, lists[0].key);
+    assert.equal(next.reference, 33);
+  }
+  assert.notEqual(graphVariables([vis], "1:global", true).lists[0].key, lists[0].key);
+  assert.notEqual(graphVariables([vis], "1:0:other", false).lists[0].key, lists[0].key);
+});
+
+test("Both debugger boolean conventions leave false unpainted, including all-false and all-true arrays", () => {
+  for (const values of [["True", "False"], ["true", "false"], ["False", "False"], ["true", "true"]]) {
+    const states = vertexStates([0, 1], list(values));
+    assert.equal(states.boolean, true);
+    const palette = statePalette(states, new Map([[0, "#888888"], [1, "#224466"]]));
+    assert.equal(palette.has(0), false);
+    for (const [id, code] of states.values) {
+      const visited = values[id].toLowerCase() === "true";
+      assert.equal(palette.get(code), visited ? "#224466" : undefined);
+      assert.equal(stateLabel(code, states.boolean), visited ? "True" : "False");
+    }
+  }
+});
+
+test("Colors follow state values across steps and index the array by vertex ID", () => {
+  const states = vertexStates([1, 3, 4, 5, 6, 99], list([555, 0, 666, 1, 2, 2, -1]));
+  assert.deepEqual([...states.values], [[1, 0], [3, 1], [4, 2], [5, 2], [6, -1]]);
+  const colors = statePalette(states, new Map());
+  assert.deepEqual([...colors.keys()], [-1, 1, 2]);
+  assert.equal(new Set(colors.values()).size, 3);
+  const next = statePalette(vertexStates([0, 1], list([2, 1])), new Map([[2, "#ffaa66"]]));
+  assert.equal(next.get(1), colors.get(1));
+  assert.equal(next.get(2), "#ffaa66");
+  assert.equal(stateTextColor("#ffffff"), "#000000");
+  assert.equal(stateTextColor("#000000"), "#ffffff");
+});
+
+test("Invalid state data cannot color vertices or masquerade as a zero", () => {
+  for (const value of ["", "'1'", "nan", "0xff", "…", "[0]"]) {
+    assert.equal(vertexStates([0], list([value])), undefined);
+  }
+  assert.equal(vertexStates([0], [{ ...list([0])[0], reference: 3 }]), undefined);
+  assert.equal(vertexStates([0], [{ ...list([0])[0], name: "[1]" }]), undefined);
+  assert.equal(vertexStates([0], []).values.size, 0);
+});
 
 test("Pointer choices retain signed integers but exclude containers, strings, special variables and unsafe IDs", () => {
   const choices = locals([

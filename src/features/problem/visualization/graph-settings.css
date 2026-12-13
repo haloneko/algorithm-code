@@ -28,6 +28,15 @@
   pointer-events: none;
 }
 
+.variable-graph .graph-cancel {
+  pointer-events: auto;
+  cursor: pointer;
+  inline-size: auto;
+  block-size: auto;
+  padding: 3px 8px;
+  font: inherit;
+}
+
 /* Short steps temporarily lock these controls. Don't flash the disabled state. */
 .variable-graph .ui-select:disabled { transition: opacity 0s 200ms; }
 
@@ -98,7 +107,7 @@
 .graph-settings__group + .graph-settings__group { border-block-start: 1px solid var(--workbench-border); }
 .graph-settings__row { justify-content: space-between; }
 .graph-settings__row strong { flex: none; }
-.graph-settings__row :last-child,
+.graph-settings__row > :last-child,
 .graph-settings p {
   font-size: var(--ui-font-size-caption);
   line-height: 1.5;
@@ -115,7 +124,48 @@
   cursor: pointer;
 }
 
-.graph-pointer code { flex: 1; }
+.graph-state-values { cursor: pointer; }
+.graph-state-values input {
+  appearance: none;
+  inline-size: 30px;
+  block-size: 17px;
+  border: 1px solid var(--muted-color);
+  border-radius: 10px;
+  background: var(--window-background);
+  cursor: pointer;
+}
+.graph-state-values input::before {
+  content: "";
+  display: block;
+  margin: 2px;
+  inline-size: 11px;
+  block-size: 11px;
+  border-radius: 50%;
+  background: var(--muted-color);
+}
+.graph-state-values input:checked {
+  border-color: var(--accent-color);
+  background: var(--accent-color);
+}
+.graph-state-values input:checked::before {
+  margin-inline-start: auto;
+  background: var(--window-background);
+}
+
+.graph-settings .ui-select.graph-binding {
+  flex: none;
+  inline-size: auto;
+  block-size: 26px;
+  font-size: var(--ui-font-size-caption);
+  color: var(--accent-color);
+}
+.graph-pointer { gap: 5px; }
+.graph-pointer code { flex: 1; min-inline-size: 2ch; }
+.graph-pointer__value {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .graph-pointer span[data-missing] { color: var(--warning-color); }
 .graph-pointer > span { font-size: var(--ui-font-size-caption); }
 .graph-settings__colors {

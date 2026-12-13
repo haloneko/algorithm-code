@@ -158,52 +158,29 @@
   --breakpoint-dot: var(--breakpoint-color);
 }
 
-.code-editor__surface [data-debug-position] :is(.cm-content, .cm-lineNumbers) {
-  position: relative;
-}
-
-.code-editor__surface [data-debug-position] .cm-content::before,
-.code-editor__surface [data-debug-position] .cm-lineNumbers::after {
+.code-editor__surface [data-breakpoint-space] .cm-lineNumbers .cm-debug-paused::after {
   content: "";
   position: absolute;
-  pointer-events: none;
-  transform: translateY(var(--debug-line-top));
-}
-
-.code-editor__surface [data-debug-position] .cm-content::before {
-  inset-block-start: 0;
-  inset-inline: var(--space-sm);
-  block-size: var(--debug-line-height);
-  z-index: -1;
-  background: var(--debug-current-line-background);
-}
-
-.code-editor__surface [data-debug-position] .cm-lineNumbers::after {
-  inset-block-start: calc((var(--debug-line-height) - var(--debug-arrow-size)) / 2);
+  inset-block-start: 50%;
   inset-inline-start: calc((var(--breakpoint-space) - var(--debug-arrow-size)) / 2);
   inline-size: var(--debug-arrow-size);
   block-size: var(--debug-arrow-size);
   background: var(--debug-position-color);
   mask: url("../icons/execution-pointer.svg?no-inline") center / contain no-repeat;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .code-editor__surface [data-debug-position="move"] .cm-content::before,
-  .code-editor__surface [data-debug-position="move"] .cm-lineNumbers::after {
-    transition: transform 160ms ease-out;
-  }
+  transform: translateY(-50%);
 }
 
 .code-editor__surface [data-breakpoint-space] .cm-lineNumbers .cm-debug-breakpoint.cm-debug-paused::before {
   background-position-x: calc(-1 * var(--debug-marker-offset));
 }
 
-.code-editor__surface [data-debug-position] .cm-lineNumbers:has(.cm-debug-breakpoint.cm-debug-paused)::after {
-  transform: translate(var(--debug-marker-offset), var(--debug-line-top));
+.code-editor__surface [data-breakpoint-space] .cm-lineNumbers .cm-debug-breakpoint.cm-debug-paused::after {
+  transform: translate(var(--debug-marker-offset), -50%);
 }
 
 .code-editor__surface .cm-editor .cm-line.cm-debug-current-line {
-  background-color: transparent;
+  background-color: var(--debug-current-line-background);
+  background-clip: content-box;
 }
 
 .code-editor__surface .cm-scroller {

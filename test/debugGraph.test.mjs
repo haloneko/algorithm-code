@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GraphDataError, loadGraph, sameGraph } from "../src/features/problem/visualization/graphData.ts";
+import { loadModules } from "./loadModules.mjs";
+
+const [{ GraphDataError, loadGraph, sameGraph }] = await loadModules("/src/features/problem/visualization/graphData.ts");
 
 function inspector(rows, mode) {
   const variable = { name: "graph", type: "list", value: "[[…], …]", reference: 1 };
@@ -21,6 +23,66 @@ function inspector(rows, mode) {
     load: (format, get = async (ref) => refs.get(ref)) => loadGraph(variable, format, get, controller.signal, mode),
   };
 }
+
+function pagedInspector(rows, size = 128, mode) {
+  const fixture = inspector(rows, mode);
+  const { refs } = fixture;
+  let nextReference = refs.size + 1;
+  for (const [reference, items] of [...refs]) {
+    let current = reference;
+    for (let offset = 0; offset < items.length; offset += size) {
+      const page = items.slice(offset, offset + size);
+      refs.set(current, page);
+      if (offset + size < items.length) {
+        page.push({ name: "…", value: "", type: "", nextReference });
+        current = nextReference++;
+      }
+    }
+  }
+  return fixture;
+}
+
+test("Graph reads every page of both matrix axes and retains the last vertex", async () => {
+  const n = 257;
+  const matrix = Array.from({ length: n }, () => Array(n).fill(0));
+  matrix[0][128] = 3;
+  matrix[128][256] = 7;
+  matrix[256][0] = 9;
+  const graph = await pagedInspector(matrix).load("matrix");
+  assert.equal(graph.nodes.length, n);
+  assert.deepEqual(graph.edges, [
+    { from: 0, to: 128, weight: 3 }, { from: 128, to: 256, weight: 7 }, { from: 256, to: 0, weight: 9 },
+  ]);
+});
+
+test("Pagination covers long neighbor lists, weighted tuples, and edge lists", async () => {
+  const neighbors = Array.from({ length: 301 }, (_, i) => [i, i + 1, i % 3]);
+  const rows = neighbors.map(() => []);
+  rows[300] = neighbors;
+  const list = await pagedInspector(rows, 100, "distanceColor").load("list");
+  const edges = await pagedInspector(neighbors.map((row) => [300, ...row]), 128, "distanceColor").load("edges");
+  assert.deepEqual(list, edges);
+  assert.equal(list.edges.length, 301);
+  assert.deepEqual(list.edges[300], { from: 300, to: 300, weight: 301, color: "0" });
+});
+
+test("A cancelled, failed or cyclic continuation never yields a partial graph", async () => {
+  const { controller, refs, load } = pagedInspector([[1], [0], []], 1);
+  const next = refs.get(1).at(-1).nextReference;
+  await assert.rejects(load("list", async (ref) => {
+    if (ref === next) throw new Error("lost page");
+    return refs.get(ref);
+  }), /lost page/);
+  refs.get(next).at(-1).nextReference = next;
+  await assert.rejects(load("list"), /Invalid variable page/);
+  const calls = [];
+  await assert.rejects(load("list", async (ref) => {
+    calls.push(ref);
+    if (ref === next) controller.abort();
+    return refs.get(ref);
+  }), { name: "AbortError" });
+  assert.deepEqual(calls, [1, next]);
+});
 
 test("A repeated graph can reuse paths only when all rendered data is unchanged", async () => {
   const graph = await inspector([[0, 1, 7, 3], [1, 2, 4, 8]], "distanceColor").load("edges");

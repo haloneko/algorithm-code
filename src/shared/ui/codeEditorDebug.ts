@@ -36,33 +36,10 @@ export const debugLine = StateField.define<number | undefined>({
     }
     return line;
   },
-  provide: (field) => [
-    EditorView.decorations.compute([field, "doc"], (state) => {
-      const line = state.field(field);
-      return line === undefined ? Decoration.none : Decoration.set(currentLine.range(state.doc.line(line).from));
-    }),
-    // Keep both indicators on stable parents. CodeMirror recycles individual
-    // lines and gutter elements when the viewport changes.
-    EditorView.updateListener.of(({ view, state, startState, geometryChanged }) => {
-      const line = state.field(field);
-      const previous = startState.field(field);
-      if (line === previous && (!line || !geometryChanged)) return;
-      const { scrollDOM, scaleY } = view;
-      if (line === undefined) {
-        delete scrollDOM.dataset.debugPosition;
-        return;
-      }
-      const block = view.lineBlockAt(state.doc.line(line).from);
-      const top = (view.documentPadding.top + block.top) / scaleY;
-      const last = parseFloat(scrollDOM.style.getPropertyValue("--debug-line-top"));
-      if (line !== previous || top !== last) {
-        const move = previous !== undefined && previous !== line && Math.abs(top - last) <= 8 * block.height / scaleY;
-        scrollDOM.dataset.debugPosition = move ? "move" : "show";
-        scrollDOM.style.setProperty("--debug-line-top", `${top}px`);
-      }
-      scrollDOM.style.setProperty("--debug-line-height", `${block.height / scaleY}px`);
-    }),
-  ],
+  provide: (field) => EditorView.decorations.compute([field, "doc"], (state) => {
+    const line = state.field(field);
+    return line === undefined ? Decoration.none : Decoration.set(currentLine.range(state.doc.line(line).from));
+  }),
 });
 
 export function showDebugLine(view: EditorView, requested: number | undefined, reveal: boolean) {
