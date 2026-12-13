@@ -1,25 +1,14 @@
 import { linter, type Diagnostic } from "@codemirror/lint";
-import { EditorState, StateEffect, StateField, type Text } from "@codemirror/state";
+import { EditorState, type Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { fallbackLocale, t, type Locale } from "../../i18n";
+import { fallbackLocale, t } from "../../i18n";
 import type { CodeLanguage } from "../codeLanguages";
 import { checkCpp, cppDiagnostics } from "./analysis/cpp/diagnostics";
 import { checkPython, pythonDiagnostics } from "./analysis/python/diagnostics";
+import { diagnosticOptions } from "./diagnosticOptions";
 import { syntaxDiagnostics } from "./languageSupport";
 
-interface DiagnosticOptions {
-  environment?: { pythonBuiltins: ReadonlySet<string>; cppPrefix: string };
-  locale?: Locale;
-}
-
-export const setDiagnosticOptions = StateEffect.define<DiagnosticOptions>();
-const diagnosticOptions = StateField.define<DiagnosticOptions>({
-  create: () => ({}),
-  update(value, transaction) {
-    for (const effect of transaction.effects) if (effect.is(setDiagnosticOptions)) return effect.value;
-    return value;
-  },
-});
+export { setDiagnosticOptions } from "./diagnosticOptions";
 
 function localSyntax(view: EditorView): Diagnostic[] {
   const language = view.state.field(diagnosticOptions).locale ?? fallbackLocale;
