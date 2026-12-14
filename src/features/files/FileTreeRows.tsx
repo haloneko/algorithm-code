@@ -1,13 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { t } from "../../i18n";
-import { ContextMenu } from "../../shared/ContextMenu";
+import { registerShortcutScope } from "../../shared/keybindings";
+import { commandEntries, ContextMenu } from "../../shared/ContextMenu";
 import { Input } from "../../shared/ui/Fields";
 import { Icon } from "../../shared/Icon";
 import { FileTypeIcon } from "../../shared/FileTypeIcon";
-import { useFileSession, type FolderEntry } from "../../shared/fileSession";
+import { useFileSession, type FileShellAction, type FolderEntry } from "../../shared/fileSession";
 import type { SidebarNavigationProps } from "../../workspace/sidebarMenu";
 import "./file-tree.css";
+
+const windowsShell = typeof navigator !== "undefined" && navigator.platform.startsWith("Win");
+
+function canPasteFiles(path: string) {
+  return invoke<boolean>("can_paste_files", { path }).catch(() => false);
+}
 
 function indent(depth: number) {
   return { "--menu-indent": `${Math.min(depth * 12, 72)}px` } as CSSProperties;
@@ -70,16 +77,17 @@ function NameField({ directory, initial, onCancel, onSave }: {
   </div>;
 }
 
-function TreeNode({ entry, depth, revision, root = false }: {
+function TreeNode({ entry, depth, revision, selection, root = false }: {
   entry: FolderEntry;
   depth: number;
   revision: number;
+  selection: { path?: string; select(path: string): void };
   root?: boolean;
 }) {
   const files = useFileSession();
   const { path, name, isDirectory } = entry;
   const anchor = useRef<HTMLButtonElement>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number }>();
+  const [menu, setMenu] = useState<{ x: number; y: number; canPaste: boolean }>();
   const [editing, setEditing] = useState<"create" | "createFolder" | "rename">();
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState(root);
@@ -113,17 +121,53 @@ function TreeNode({ entry, depth, revision, root = false }: {
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   }
 
+  async function shell(action: FileShellAction) {
+    setError("");
+    try {
+      await files.fileShellAction(entry, action);
+      if (action === "paste" && isDirectory) setExpanded(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
+  function openMenu(x: number, y: number) {
+    const pending = { x, y, canPaste: false };
+    setMenu(pending);
+    if (windowsShell) {
+      void canPasteFiles(path).then(canPaste => {
+        if (canPaste) setMenu(current => current === pending ? { ...pending, canPaste } : current);
+      });
+    }
+  }
+
+  const clipboard = {
+    "editor.cut": () => shell("cut"),
+    "editor.copy": () => shell("copy"),
+    "editor.paste": async () => { if (await canPasteFiles(path)) await shell("paste"); },
+  };
+  useEffect(() => {
+    if (windowsShell && anchor.current && !files.busy) {
+      return registerShortcutScope(anchor.current, "editor", clipboard);
+    }
+  });
+
   const creating = editing === "create" || editing === "createFolder";
   return <li style={indent(depth)}>
     {editing === "rename" ?
       <NameField directory={isDirectory} initial={name} onCancel={() => setEditing(undefined)}
         onSave={name => files.editFolderFile(entry, { action: "rename", name })} /> :
       <button type="button" ref={anchor} title={path} className={isDirectory ? "file-tree__folder-toggle" : undefined}
-        aria-expanded={isDirectory ? expanded : undefined} aria-current={files.path === path || undefined}
-        onClick={() => isDirectory ? setExpanded(value => !value) : void files.openPath(path)}
+        aria-expanded={isDirectory ? expanded : undefined} aria-current={selection.path === path || undefined}
+        onClick={() => {
+          selection.select(path);
+          if (isDirectory) setExpanded(value => !value);
+          else void files.openPath(path);
+        }}
         onContextMenu={event => {
           event.preventDefault();
-          setMenu({ x: event.clientX, y: event.clientY });
+          selection.select(path);
+          openMenu(event.clientX, event.clientY);
         }}
         onKeyDown={event => {
           if (files.busy || event.repeat || (event.key !== "F2" && event.key !== "Delete")) return;
@@ -143,8 +187,17 @@ function TreeNode({ entry, depth, revision, root = false }: {
           { id: "createFolder", label: t("fileNewFolder"), run: files.busy ? undefined : () => start("createFolder") },
           { id: "refresh", label: t("fileFolderRefresh"), run: () => { setExpanded(true); setRefresh(n => n + 1); } },
         ] : []),
-        { id: "rename", label: t("fileRename"), separated: isDirectory, run: files.busy ? undefined : () => start("rename") },
+        ...(windowsShell ? [
+          { id: "reveal", label: t("fileReveal"), separated: isDirectory, run: files.busy ? undefined : () => shell("reveal") },
+          ...commandEntries({
+            "editor.cut": files.busy ? undefined : clipboard["editor.cut"],
+            "editor.copy": files.busy ? undefined : clipboard["editor.copy"],
+            "editor.paste": !files.busy && menu.canPaste ? () => shell("paste") : undefined,
+          }, "editor.cut"),
+        ] : []),
+        { id: "rename", label: t("fileRename"), separated: isDirectory || windowsShell, run: files.busy ? undefined : () => start("rename") },
         { id: "trash", label: t("fileDelete"), run: files.busy ? undefined : remove },
+        ...(root ? commandEntries({ "file.closeFolder": files.busy ? undefined : files.closeFolder }, "file.closeFolder") : []),
       ]} onDismiss={restore => { setMenu(undefined); if (restore) anchor.current?.focus(); }} />}
     {isDirectory && expanded && <ul className="workbench-sidebar__items">
       {creating && <li style={indent(depth + 1)}>
@@ -153,13 +206,19 @@ function TreeNode({ entry, depth, revision, root = false }: {
       </li>}
       {loading && !entries.length && <li className="workbench-sidebar__status">{t("fileFolderLoading")}</li>}
       {loadError && <li className="workbench-sidebar__status" role="alert">{loadError}</li>}
-      {!loadError && entries.map(child => <TreeNode key={child.path} entry={child} depth={depth + 1} revision={revision + refresh} />)}
+      {!loadError && entries.map(child => <TreeNode key={child.path} entry={child} depth={depth + 1}
+        selection={selection} revision={revision + refresh} />)}
     </ul>}
   </li>;
 }
 
 export function FileTreeRows({ depth }: SidebarNavigationProps) {
   const files = useFileSession();
+  const [selectedPath, select] = useState(files.path);
+  useEffect(() => {
+    select(files.path);
+  }, [files.activeId, files.path, files.folder?.path]);
+
   if (!files.folder) {
     return <li style={indent(depth)}>
       <button type="button" disabled={files.busy} onClick={() => void files.openFolder()}>
@@ -169,5 +228,5 @@ export function FileTreeRows({ depth }: SidebarNavigationProps) {
   }
 
   return <TreeNode key={files.folder.path} entry={files.folder} depth={depth}
-    revision={files.folderRevision} root />;
+    selection={{ path: selectedPath, select }} revision={files.folderRevision} root />;
 }

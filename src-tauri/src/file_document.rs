@@ -9,6 +9,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 #[cfg(desktop)]
 use tauri_plugin_dialog::DialogExt;
 
+#[cfg(windows)]
+mod windows_shell;
+
 #[derive(Clone, Default)]
 pub(crate) struct FileState(Arc<Mutex<Option<PathBuf>>>);
 
@@ -315,6 +318,91 @@ pub(crate) async fn edit_folder_file(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn can_paste_files(
+    folder: State<'_, FolderState>,
+    path: String,
+) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let folder = folder.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            checked_path(&folder, Path::new(&path))
+                .is_ok_and(|source| source == Path::new(&path) && windows_shell::can_paste(&source))
+        })
+        .await
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (folder, path);
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn file_shell_action(
+    window: tauri::WebviewWindow,
+    folder: State<'_, FolderState>,
+    state: State<'_, FileState>,
+    path: String,
+    action: ShellAction,
+) -> Result<ShellResult, String> {
+    let folder = folder.inner().clone();
+    let state = state.inner().clone();
+    #[cfg(windows)]
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = checked_path(&folder, Path::new(&path))?;
+        if source != Path::new(&path) {
+            return Err("fileInvalidTarget".into());
+        }
+        #[cfg(windows)]
+        {
+            let result = windows_shell::run(owner, &source, action)?;
+            if !result.moves.is_empty() {
+                let mut current = state.0.lock().map_err(|e| e.to_string())?;
+                for (old, new) in &result.moves {
+                    if let Some(tail) = current
+                        .as_ref()
+                        .and_then(|p| p.strip_prefix(&old.path).ok())
+                    {
+                        let mut path = PathBuf::from(&new.path);
+                        if !tail.as_os_str().is_empty() {
+                            path.push(tail);
+                        }
+                        *current = Some(path);
+                        break;
+                    }
+                }
+            }
+            Ok(result)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (window, state, action);
+            Err("fileShellUnavailable".into())
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ShellAction {
+    Reveal,
+    Copy,
+    Cut,
+    Paste,
+}
+
+#[derive(Default, Serialize)]
+pub(crate) struct ShellResult {
+    moves: Vec<(FolderEntry, FolderEntry)>,
+    error: Option<String>,
 }
 
 #[tauri::command]

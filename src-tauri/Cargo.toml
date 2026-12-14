@@ -32,5 +32,6 @@ tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
+clipboard-win = { version = "5.5", features = ["std"] }
 webview2-com = "0.39"
-windows = "0.62"
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell_Common"] }
