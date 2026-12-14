@@ -11,6 +11,7 @@ import { openWorkspaceTarget } from "../../workspace/navigation";
 import { debugVariableScope } from "./debugScopes";
 import { canLoadDebugVariables, debugSourceTarget, type DebugVariable, type LocalDebug } from "./localDebug";
 import { readVariablePages } from "./variablePages";
+import { valueKind } from "./variableValue";
 import { useDelayedBusy } from "./useDelayedBusy";
 import { isGraphContainer } from "./visualization/graphData";
 import { graphFormats, graphWorkspaceTarget, type GraphTarget } from "./visualization/graphTarget";
@@ -179,13 +180,6 @@ function VariableCategory({ category, variables, context }: {
       </div>
     </li>
   );
-}
-
-function valueKind(type: string, value: string) {
-  if (/^(?:str|bytes|string|std::.*string)\b/.test(type) || /^["']/.test(value)) return "string";
-  if (/^(?:bool|NoneType)$/.test(type) || /^(?:True|False|None|true|false|nullptr)$/.test(value)) return "literal";
-  if (/^[+-]?(?:\d[\d.eE+-]*|0x[\da-f]+)$/i.test(value)) return "number";
-  return undefined;
 }
 
 interface VariableObservation {

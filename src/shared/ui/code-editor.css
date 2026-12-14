@@ -195,6 +195,32 @@
   color: var(--accent-color);
 }
 
+.code-editor__surface .debug-hover {
+  max-inline-size: min(64ch, 80vw);
+  max-block-size: min(18em, 42vh);
+  overflow: auto;
+  padding: 6px 10px;
+  font: var(--editor-font-size)/1.5 var(--editor-font-family);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.debug-hover strong {
+  margin-inline-end: 1em;
+  color: var(--accent-color);
+  font-weight: 600;
+}
+
+.debug-hover span {
+  color: var(--muted-color);
+  font-size: 0.9em;
+}
+
+.debug-hover__value { white-space: pre-wrap; }
+.debug-hover__value[data-kind="number"] { color: var(--debug-variable-number); }
+.debug-hover__value[data-kind="string"] { color: var(--debug-variable-string); }
+.debug-hover__value[data-kind="literal"] { color: var(--debug-variable-literal); }
+
 .code-editor__surface .cm-tooltip.cm-call-signature {
   max-inline-size: min(76ch, 92vw);
   padding: 5px var(--space-sm);
