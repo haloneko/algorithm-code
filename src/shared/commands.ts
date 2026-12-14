@@ -3,6 +3,7 @@ import {
   redoSelection, toggleTabFocusMode, undo, undoSelection,
 } from "@codemirror/commands";
 import { searchKeymap, selectNextOccurrence } from "@codemirror/search";
+import { foldAll, foldCode, unfoldAll, unfoldCode } from "@codemirror/language";
 import type { KeyBinding } from "@codemirror/view";
 import type { MessageKey } from "../i18n";
 import { columnSelectDown, columnSelectUp, cursorsAtLineEnds, selectAllOccurrences, selectionOnly } from "./editor/multiCursor";
@@ -45,6 +46,7 @@ export const editorKeymap: KeyBinding[] = [
 
 // Look up the shortcut by the same command the menu executes.
 export const editorActions = {
+  fold: foldCode, unfold: unfoldCode, foldAll, unfoldAll,
   undo, redo, selectAll, selectLine, expandSelection: selectParentSyntax,
   cursorAbove: addCursorAbove, cursorBelow: addCursorBelow, cursorsAtLineEnds, undoSelection: undoCursor,
   columnSelectUp, columnSelectDown, selectNextOccurrence, selectAllOccurrences,
@@ -90,6 +92,10 @@ export const commands = {
   "editor.replace": { scope: "editor", titleKey: "editorReplace", configurable: true, defaultKey: "Ctrl+H" },
   "editor.rename": { scope: "editor", titleKey: "editorRename", configurable: true, defaultKey: "F2" },
   "editor.formatDocument": { scope: "editor", titleKey: "editorFormatDocument", configurable: true, defaultKey: "Alt+Shift+F" },
+  "editor.fold": { scope: "editor", titleKey: "editorFold", configurable: true, defaultKey: "Ctrl+Shift+BracketLeft" },
+  "editor.unfold": { scope: "editor", titleKey: "editorUnfold", configurable: true, defaultKey: "Ctrl+Shift+BracketRight" },
+  "editor.foldAll": { scope: "editor", titleKey: "editorFoldAll", configurable: true, defaultKey: "Ctrl+Alt+BracketLeft" },
+  "editor.unfoldAll": { scope: "editor", titleKey: "editorUnfoldAll", configurable: true, defaultKey: "Ctrl+Alt+BracketRight" },
   "editor.toggleBreakpoint": { scope: "editor", titleKey: "problemDebugToggleBreakpoint", configurable: true, defaultKey: "F9" },
   "editor.runToCursor": { scope: "editor", titleKey: "problemDebugRunToCursor", configurable: true, defaultKey: "Ctrl+F10" },
   "workbench.toggleSidebar": { scope: "workspace", titleKey: "sidebarToggle", configurable: true, defaultKey: "Mod+B" },

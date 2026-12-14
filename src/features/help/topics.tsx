@@ -52,6 +52,7 @@ function EditGuide() {
       <div className="shortcut-settings">
         <ShortcutList ids={[
           "editor.find", "editor.replace", "editor.rename", "editor.formatDocument", "editor.cursorAbove", "editor.cursorBelow",
+          "editor.fold", "editor.unfold", "editor.foldAll", "editor.unfoldAll",
           "editor.columnSelectUp", "editor.columnSelectDown", "editor.selectNextOccurrence",
           "editor.selectAllOccurrences", "editor.toggleBreakpoint", "editor.runToCursor", "window.openTerminal", "workbench.toggleSidebar",
         ]} overrides={settings?.keybindings} />

@@ -303,6 +303,45 @@
   --completion-icon: url("../icons/completion.svg?no-inline#keyword");
 }
 
+.code-editor__surface .cm-foldGutter .cm-gutterElement {
+  display: grid;
+  place-items: center;
+  min-inline-size: 1em;
+  padding: 0;
+  cursor: pointer;
+}
+
+.code-editor__surface .cm-foldGutter span {
+  display: inline-block;
+  inline-size: 1em;
+  block-size: 1em;
+  padding: 0;
+  background-color: currentColor;
+  mask: url("../icons/chevron-right.svg") center / contain no-repeat;
+}
+
+.cm-foldGutter .cm-foldOpen {
+  transform: rotate(90deg);
+  opacity: 0.45;
+}
+
+.cm-gutters:hover .cm-foldOpen,
+.cm-foldGutter .cm-activeLineGutter .cm-foldOpen { opacity: 1; }
+@media (hover: none) {
+  .cm-foldGutter .cm-foldOpen { opacity: 1; }
+}
+
+.cm-foldGutter .cm-gutterElement:hover { color: var(--text-color); }
+.code-editor__surface .cm-editor .cm-foldPlaceholder {
+  margin-inline: 0.3em;
+  padding-inline: 0.35em;
+  border: 0;
+  border-radius: 3px;
+  background: var(--navigation-hover);
+  color: var(--muted-color);
+}
+.code-editor__surface .cm-editor .cm-foldPlaceholder:hover { color: var(--accent-color); }
+
 .code-editor__surface [data-breakpoint-space] .cm-lineNumbers {
   --breakpoint-space: min(18px, calc(2ch + 4px));
   --breakpoint-radius: calc(var(--breakpoint-space) * 0.22);
@@ -375,7 +414,7 @@
   background-clip: content-box;
 }
 
-.code-editor__surface[data-line-highlight="all"] .cm-lineNumbers .cm-gutterElement.cm-debug-paused {
+.code-editor__surface[data-line-highlight="all"] .cm-gutters .cm-gutterElement.cm-debug-paused {
   background-color: var(--debug-current-line-background);
 }
 

@@ -17,6 +17,7 @@ import { codeLanguageExtensions, codeAutocomplete } from "../../shared/editor/la
 import { useFileSession } from "../../shared/fileSession";
 import { codeEditorBreakpointGutter, breakpointLines, debugLine, showDebugLine } from "../../shared/ui/codeEditorDebug";
 import { codeSyntaxHighlighting } from "../../shared/ui/codeEditorTheme";
+import { codeEditorFolding } from "../../shared/ui/codeEditorFolding";
 import { CodeEditorSurface, codeEditorContent, codeEditorSurfaceExtensions } from "../../shared/ui/CodeEditorSurface";
 import { EditorActionsContext } from "./editorActions";
 import { editorClipboardTarget, registerMenuEditor } from "./editorMenu";
@@ -114,7 +115,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
       doc: filesRef.current.text,
       extensions: [
         codeEditorSurfaceExtensions, overtypeExtension,
-        ...(syntax ? [codeLanguageExtensions(syntax)] : []),
+        ...(syntax ? [codeLanguageExtensions(syntax), codeEditorFolding()] : []),
         codeSyntaxHighlighting,
         codeEditorContent(t("fileEditor")), breakpointGutter.of([]),
         breakpointLines, debugLine, readOnly.of([]), debugValues.of([]), debugInlineValues,
