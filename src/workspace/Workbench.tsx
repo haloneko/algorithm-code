@@ -318,7 +318,8 @@ export function Workbench() {
   const setEditorStatus = useCallback((tabId: string, status?: EditorStatus) => {
     setEditorStatusState((current) => {
       const previous = current[tabId];
-      if (status && previous?.line === status.line && previous.column === status.column && previous.cursors === status.cursors) return current;
+      if (status && previous?.line === status.line && previous.column === status.column &&
+          previous.cursors === status.cursors && previous.overtype === status.overtype) return current;
       if (!status && !current[tabId]) return current;
       const next = { ...current };
       if (status) next[tabId] = status;
@@ -582,6 +583,7 @@ export function Workbench() {
         {focusRegion === "page" && activeDocument && <div className="workbench-status__details">
           {activeDocument.error && <span role="alert" className="workbench-status__error">{activeDocument.error}</span>}
           {activeDocument.path && !activeDocument.language && <span>{t("fileUnsupportedLanguage")}</span>}
+          {focusedStatus?.overtype && <span title={t("editorOvertypeHint")}>{t("editorOvertype")}</span>}
           <span>{focusedStatus && focusedStatus.cursors > 1
             ? t("editorCursorCount", { count: focusedStatus.cursors })
             : t("problemEditorPosition", { line: focusedStatus?.line ?? 1, column: focusedStatus?.column ?? 1 })}</span>

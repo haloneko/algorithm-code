@@ -11,6 +11,14 @@ const THEME_KEY: &str = "theme";
 const LOG_MAX_SIZE_KEY: &str = "logMaxSizeMib";
 const EDITOR_DEFAULT_LANGUAGE_KEY: &str = "editorDefaultLanguage";
 const SYSTEM_LANGUAGE: &str = "system";
+const CURSOR_STYLES: &[&str] = &[
+    "line",
+    "line-thin",
+    "block",
+    "block-outline",
+    "underline",
+    "underline-thin",
+];
 const UI_LOCALES: &str = include_str!(concat!(env!("OUT_DIR"), "/ui-locales.txt"));
 const FONT_PRESETS: &[&str] = &["system", "yahei", "serif", "monospace", "fira-code"];
 pub const DEFAULT_LOG_MAX_SIZE_MIB: u32 = 5;
@@ -61,6 +69,34 @@ const RULES: &[(&str, Rule)] = &[
         Rule::Choice {
             default: "fira-code",
             alternatives: &[FONT_PRESETS, &["interface"]],
+        },
+    ),
+    (
+        "editorCursorStyle",
+        Rule::Choice {
+            default: "line",
+            alternatives: &[CURSOR_STYLES],
+        },
+    ),
+    (
+        "editorCursorBlinking",
+        Rule::Choice {
+            default: "blink",
+            alternatives: &[&["smooth", "phase", "expand", "solid"]],
+        },
+    ),
+    (
+        "editorOvertypeCursorStyle",
+        Rule::Choice {
+            default: "block",
+            alternatives: &[CURSOR_STYLES],
+        },
+    ),
+    (
+        "editorLineHighlight",
+        Rule::Choice {
+            default: "all",
+            alternatives: &[&["line", "gutter", "none"]],
         },
     ),
     (
@@ -285,6 +321,7 @@ mod tests {
                 "uiLanguage": false,
                 "uiFont": "interface",
                 "uiFontSize": 17.5,
+                "editorCursorBlinking": "invalid",
                 "logMaxSizeMib": -1,
             }),
         )?;
@@ -295,6 +332,10 @@ mod tests {
         assert_eq!(loaded["uiFontSize"], 16);
         assert_eq!(loaded["editorFont"], "fira-code");
         assert_eq!(loaded["editorFontSize"], 13);
+        assert_eq!(loaded["editorCursorStyle"], "line");
+        assert_eq!(loaded["editorCursorBlinking"], "blink");
+        assert_eq!(loaded["editorOvertypeCursorStyle"], "block");
+        assert_eq!(loaded["editorLineHighlight"], "all");
         assert_eq!(loaded["editorFontSizeMode"], "custom");
         assert_eq!(loaded[EDITOR_DEFAULT_LANGUAGE_KEY], "cpp");
         assert_eq!(loaded["editorDiagnosticLanguage"], "original");
@@ -310,6 +351,10 @@ mod tests {
                 "uiFontSize": 20,
                 "editorFont": "interface",
                 "editorFontSize": 40,
+                "editorCursorStyle": "underline-thin",
+                "editorCursorBlinking": "smooth",
+                "editorOvertypeCursorStyle": "block-outline",
+                "editorLineHighlight": "gutter",
                 "editorFontSizeMode": "interface",
                 "editorDefaultLanguage": "python",
                 "editorDiagnosticLanguage": "localized",
@@ -322,6 +367,10 @@ mod tests {
         assert_eq!(followed["uiFont"], "fira-code");
         assert_eq!(followed["editorFont"], "interface");
         assert_eq!(followed["editorFontSize"], 40);
+        assert_eq!(followed["editorCursorStyle"], "underline-thin");
+        assert_eq!(followed["editorCursorBlinking"], "smooth");
+        assert_eq!(followed["editorOvertypeCursorStyle"], "block-outline");
+        assert_eq!(followed["editorLineHighlight"], "gutter");
         assert_eq!(followed["editorFontSizeMode"], "interface");
         assert_eq!(followed[EDITOR_DEFAULT_LANGUAGE_KEY], "python");
         assert_eq!(followed["editorDiagnosticLanguage"], "localized");
