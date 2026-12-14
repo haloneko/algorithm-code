@@ -47,6 +47,7 @@
   --editor-active-line-background: color-mix(in srgb, var(--text-color) 5%, transparent);
   --editor-active-line-number: light-dark(#105bc1, #71cbff);
   --editor-indent-guide: color-mix(in srgb, var(--muted-color) 23%, transparent);
+  --editor-active-indent-guide: color-mix(in srgb, var(--muted-color) 65%, transparent);
   --editor-selection-background: var(--navigation-selected);
   --editor-focused-selection-background: light-dark(#dad9f6, #344567);
   --editor-matching-bracket-background: #328c8252;

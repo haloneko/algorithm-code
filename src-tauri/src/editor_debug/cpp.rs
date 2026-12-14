@@ -257,6 +257,48 @@ impl Debugger {
         self.location(stopped, false, active)
     }
 
+    pub(super) fn watch(
+        &mut self,
+        frame: u32,
+        expressions: &[String],
+        active: &ActiveDebug,
+    ) -> Result<Vec<Option<String>>> {
+        let deadline = Instant::now() + DEBUG_TIMEOUT;
+        self.in_frame(frame, deadline, active, |debugger| {
+            // Never call into the inferior during automatic refresh.
+            let guard = debugger.exchange("-gdb-set may-call-functions off", deadline, active)?;
+            if guard.class != "done" {
+                return Ok(vec![None; expressions.len()]);
+            }
+            let mut results = Vec::with_capacity(expressions.len());
+            for expression in expressions {
+                if !read_only_watch(expression) {
+                    results.push(None);
+                    continue;
+                }
+                let command = format!("-data-evaluate-expression {}", mi::argument(expression));
+                let mut result = debugger.exchange(&command, deadline, active)?;
+                if result.class == "error" {
+                    if let Some(native) =
+                        debugger.vector_watch(frame, expression, deadline, active)?
+                    {
+                        let command =
+                            format!("-data-evaluate-expression {}", mi::argument(&native));
+                        result = debugger.exchange(&command, deadline, active)?;
+                    }
+                }
+                results.push(
+                    result
+                        .values
+                        .string("value")
+                        .map(|v| v.chars().take(1024).collect()),
+                );
+            }
+            debugger.command("-gdb-set may-call-functions on", deadline, active)?;
+            Ok(results)
+        })
+    }
+
     pub(super) fn inspect(
         &mut self,
         frame: u32,
@@ -480,6 +522,22 @@ impl Debugger {
         self.transport.send(&format!("{token}{command}"), active)?;
         Ok(token)
     }
+}
+
+fn read_only_watch(expression: &str) -> bool {
+    if ["++", "--", "/*", "//", ">>=", "<<="]
+        .iter()
+        .any(|s| expression.contains(s))
+        || expression.contains([';', '$', '{', '}', '@', '\\'])
+    {
+        return false;
+    }
+    let bytes = expression.as_bytes();
+    bytes.iter().enumerate().all(|(i, &b)| {
+        b != b'='
+            || bytes.get(i + 1) == Some(&b'=')
+            || (i > 0 && matches!(bytes[i - 1], b'=' | b'!' | b'<' | b'>'))
+    })
 }
 
 fn command_error(command: &str, mut error: DebugError) -> DebugError {

@@ -9,6 +9,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState }
 import { locale, t } from "../../i18n";
 import { useClipboardMenu } from "../../shared/ClipboardMenu";
 import { editorKeymap, shortcutFor } from "../../shared/commands";
+import { canFormat, formatDocument } from "../../shared/editor/formatDocument";
 import { useSettings } from "../../shared/settings";
 import { overtype, overtypeExtension } from "../../shared/editor/overtype";
 import { codeDiagnostics, setDiagnosticOptions } from "../../shared/editor/diagnostics";
@@ -16,11 +17,15 @@ import { codeLanguageExtensions, codeAutocomplete } from "../../shared/editor/la
 import { useFileSession } from "../../shared/fileSession";
 import { codeEditorBreakpointGutter, breakpointLines, debugLine, showDebugLine } from "../../shared/ui/codeEditorDebug";
 import { codeSyntaxHighlighting } from "../../shared/ui/codeEditorTheme";
+import { codeEditorFolding } from "../../shared/ui/codeEditorFolding";
 import { CodeEditorSurface, codeEditorContent, codeEditorSurfaceExtensions } from "../../shared/ui/CodeEditorSurface";
 import { EditorActionsContext } from "./editorActions";
 import { editorClipboardTarget, registerMenuEditor } from "./editorMenu";
+import { cursorTarget } from "./runToCursor";
 import { EditorPathBar } from "./EditorPathBar";
-import { isDebugActive, ProblemDebugContext, type DebugSample } from "../problem/localDebug";
+import { canLoadDebugVariables, isDebugActive, ProblemDebugContext, type DebugSample } from "../problem/localDebug";
+import { debugHover } from "../problem/debugHover";
+import { debugInlineValues, setInlineValues } from "../problem/debugInlineValues";
 import { useDelayedBusy } from "../problem/useDelayedBusy";
 import { useCoreEnvironment } from "../samples/useCoreEnvironment";
 import type { WorkspaceViewOptions, WorkspaceViewProps } from "../../workspace/views";
@@ -62,12 +67,36 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   const editor = useRef<EditorView | null>(null);
   const mount = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<EditorView>();
-  useLayoutEffect(() => view && registerMenuEditor(documentId, view), [documentId, view]);
-  const clipboard = useClipboardMenu(() => view?.contentDOM ?? null, (origin) =>
-    origin instanceof Node && view?.contentDOM.contains(origin) ? editorClipboardTarget(documentId) : undefined);
   const breakpoints = useRef<readonly number[]>([]);
+  const runToCursor = useCallback((pos?: number) => {
+    const current = debuggerRef.current?.state;
+    if (!view || view !== editor.current || current?.problemId !== debugId) return;
+    const line = cursorTarget(view.state, current, breakpoints.current, pos);
+    if (line === undefined) return;
+    return () => {
+      const latest = debuggerRef.current?.state;
+      if (view !== editor.current || latest?.sessionId !== current.sessionId ||
+          latest.variableRevision !== current.variableRevision || !canLoadDebugVariables(latest)) return;
+      view.focus();
+      latest.action({ runToLine: line });
+    };
+  }, [view, debugId]);
+  useLayoutEffect(() => view && registerMenuEditor(documentId, view, () => runToCursor()?.()),
+    [documentId, view, runToCursor]);
+  const clipboard = useClipboardMenu(() => view?.contentDOM ?? null, (origin, event) => {
+    if (!(origin instanceof Node) || !view?.contentDOM.contains(origin)) return;
+    const target = editorClipboardTarget(documentId);
+    if (target && debugging) {
+      const pos = event && view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+      target.menuCommands = { "editor.runToCursor": runToCursor(pos) };
+    } else if (target && (files.language || files.templateLanguage)) {
+      target.menuCommands = { "editor.formatDocument": canFormat(view) ? () => void formatDocument(view) : undefined };
+    }
+    return target;
+  });
   const [position, setPosition] = useState(initialPosition);
   const [readOnly] = useState(() => new Compartment());
+  const [debugValues] = useState(() => new Compartment());
   const [breakpointGutter] = useState(() => new Compartment());
   const { settings } = useSettings();
   const diagnosticLocale = settings?.editorDiagnosticLanguage === "localized" ? locale : undefined;
@@ -86,10 +115,10 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
       doc: filesRef.current.text,
       extensions: [
         codeEditorSurfaceExtensions, overtypeExtension,
-        ...(syntax ? [codeLanguageExtensions(syntax)] : []),
+        ...(syntax ? [codeLanguageExtensions(syntax), codeEditorFolding()] : []),
         codeSyntaxHighlighting,
         codeEditorContent(t("fileEditor")), breakpointGutter.of([]),
-        breakpointLines, debugLine, readOnly.of([]),
+        breakpointLines, debugLine, readOnly.of([]), debugValues.of([]), debugInlineValues,
         indentOnInput(), indentUnit.of("    "), bracketMatching(), closeBrackets(), codeAutocomplete,
         keymap.of([...closeBracketsKeymap, ...completionKeymap, ...editorKeymap, ...lintKeymap, indentWithTab]),
         codeDiagnostics(filesRef.current.language),
@@ -110,7 +139,22 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     editor.current = instance;
     setView(instance);
     return () => { editor.current = null; setView(undefined); instance.destroy(); };
-  }, [files.revision, files.language, files.templateLanguage, readOnly, breakpointGutter]);
+  }, [files.revision, files.language, files.templateLanguage, readOnly, breakpointGutter, debugValues]);
+
+  // Reading a page toggles readingVariables but does not change the paused snapshot.
+  const paused = debug && canLoadDebugVariables(debug) ? debug : undefined;
+  const { variables, globalsReference, loadVariableChildren, variableRevision } = paused ?? {};
+  useLayoutEffect(() => {
+    if (!view || view !== editor.current) return;
+    const controller = new AbortController();
+    const hover = variables && loadVariableChildren
+      ? debugHover({ variables, globalsReference, loadVariableChildren }, controller.signal) : [];
+    view.dispatch({ effects: [
+      debugValues.reconfigure(hover),
+      ...(keepPosition ? [] : [setInlineValues.of(variables && pausedLine ? { line: pausedLine, variables } : undefined)]),
+    ] });
+    return () => controller.abort();
+  }, [view, debugValues, keepPosition, pausedLine, variables, globalsReference, loadVariableChildren, variableRevision]);
 
   useLayoutEffect(() => {
     if (files.language) view?.dispatch({ effects: setDiagnosticOptions.of({ environment, locale: diagnosticLocale }) });
@@ -141,7 +185,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     const current = filesRef.current;
     const source = editor.current?.state.doc.toString() ?? current.text;
     if (!workspace || !current.language || !source.trim()) return;
-    return workspace.start(debugId, { language: current.language, source,
+    return workspace.start(debugId, { language: current.language, source, watchPath: current.path ?? undefined,
       breakpoints: breakpoints.current, readBreakpoints: () => breakpoints.current }, sample);
   }, [debugId]);
   const registerLaunch = debuggerWorkspace?.registerLaunch;

@@ -1,17 +1,27 @@
 import { editorActions } from "../../shared/commands";
+import { formatDocument } from "../../shared/editor/formatDocument";
 import { renameVariable } from "../../shared/editor/variableTools";
 import { registerShortcutScope } from "../../shared/keybindings";
 import type { EditorView } from "@codemirror/view";
 import type { ClipboardTarget } from "../../shared/ClipboardMenu";
 import { showEditorSearch } from "../../shared/ui/codeEditorSearch";
 
-export type EditorMenuCommand = keyof typeof editorActions | "find" | "replace" | "rename";
+export type EditorMenuCommand = keyof typeof editorActions | "find" | "replace" | "rename" | "formatDocument";
 
 const editors = new Map<string, EditorView>();
 
-export function registerMenuEditor(documentId: string, view: EditorView) {
+export function registerMenuEditor(documentId: string, view: EditorView, runToCursor: () => void) {
   editors.set(documentId, view);
-  const unregister = registerShortcutScope(view.scrollDOM, "editor", { "editor.rename": () => renameVariable(view) });
+  const unregister = registerShortcutScope(view.scrollDOM, "editor", {
+    "editor.rename": () => renameVariable(view),
+    "editor.formatDocument": () => void formatDocument(view),
+    "editor.toggleComment": () => editorActions.toggleComment(view),
+    "editor.fold": () => editorActions.fold(view),
+    "editor.unfold": () => editorActions.unfold(view),
+    "editor.foldAll": () => editorActions.foldAll(view),
+    "editor.unfoldAll": () => editorActions.unfoldAll(view),
+    "editor.runToCursor": runToCursor,
+  });
   return () => {
     unregister();
     if (editors.get(documentId) === view) editors.delete(documentId);
@@ -54,6 +64,10 @@ export function runEditorMenuCommand(documentId: string, command: EditorMenuComm
   const view = menuEditor(documentId);
   if (!view) return;
   const readOnly = view.state.readOnly;
+  if (command === "formatDocument") {
+    void formatDocument(view);
+    return;
+  }
   if (command === "rename") {
     renameVariable(view);
     return;

@@ -5,6 +5,7 @@ import { commandEntries, ContextMenu, type MenuCommands } from "./ContextMenu";
 import { registerShortcutScope } from "./keybindings";
 
 export interface ClipboardTarget {
+  menuCommands?: MenuCommands;
   focus(): void;
   copy?(): string;
   removeSelection?(): void;
@@ -39,7 +40,7 @@ export function clipboardCommands(target?: ClipboardTarget) {
   } satisfies MenuCommands;
 }
 
-type TargetProvider = (origin: EventTarget | null) => ClipboardTarget | undefined;
+type TargetProvider = (origin: EventTarget | null, event?: MouseEvent) => ClipboardTarget | undefined;
 const providers = new WeakMap<Element, TargetProvider>();
 
 // Resolve the Edit menu's target before its first button takes focus.
@@ -83,7 +84,7 @@ export function useClipboardMenu(anchor: () => HTMLElement | null, getTarget: Ta
   });
 
   function onContextMenu(event: MouseEvent) {
-    const target = getTarget(event.target);
+    const target = getTarget(event.target, event);
     if (!target) return;
     event.preventDefault();
     setMenu({ x: event.clientX, y: event.clientY, target });
@@ -92,7 +93,10 @@ export function useClipboardMenu(anchor: () => HTMLElement | null, getTarget: Ta
   return {
     onContextMenu,
     menu: menu && <ContextMenu x={menu.x} y={menu.y} label={t("editMenu")}
-      entries={commandEntries(clipboardCommands(menu.target))}
+      entries={[
+        ...commandEntries(menu.target.menuCommands ?? {}),
+        ...commandEntries(clipboardCommands(menu.target), menu.target.menuCommands ? "editor.cut" : undefined),
+      ]}
       onDismiss={(restore) => {
         setMenu(undefined);
         if (restore) menu.target.focus();

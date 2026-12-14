@@ -107,6 +107,59 @@
   padding: 6px var(--space-sm) 4px;
 }
 
+.debug-watch__header,
+.debug-watch__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: var(--space-sm);
+  gap: 4px;
+}
+
+.debug-watch__header h3 { flex: 1; padding: 0; }
+.debug-watch__header h3 button { gap: 4px; padding-inline: 0; font-weight: inherit; }
+.debug-watch > .ui-input {
+  display: flex;
+  inline-size: auto;
+  block-size: auto;
+  min-block-size: max(24px, var(--sidebar-row-height));
+  padding-inline: var(--space-sm);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font: inherit;
+  font-family: var(--editor-font-family);
+}
+
+.debug-watch .ui-input__control {
+  padding: 2px 0;
+  outline: none;
+  caret-color: var(--accent-color);
+}
+
+.debug-watch__row:hover { background: var(--navigation-hover); }
+.debug-watch__row .debug-watch__expression {
+  display: block;
+  min-inline-size: 0;
+  padding: 2px 0;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--editor-font-family);
+  color: var(--muted-color);
+}
+
+.debug-watch__expression span:first-child { color: var(--text-color); }
+.debug-watch__expression [data-kind="number"] { color: var(--debug-variable-number); }
+.debug-watch__expression [data-kind="string"] { color: var(--debug-variable-string); }
+.debug-watch__expression [data-kind="literal"] { color: var(--debug-variable-literal); }
+.debug-watch__expression [data-changed] {
+  color: var(--debug-variable-changed);
+  background: var(--debug-variable-changed-background);
+  border-radius: 3px;
+}
+
 .problem-debug__empty,
 .problem-debug__error {
   padding: 2px var(--space-sm) var(--space-sm);

@@ -195,6 +195,50 @@
   color: var(--accent-color);
 }
 
+.code-editor__surface .debug-hover {
+  max-inline-size: min(64ch, 80vw);
+  max-block-size: min(18em, 42vh);
+  overflow: auto;
+  padding: 6px 10px;
+  font: var(--editor-font-size)/1.5 var(--editor-font-family);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.debug-hover strong {
+  margin-inline-end: 1em;
+  color: var(--accent-color);
+  font-weight: 600;
+}
+
+.debug-hover span {
+  color: var(--muted-color);
+  font-size: 0.9em;
+}
+
+.debug-hover__value { white-space: pre-wrap; }
+.debug-inline {
+  display: inline-flex;
+  vertical-align: baseline;
+  gap: 1em;
+  margin-inline-start: 2em;
+  font-size: .88em;
+  color: var(--muted-color);
+  white-space: pre;
+  user-select: none;
+  pointer-events: none;
+}
+
+.debug-inline__changed {
+  color: var(--debug-variable-changed);
+  background: var(--debug-variable-changed-background);
+  border-radius: 3px;
+}
+
+:is(.debug-hover__value, .debug-inline span)[data-kind="number"] { color: var(--debug-variable-number); }
+:is(.debug-hover__value, .debug-inline span)[data-kind="string"] { color: var(--debug-variable-string); }
+:is(.debug-hover__value, .debug-inline span)[data-kind="literal"] { color: var(--debug-variable-literal); }
+
 .code-editor__surface .cm-tooltip.cm-call-signature {
   max-inline-size: min(76ch, 92vw);
   padding: 5px var(--space-sm);
@@ -258,6 +302,45 @@
 .cm-tooltip-autocomplete .cm-completionIcon-keyword {
   --completion-icon: url("../icons/completion.svg?no-inline#keyword");
 }
+
+.code-editor__surface .cm-foldGutter .cm-gutterElement {
+  display: grid;
+  place-items: center;
+  min-inline-size: 1em;
+  padding: 0;
+  cursor: pointer;
+}
+
+.code-editor__surface .cm-foldGutter span {
+  display: inline-block;
+  inline-size: 1em;
+  block-size: 1em;
+  padding: 0;
+  background-color: currentColor;
+  mask: url("../icons/chevron-right.svg") center / contain no-repeat;
+}
+
+.cm-foldGutter .cm-foldOpen {
+  transform: rotate(90deg);
+  opacity: 0.45;
+}
+
+.cm-gutters:hover .cm-foldOpen,
+.cm-foldGutter .cm-activeLineGutter .cm-foldOpen { opacity: 1; }
+@media (hover: none) {
+  .cm-foldGutter .cm-foldOpen { opacity: 1; }
+}
+
+.cm-foldGutter .cm-gutterElement:hover { color: var(--text-color); }
+.code-editor__surface .cm-editor .cm-foldPlaceholder {
+  margin-inline: 0.3em;
+  padding-inline: 0.35em;
+  border: 0;
+  border-radius: 3px;
+  background: var(--navigation-hover);
+  color: var(--muted-color);
+}
+.code-editor__surface .cm-editor .cm-foldPlaceholder:hover { color: var(--accent-color); }
 
 .code-editor__surface [data-breakpoint-space] .cm-lineNumbers {
   --breakpoint-space: min(18px, calc(2ch + 4px));
@@ -331,7 +414,7 @@
   background-clip: content-box;
 }
 
-.code-editor__surface[data-line-highlight="all"] .cm-lineNumbers .cm-gutterElement.cm-debug-paused {
+.code-editor__surface[data-line-highlight="all"] .cm-gutters .cm-gutterElement.cm-debug-paused {
   background-color: var(--debug-current-line-background);
 }
 

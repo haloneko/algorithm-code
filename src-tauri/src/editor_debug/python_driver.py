@@ -1,4 +1,6 @@
+import ast
 import bdb
+import operator
 import io
 import json
 import os
@@ -170,6 +172,72 @@ def child_items(value):
                 return ((name, item) for name, item in fields.items() if type(name) is str)
             return None
     return None
+
+
+WATCH_OPERATORS = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
+    ast.BitAnd: operator.and_, ast.BitOr: operator.or_, ast.BitXor: operator.xor,
+    ast.LShift: operator.lshift, ast.RShift: operator.rshift,
+    ast.USub: operator.neg, ast.UAdd: operator.pos, ast.Invert: operator.invert,
+    ast.Not: operator.not_, ast.Eq: operator.eq, ast.NotEq: operator.ne,
+    ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge,
+}
+
+
+def watch_value(frame, expression):
+    # Interpret a small expression tree. Never eval a call, property or overloaded operator.
+    def scalar(node):
+        value = read(node)
+        if type(value) not in (int, bool, float) or (type(value) is int and value.bit_length() > 4096):
+            raise ValueError
+        return value
+
+    def read(node):
+        if isinstance(node, ast.Name):
+            if node.id in frame.f_locals:
+                return frame.f_locals[node.id]
+            return frame.f_globals[node.id]
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Attribute):
+            fields = child_items(read(node.value))
+            return next(value for key, value in fields if key == node.attr)
+        if isinstance(node, ast.Subscript):
+            value = read(node.value)
+            index = read(node.slice)
+            if type(index) not in (int, str, bytes, bool, float):
+                raise ValueError
+            if type(value) is dict:
+                return next(v for k, v in value.items() if type(k) in (int, str, bytes, bool, float) and k == index)
+            if type(value) in (list, tuple, deque, str, bytes, range):
+                return value[index]
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "len":
+            if len(node.args) == 1 and not node.keywords:
+                value = read(node.args[0])
+                if type(value) in (list, tuple, deque, str, bytes, dict, set, frozenset, range):
+                    return len(value)
+        if isinstance(node, ast.UnaryOp):
+            return WATCH_OPERATORS[type(node.op)](scalar(node.operand))
+        if isinstance(node, ast.BinOp):
+            left, right = scalar(node.left), scalar(node.right)
+            if isinstance(node.op, ast.LShift) and right > 4096:
+                raise ValueError
+            return WATCH_OPERATORS[type(node.op)](left, right)
+        if isinstance(node, ast.Compare):
+            left = scalar(node.left)
+            for op, operand in zip(node.ops, node.comparators):
+                right = scalar(operand)
+                if not WATCH_OPERATORS[type(op)](left, right):
+                    return False
+                left = right
+            return True
+        raise ValueError
+
+    try:
+        return value_preview(read(ast.parse(expression, mode="eval").body))[:1024]
+    except Exception:
+        return None
 
 
 def frame_locals_type():
@@ -381,6 +449,10 @@ class Debugger(bdb.Bdb):
         })
         for line in self.commands:
             request = json.loads(line)
+            if "watch" in request:
+                selected = stack[request["frame"]]
+                self.respond([watch_value(selected, expr) for expr in request["watch"]])
+                continue
             if "frame" in request:
                 self.respond(self.variables.frame(stack[request["frame"]]))
                 continue

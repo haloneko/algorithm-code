@@ -43,6 +43,7 @@ export const codeEditorTheme = EditorView.theme({
   },
   ".cm-lineNumbers .cm-activeLineGutter": { color: "var(--editor-active-line-number)", fontWeight: "600" },
   ".cm-indentGuide": { backgroundColor: "var(--editor-indent-guide)" },
+  ".cm-indentGuide-active": { backgroundColor: "var(--editor-active-indent-guide)" },
   ".cm-selectionBackground": { backgroundColor: "var(--editor-selection-background)" },
   "&.cm-editor.cm-focused .code-editor-selection .cm-selectionBackground": {
     backgroundColor: "var(--editor-focused-selection-background)",

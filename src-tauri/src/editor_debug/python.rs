@@ -46,6 +46,19 @@ impl Debugger {
         )
     }
 
+    pub(super) fn watch(
+        &mut self,
+        frame: u32,
+        expressions: &[String],
+        active: &ActiveDebug,
+    ) -> Result<Vec<Option<String>>> {
+        self.request(
+            json!({ "frame": frame, "watch": expressions }),
+            active,
+            DebugPhase::Inspection,
+        )
+    }
+
     pub(super) fn inspect(
         &mut self,
         frame: u32,

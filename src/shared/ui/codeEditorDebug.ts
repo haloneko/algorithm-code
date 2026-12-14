@@ -1,5 +1,6 @@
+import { foldedRanges, unfoldEffect } from "@codemirror/language";
 import { EditorState, RangeSet, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, EditorView, GutterMarker, lineNumberMarkers, lineNumbers, ViewPlugin } from "@codemirror/view";
+import { Decoration, EditorView, gutterLineClass, GutterMarker, lineNumberMarkers, lineNumbers, ViewPlugin } from "@codemirror/view";
 import { formatShortcut, registerShortcutScope } from "../keybindings";
 import { mapBreakpointLines, sameBreakpointLines } from "../editor/drafts/breakpoints";
 
@@ -50,11 +51,17 @@ export function showDebugLine(view: EditorView, requested: number | undefined, r
   const effects: StateEffect<unknown>[] = changed ? [setDebugLine.of(line)] : [];
   if (line !== undefined) {
     const pos = doc.line(line).from;
+    // Unfold all enclosing ranges, keeping unrelated folds intact.
+    foldedRanges(view.state).between(pos, pos, (from, to) => {
+      if (from < pos && pos <= to) effects.push(unfoldEffect.of({ from, to }));
+    });
     const block = view.lineBlockAt(pos);
     const top = view.scrollDOM.scrollTop * view.scaleY;
     const bottom = top + view.scrollDOM.clientHeight * view.scaleY - view.documentPadding.top;
     // Leave horizontal scrolling alone while stepping through visible code.
-    if (reveal || block.top < top || block.bottom > bottom) effects.push(EditorView.scrollIntoView(pos));
+    if (reveal || effects.some(effect => effect.is(unfoldEffect)) || block.top < top || block.bottom > bottom) {
+      effects.push(EditorView.scrollIntoView(pos));
+    }
   }
   if (effects.length) view.dispatch({ effects });
 }
@@ -81,11 +88,11 @@ export function codeEditorBreakpointGutter(hint: string, shortcut: string | null
     EditorView.editorAttributes.compute(["doc"], ({ doc }) => ({
       "data-breakpoint-space": doc.lines < 1_000 ? "wide" : doc.lines < 10_000 ? "compact" : "minimal",
     })),
-    lineNumberMarkers.compute([breakpointLines, debugLine, "doc"], (state) => {
-      const markers = state.field(breakpointLines).map((line) => breakpointMarker.range(state.doc.line(line).from));
+    lineNumberMarkers.compute([breakpointLines, "doc"], (state) =>
+      RangeSet.of(state.field(breakpointLines).map(line => breakpointMarker.range(state.doc.line(line).from)), true)),
+    gutterLineClass.compute([debugLine, "doc"], (state) => {
       const active = state.field(debugLine);
-      if (active !== undefined) markers.push(pausedMarker.range(state.doc.line(active).from));
-      return RangeSet.of(markers, true);
+      return active === undefined ? RangeSet.empty : RangeSet.of(pausedMarker.range(state.doc.line(active).from));
     }),
     lineNumbers({
       domEventHandlers: {
