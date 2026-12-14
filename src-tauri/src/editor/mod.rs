@@ -3,6 +3,7 @@ pub(crate) mod cpp;
 mod lsp;
 pub(crate) mod process;
 pub(crate) mod python;
+pub(crate) mod templates;
 pub(crate) mod toolchain;
 
 use serde::{Deserialize, Serialize};

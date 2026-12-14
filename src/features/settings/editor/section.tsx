@@ -1,9 +1,46 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { useState } from "react";
 import { t } from "../../../i18n";
+import { loadTemplates, openTemplateFolder } from "../../../shared/editor/templates";
 import { codeLanguageOptions } from "../../../shared/codeLanguages";
 import { getFontOptions } from "../../../shared/fonts";
 import { Select } from "../../../shared/ui/Fields";
 import { NumberSetting } from "../NumberSetting";
 import type { SettingsSectionProps } from "../view";
+
+function TemplateSettings() {
+  const [busy, setBusy] = useState(false);
+  const [report, setReport] = useState<{ count?: number; errors: string[] }>();
+  async function run(open: boolean) {
+    setBusy(true);
+    setReport(undefined);
+    try {
+      if (open) await openTemplateFolder();
+      else {
+        const { templates, errors } = await loadTemplates();
+        setReport({ count: templates.length, errors });
+      }
+    } catch (error) {
+      setReport({ errors: [t(open ? "templateOpenError" : "templateLoadError") + " · " + String(error)] });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <>
+    <div className="settings-row">
+      <span>{t("codeTemplates")}</span>
+      <div className="template-actions">
+        <button type="button" disabled={busy} onClick={() => void run(true)}>{t("templateOpen")}</button>
+        <button type="button" disabled={busy} onClick={() => void run(false)}>{t("templateCheck")}</button>
+      </div>
+    </div>
+    <p className="settings-hint">{t("templateHint")}</p>
+    {report && <div className="settings-hint" role="status" data-selectable>
+      {report.count !== undefined && t("templateLoaded", { total: report.count })}
+      {report.errors.map((error, i) => <p key={i} className="template-error">{error}</p>)}
+    </div>}
+  </>;
+}
 
 export default function EditorSection({ settings, saving, saveChanges }: SettingsSectionProps) {
   const presets = getFontOptions();
@@ -53,6 +90,7 @@ export default function EditorSection({ settings, saving, saveChanges }: Setting
           invalidMessage={t("editorFontSizeInvalid")} min={8} max={40}
           value={settings.editorFontSize} saveChanges={saveChanges} />
       )}
+      {isTauri() && <TemplateSettings />}
     </>
   );
 }

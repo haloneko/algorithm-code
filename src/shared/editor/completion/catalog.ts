@@ -149,43 +149,6 @@ export const pythonCompletionCatalog = {
   ],
 };
 
-export const contestTemplates = {
-  cpp: [
-    { label: "!cpp", detail: "C++", lines: [
-      "#include <bits/stdc++.h>",
-      "using namespace std;",
-      "",
-      "void solve(){",
-      "\t${}",
-      "}",
-      "",
-      "int main() {",
-      "\tios::sync_with_stdio(false);",
-      "\tcin.tie(nullptr);",
-      "\tint t=1;",
-      "\t//cin>>t;",
-      "\twhile (t--)",
-      "\t\tsolve();",
-      "\treturn 0;",
-      "}",
-    ] },
-  ],
-  python: [
-    { label: "!py", detail: "Python", lines: [
-      "import sys",
-      "input=sys.stdin.readline",
-      "",
-      "def solve():",
-      "\t${pass}",
-      "",
-      "t=1",
-      "#t=int(input())",
-      "for t in range(t):",
-      "\tsolve()",
-    ] },
-  ],
-};
-
 export const variableNames = {
   common: ["ans", "nums", "res", "arr", "dp", "cnt", "idx", "dist", "vis", "graph"],
   other: ["low", "high", "left", "right", "cur", "prev", "tmp", "total", "result"],

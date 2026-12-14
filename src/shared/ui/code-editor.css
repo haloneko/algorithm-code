@@ -50,7 +50,73 @@
   min-inline-size: 0;
 }
 
-.code-editor__surface .cm-tooltip.cm-python-signature {
+.code-editor__surface .cm-variable-reference {
+  background: color-mix(in srgb, var(--accent-color) 19%, transparent);
+  border-radius: 2px;
+}
+
+.code-editor__surface .cm-variable-definition {
+  text-decoration: underline solid var(--accent-color) 1px;
+  text-underline-offset: 0.18em;
+  text-decoration-skip-ink: none;
+}
+
+.code-editor__surface .cm-tooltip.cm-variable-rename {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 3px 0;
+  inline-size: min(25em, calc(100vw - 16px));
+  box-sizing: border-box;
+  padding: 5px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 24%);
+  background: var(--sidebar-background);
+  color: var(--text-color);
+  font: var(--ui-font-size-control)/1.4 var(--ui-font-family);
+  overflow: auto;
+  z-index: 120;
+}
+
+.cm-variable-rename input {
+  min-inline-size: 0;
+  padding: 4px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--accent-color);
+  color: inherit;
+  background: var(--editor-background);
+  font: var(--editor-font-size)/1.4 var(--editor-font-family);
+  outline: none;
+}
+
+.cm-variable-rename input[aria-invalid=true] { border-color: var(--error-color); }
+.cm-variable-rename input[aria-invalid=true] ~ [role=status] { color: var(--error-color); }
+.cm-variable-rename [role=status] { padding-inline: 2px; overflow-wrap: anywhere; white-space: normal; }
+
+.cm-rename-changes {
+  max-block-size: min(12em, 30vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--control-border);
+  font: 1em/1.7 var(--editor-font-family);
+  white-space: pre;
+}
+
+.cm-rename-changes span {
+  display: inline-block;
+  min-inline-size: 3ch;
+  margin-inline-end: 1ch;
+  color: var(--muted-color);
+  text-align: end;
+}
+
+.cm-rename-changes mark {
+  background: color-mix(in srgb, var(--accent-color) 20%, transparent);
+  color: var(--accent-color);
+}
+
+.code-editor__surface .cm-tooltip.cm-call-signature {
   max-inline-size: min(76ch, 92vw);
   padding: 5px var(--space-sm);
   border-radius: 4px;
@@ -59,7 +125,7 @@
   pointer-events: none;
 }
 
-.cm-python-signature strong {
+.cm-call-signature strong {
   background: var(--editor-focused-selection-background);
   color: var(--text-color);
   font-weight: 600;

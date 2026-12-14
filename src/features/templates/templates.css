@@ -1,0 +1,60 @@
+.templates {
+  --menu-indent: 0px;
+  font-size: var(--ui-font-size-small);
+}
+
+.templates-row {
+  display: flex;
+  align-items: center;
+}
+
+.templates header {
+  padding-inline-start: var(--space-sm);
+  margin-block-end: var(--space-sm);
+}
+
+.templates header strong { flex: 1; }
+.templates-children { margin-inline-start: 12px; }
+.templates-row button { min-inline-size: 0; }
+
+.workbench-sidebar .templates .templates-tool {
+  flex: none;
+  inline-size: 28px;
+  padding: 0;
+  justify-content: center;
+  color: var(--muted-color);
+  font-size: var(--ui-font-size);
+}
+
+.templates-trigger {
+  color: var(--workbench-accent);
+  margin-inline-start: auto;
+  max-inline-size: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.templates form {
+  --control-width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  border-block: 1px solid var(--control-border);
+}
+
+.templates form label.templates-row { justify-content: space-between; cursor: pointer; }
+.workbench-sidebar .templates .templates-delete:is(:hover, :focus-visible) { color: var(--error-color); }
+
+.workbench-sidebar .templates form button:not(.ui-field) {
+  justify-content: center;
+  border: 1px solid var(--control-border);
+}
+
+.templates form .templates-row { gap: var(--space-sm); }
+.templates form button[type="submit"] { color: var(--workbench-accent); }
+.templates [role="alert"] { overflow-wrap: anywhere; color: var(--error-color); padding-inline: var(--space-sm); }
+.workbench-sidebar .templates .templates-config {
+  margin-block-start: var(--space-sm);
+  border-block-start: 1px solid var(--control-border);
+}

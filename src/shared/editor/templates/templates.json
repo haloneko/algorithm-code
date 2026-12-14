@@ -1,0 +1,18 @@
+[
+  {
+    "id": "main-cpp",
+    "trigger": "!cpp",
+    "language": "cpp",
+    "file": "main.cpp.tmpl",
+    "description": "C++",
+    "snippet": true
+  },
+  {
+    "id": "main-python",
+    "trigger": "!py",
+    "language": "python",
+    "file": "main.py.tmpl",
+    "description": "Python",
+    "snippet": true
+  }
+]

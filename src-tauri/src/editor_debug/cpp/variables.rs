@@ -598,6 +598,8 @@ fn expandable(kind: &str, value: &str) -> bool {
             "vector",
             "array",
             "deque",
+            "stack",
+            "queue",
             "list",
             "forward_list",
             "map",

@@ -10,6 +10,7 @@ import { editorClipboardTarget, menuEditor, runEditorMenuCommand, type EditorMen
 import { clipboardCommands, focusedClipboardTarget, type ClipboardTarget } from "../shared/ClipboardMenu";
 import { Icon } from "../shared/Icon";
 import { commands, type CommandHandlers } from "../shared/commands";
+import { canRenameVariable } from "../shared/editor/variableTools";
 import { registerWindowShortcuts } from "../shared/keybindings";
 import { commandEntries, ContextMenu, type MenuEntry } from "../shared/ContextMenu";
 import { StatusMessage } from "../shared/StatusMessage";
@@ -72,6 +73,7 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
       const disabled = !activeEditor || ((command === "undo" || command === "redo") && activeEditor.state.readOnly)
         || command === "undo" && undoDepth(activeEditor.state) === 0
         || command === "redo" && redoDepth(activeEditor.state) === 0
+        || command === "rename" && !canRenameVariable(activeEditor.state)
         || command === "cursorsAtLineEnds" && activeEditor.state.selection.ranges.every((range) => range.empty);
       return { command: `editor.${command}`, separated: ["find", "cursorAbove", "selectNextOccurrence"].includes(command),
         run: disabled ? undefined : () => runEditorMenuCommand(files.activeId, command) };
@@ -96,7 +98,7 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
       case "menu.edit": return [
         ...editorMenuItems(["undo", "redo"]),
         ...commandEntries(clipboardCommands(openMenu?.clipboard ?? editorClipboardTarget(files.activeId)), "editor.cut"),
-        ...editorMenuItems(["find", "replace"]),
+        ...editorMenuItems(["find", "replace", "rename"]),
       ];
       case "menu.selection": return editorMenuItems(selectionItems);
       case "menu.help": return [

@@ -16,6 +16,7 @@ interface DocumentState {
   text: string;
   saved: string;
   draftLanguage: CodeLanguage;
+  templateLanguage?: CodeLanguage;
   error?: string;
 }
 
@@ -32,6 +33,8 @@ interface FileSessionContext {
   openFile(): Promise<void>;
   openFolder(): Promise<void>;
   closeFolder(): Promise<void>;
+  openTemplate(file: string, language?: CodeLanguage): Promise<void>;
+  findOpenPath(path: string): string | undefined;
   openPath(path: string): Promise<string | undefined>;
   saveFile(saveAs?: boolean, id?: string): Promise<void>;
 }
@@ -162,7 +165,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
       normalizedPath(doc.file.path) === normalized)?.id;
   }
 
-  function openDocument(next: NativeFile) {
+  function openDocument(next: NativeFile, templateLanguage?: CodeLanguage) {
     const existing = findOpenPath(next.path);
     if (existing) {
       activate(existing);
@@ -171,7 +174,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     }
     const id = `doc-${nextId.current++}`;
     updateDocuments((current) => ({ ...current, [id]: {
-      id, file: next, text: next.content, saved: next.content,
+      id, file: next, templateLanguage, text: next.content, saved: next.content,
       draftLanguage: languageForFileName(next.name) ?? fallbackLanguage,
     } }));
     activate(id);
@@ -261,6 +264,10 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     finally { setBusy(false); }
   }
 
+  async function openTemplate(file: string, language?: CodeLanguage) {
+    openDocument(await invoke<NativeFile>("open_code_template", { file }), language);
+  }
+
   async function openPath(path: string): Promise<string | undefined> {
     const existing = findOpenPath(path);
     if (existing) {
@@ -286,7 +293,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
       });
       if (next) {
         updateDocuments((current) => current[id] ? { ...current, [id]: {
-          ...current[id], file: next, saved: doc.text, error: undefined,
+          ...current[id], file: next, templateLanguage: saveAs ? undefined : doc.templateLanguage, saved: doc.text, error: undefined,
         } } : current);
         setFolderRevision((value) => value + 1);
       }
@@ -295,7 +302,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
   }
 
   return <Context value={{ documents, activeId, folder, folderRevision, busy,
-    activate, closeDocuments, setText, newFile, openFile, openFolder, closeFolder, openPath, saveFile }}>{children}</Context>;
+    activate, closeDocuments, setText, newFile, openFile, openFolder, closeFolder, openPath, openTemplate, findOpenPath, saveFile }}>{children}</Context>;
 }
 
 export function useFileSession(id?: string) {
@@ -311,6 +318,7 @@ export function useFileSession(id?: string) {
     folderRevision: context.folderRevision,
     text: doc.text,
     language: doc.file ? languageForFileName(doc.file.name) : doc.draftLanguage,
+    templateLanguage: doc.templateLanguage,
     revision: 0,
     dirty: doc.text !== doc.saved,
     busy: context.busy,
@@ -329,6 +337,8 @@ export function useFileSession(id?: string) {
     openFolder: context.openFolder,
     closeFolder: context.closeFolder,
     openPath: context.openPath,
+    openTemplate: context.openTemplate,
+    findOpenPath: context.findOpenPath,
     saveFile: context.saveFile,
   };
 }

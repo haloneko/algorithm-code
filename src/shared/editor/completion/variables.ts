@@ -2,6 +2,7 @@ import { CompletionContext, type Completion, type CompletionSource } from "@code
 import { localCompletionSource } from "@codemirror/lang-python";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
+import { cppFunctions } from "../analysis/cpp/functions";
 import { pythonAnalysis } from "../analysis/python";
 import { pythonCallAt } from "../analysis/python/calls";
 import { completionWeights, cppCompletionCatalog, pythonCompletionCatalog, variableNames } from "./catalog";
@@ -18,8 +19,9 @@ const cppDeclarators = new Set([
   "ParenthesizedDeclarator", "StructuredBindingDeclarator", "FunctionDeclarator",
 ]);
 const cppDeclarationNodes = new Set(["Declaration", "ParameterDeclaration"]);
+const cppNonCode = new Set(["LineComment", "BlockComment", "String", "RawString", "CharLiteral", "SystemLibString", "PreprocDirective"]);
 const cppExcluded = new Set([
-  "LineComment", "BlockComment", "String", "RawString", "CharLiteral", "SystemLibString", "PreprocDirective",
+  ...cppNonCode,
   "FieldExpression", "ScopedIdentifier", "ScopedTypeIdentifier", "ScopedNamespaceIdentifier",
 ]);
 const cppScopeNodes = new Set([
@@ -190,6 +192,41 @@ function cppStandardType(state: EditorState, binding: SyntaxNode, name: string) 
   return cppMethods.has(name) && cppStdVisible(state, binding.from, name) ? name : undefined;
 }
 
+function isLambda(binding: SyntaxNode) {
+  return !!binding.parent?.getChild("LambdaExpression");
+}
+
+export function cppNameIsVariable(state: EditorState, node: SyntaxNode, from: number, name: string) {
+  for (const { binding, label } of cppVisibleBindings(state, node, from)) {
+    if (label === name) return !isLambda(binding);
+  }
+  return false;
+}
+
+export function cppReceiverType(state: EditorState, node: SyntaxNode, receiver: SyntaxNode) {
+  const name = state.sliceDoc(receiver.from, receiver.to);
+  for (const { binding, label } of cppVisibleBindings(state, node, receiver.from)) {
+    if (label !== name) continue;
+    const type = cppBindingType(state, binding);
+    if (type?.name) return { ...type, name: type.name, standard: cppStandardType(state, binding, type.name) };
+    break;
+  }
+}
+
+function functionOptions(state: EditorState, node: SyntaxNode, from: number, owner?: string) {
+  const options = new Map<string, Completion>();
+  for (const fn of cppFunctions(state, node, from, undefined, owner)) {
+    const detail = "(" + fn.params.map(p => p.text).join(", ") + ")" + (fn.result ? " -> " + fn.result : "");
+    const previous = options.get(fn.name);
+    if (!previous) {
+      options.set(fn.name, { label: fn.name, type: "function", detail, boost: priority.nearestBinding });
+    } else if (previous.detail !== detail) {
+      previous.info = (previous.info ?? previous.detail) + "\n" + detail;
+    }
+  }
+  return options;
+}
+
 export const cppVariableCompletions: CompletionSource = (context) => {
   const { state, pos } = context;
   const tree = ensureSyntaxTree(state, pos, 8);
@@ -199,17 +236,17 @@ export const cppVariableCompletions: CompletionSource = (context) => {
   if (/\.\s*$/.test(before)) {
     const receiver = memberReceiver(state, node, from, "FieldExpression", "Identifier");
     if (!receiver) return null;
-    const receiverName = state.sliceDoc(receiver.from, receiver.to);
-    for (const { binding, label } of cppVisibleBindings(state, node, receiver.from)) {
-      if (label !== receiverName) continue;
-      const type = cppBindingType(state, binding);
-      const standardType = type?.name && cppStandardType(state, binding, type.name);
-      const methods = standardType && cppMethods.get(standardType);
-      return type && methods
-        ? methodCompletions(from, to, type.detail, type.readonly ? methods.read : [...methods.read, ...methods.write])
-        : null;
-    }
-    return null;
+    const type = cppReceiverType(state, node, receiver);
+    if (!type) return null;
+    const methods = type.standard && cppMethods.get(type.standard);
+    if (methods) return methodCompletions(from, to, type.detail, type.readonly ? methods.read : [...methods.read, ...methods.write]);
+    const options = functionOptions(state, node, from, type.name);
+    return options.size ? { from, to, options: [...options.values()], validFor: validIdentifier } : null;
+  }
+  const owner = /\b(\w+)\s*::\s*$/.exec(before)?.[1];
+  if (owner && owner !== "std" && inContext(node, cppNonCode)) {
+    const options = functionOptions(state, node, from, owner);
+    return options.size ? { from, to, options: [...options.values()], validFor: validIdentifier } : null;
   }
   if (!inContext(node, cppExcluded) || /(?:\.|->|::)\s*$/.test(before)) return null;
   const naming = cppNamingPosition(node, from, pos);
@@ -217,7 +254,12 @@ export const cppVariableCompletions: CompletionSource = (context) => {
 
   const options = new Map<string, Completion>();
   for (const { binding, label, boost } of cppVisibleBindings(state, node, from)) {
-    options.set(label, { label, type: "variable", boost, detail: cppBindingType(state, binding)?.detail });
+    if (!isLambda(binding)) options.set(label, { label, type: "variable", boost, detail: cppBindingType(state, binding)?.detail });
+  }
+  if (!naming) {
+    for (const [name, fn] of functionOptions(state, node, from)) {
+      if (!options.has(name)) options.set(name, fn);
+    }
   }
   addPresetNames(options, naming);
   return { from, to, options: [...options.values()], validFor: validIdentifier };

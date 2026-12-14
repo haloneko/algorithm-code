@@ -21,6 +21,10 @@ export function Input(props: InputProps) {
   return <InputField {...props} />;
 }
 
+export function Switch(props: Omit<InputProps, "type" | "role" | "className">) {
+  return <input {...props} type="checkbox" role="switch" className="ui-switch" />;
+}
+
 export function NumberInput(props: Omit<InputProps, "type">) {
   const field = useRef<HTMLSpanElement>(null);
 

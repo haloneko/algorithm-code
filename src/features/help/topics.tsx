@@ -51,7 +51,7 @@ function EditGuide() {
       <h3>{t("helpEditorKeys")}</h3>
       <div className="shortcut-settings">
         <ShortcutList ids={[
-          "editor.find", "editor.replace", "editor.cursorAbove", "editor.cursorBelow",
+          "editor.find", "editor.replace", "editor.rename", "editor.cursorAbove", "editor.cursorBelow",
           "editor.columnSelectUp", "editor.columnSelectDown", "editor.selectNextOccurrence",
           "editor.selectAllOccurrences", "editor.toggleBreakpoint", "window.openTerminal", "workbench.toggleSidebar",
         ]} overrides={settings?.keybindings} />

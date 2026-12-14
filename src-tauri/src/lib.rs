@@ -51,7 +51,8 @@ pub fn run() {
             storage::setup(app)?;
             if let Ok(root) = app.path().app_local_data_dir() {
                 let _ = editor::toolchain::LOCAL_RUFF.set(
-                    root.join("tools").join(format!("ruff{}", std::env::consts::EXE_SUFFIX)),
+                    root.join("tools")
+                        .join(format!("ruff{}", std::env::consts::EXE_SUFFIX)),
                 );
             }
             let log_limit = settings::startup_log_limit(app);
@@ -91,6 +92,12 @@ pub fn run() {
             settings::update_settings,
             editor::python::python_diagnostics,
             editor::cpp::cpp_diagnostics,
+            editor::templates::load_code_templates,
+            editor::templates::template_directory,
+            editor::templates::open_code_template,
+            editor::templates::update_code_template,
+            editor::templates::delete_code_template,
+            editor::templates::open_template_folder,
             editor_run::run_samples,
             editor_run::stop_samples,
             editor_run::interactive_run_start,
