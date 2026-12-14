@@ -17,22 +17,17 @@
       <stop offset=".26" stop-color="#578FEB"/>
       <stop offset=".43" stop-color="#609AF0"/>
       <stop offset=".64" stop-color="#598FE8"/>
-      <stop offset=".90" stop-color="#4E84DC"/>
+      <stop offset=".85" stop-color="#4E84DC"/>
       <stop offset="1" stop-color="#4E84DC"/>
     </linearGradient>
-    <!-- Underpaint the butt joins inside the band to avoid antialiasing hairlines. -->
-    <g id="joins" stroke-width="10" fill="none">
-      <path stroke="#4E84DC" d="M47 11h2"/>
-      <path stroke="#4679D3" d="m56.3 52.334-1 1.732"/>
-    </g>
+    <!-- Keep the entire bend on one stroke. Overlap the rotated bands on straight runs. -->
     <g id="under" fill="none" stroke="url(#return)" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round">
-      <path d="M48 11Q52 11 54 15L64 32Q66 35.5 64 39L55.8 53.2"/>
+      <path d="M40.5734 15.8632L41.0734 14.9972C44.151 9.667 50.863 9.667 54 15L64 32Q66 35.5 64 39L55.3015 54.066"/>
     </g>
     <g id="over" fill="none" stroke="url(#face)" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round">
-      <path d="M55.8 53.2 46 70Q44 73.5 40 73.5H21.15Q16.22 73.5 14.225 69.5"/>
+      <path d="M55.8016 53.2L46.1021 70Q44 73.5 40 73.5H21.15"/>
     </g>
   </defs>
-  <use href="#joins"/><use href="#joins" transform="rotate(120 48 50)"/><use href="#joins" transform="rotate(240 48 50)"/>
   <use href="#under"/><use href="#under" transform="rotate(120 48 50)"/><use href="#under" transform="rotate(240 48 50)"/>
   <use href="#over"/><use href="#over" transform="rotate(120 48 50)"/><use href="#over" transform="rotate(240 48 50)"/>
 </svg>
