@@ -9,6 +9,7 @@ mod editor_run;
 mod file_document;
 mod logging;
 mod run_debug_diagnostics;
+mod sample_files;
 mod settings;
 mod shortcuts;
 mod storage;
@@ -90,6 +91,8 @@ pub fn run() {
             file_document::open_external_path,
             file_document::take_pending_open_paths,
             file_document::save_file,
+            sample_files::load_sample_file,
+            sample_files::save_sample_file,
             settings::get_system_languages,
             settings::get_settings,
             settings::update_settings,

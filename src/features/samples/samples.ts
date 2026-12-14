@@ -34,16 +34,30 @@ function normalizeOutput(text: string) {
 
 export function sampleVerdict({ result, expected }: Sample) {
   if (!result) return "idle";
-  if (result.status !== "success" || !expected) return result.status;
+  if (result.status !== "success" || !expected.trim()) return result.status;
   if (result.returnValue !== undefined) return compareReturn(result.returnValue, expected);
   return normalizeOutput(result.stdout ?? "") === normalizeOutput(expected) ? "passed" : "wrong";
+}
+
+export function summarizeSamples(samples: Sample[]) {
+  const verdicts = samples.map(sampleVerdict);
+  let checked = 0;
+  let passed = 0;
+  let durationMs: number | undefined;
+  samples.forEach(({ expected, result }, index) => {
+    if (expected.trim()) checked++;
+    if (verdicts[index] === "passed") passed++;
+    if (result?.durationMs !== undefined) durationMs = (durationMs ?? 0) + result.durationMs;
+  });
+  return { verdicts, checked, passed, durationMs };
 }
 
 // Results arrive in input order. Compilation and cancellation can end the batch early.
 export function recordResult(samples: Sample[], result: SampleResult, finished = false): Sample[] {
   if (finished) {
     // Partial output belongs only to the process that was stopped.
-    const remaining: SampleResult = result.status === "stopped" ? { status: "stopped" } : result;
+    // Only the first row received the timed compilation failure.
+    const remaining: SampleResult = result.status === "stopped" ? { status: "stopped" } : { ...result, durationMs: undefined };
     return samples.map((sample) => isPending(sample) ? { ...sample, result: remaining } : sample);
   }
   const current = samples.findIndex((sample) => sample.result?.status === "running");

@@ -3,22 +3,13 @@ import type { CodeLanguage } from "../../../shared/codeLanguages";
 import type { SampleResult } from "../samples";
 import { cppEntries, cppInput, cppSource } from "./cpp";
 import { pythonEntries, pythonImports, pythonSource } from "./python";
-import { entryChoices, type CoreEntry, type CoreParameter } from "./entry";
+import { entryChoices, type CoreEntry } from "./entry";
 import { literal, splitReturn } from "./values";
 
 export { defaultEntry } from "./entry";
 
 export function findEntries(source: string, language: CodeLanguage) {
   return entryChoices(language === "python" ? pythonEntries(source) : cppEntries(source));
-}
-
-export function argumentHint({ optional, type }: CoreParameter) {
-  if (optional) return t("sampleDefaultValue");
-  const depth = type?.match(/\b(?:list|vector|sequence)\b/gi)?.length ?? 0;
-  const value = /\b(?:str|string|char)\b/.test(type ?? "") ? '"a"'
-    : /\bbool\b/.test(type ?? "") ? "true" : "1";
-  if (depth) return "[".repeat(depth) + value + ", " + value + "]".repeat(depth);
-  return type ? value : t("sampleScalarExample");
 }
 
 export function coreInput(language: CodeLanguage, entry: CoreEntry, args: string[]) {

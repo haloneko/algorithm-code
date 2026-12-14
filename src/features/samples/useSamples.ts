@@ -7,24 +7,16 @@ import { runErrorCode, stopSamples } from "../problem/localRun";
 import { coreInput, coreProgram, coreResult, defaultEntry, findEntries } from "./core";
 import type { SampleMode } from "./SampleModes";
 import { clearResults, firstSample, recordResult, type Sample, type SampleResult } from "./samples";
+import { useSampleFiles } from "./sampleFiles";
 
-interface Suite {
-  samples: Sample[];
-  source?: string;
-}
+const initial = { samples: [firstSample], source: undefined };
 
-interface FileSamples {
-  selected?: string;
-  suites: Record<string, Suite>;
-}
-
-const initial: Suite = { samples: [firstSample] };
-
-export function useSamples(mode: SampleMode) {
+export function useSamples() {
   const file = useFileSession();
+  const { currentFile, loading, changeFile } = useSampleFiles(file);
+  const { mode, loadError, saveError } = currentFile;
   const execution = useContext(ExecutionPanelContext);
   const debug = useContext(ProblemDebugContext);
-  const [files, setFiles] = useState<Record<string, FileSamples>>({});
   const [stopError, setStopError] = useState<string>();
   const pendingDebug = useRef<{ sessionId: number; finish: (result: SampleResult) => void }>(undefined);
   // Keep a deferred entry tied to its own file while switching editors.
@@ -35,38 +27,30 @@ export function useSamples(mode: SampleMode) {
     if (!file.language || !source.trim() || mode !== "core") return [];
     return findEntries(source, file.language);
   }, [mode, file.language, source]);
-  const currentFile = files[file.id];
-  const selected = choices.find(({ value }) => value === currentFile?.selected);
+  const selected = choices.find(({ value }) => value === currentFile.selected);
   const entry = selected ?? defaultEntry(choices);
   const key = entry ? "core:" + entry.value : mode;
-  const suite = currentFile?.suites[key] ?? initial;
+  const suite = currentFile.suites[key] ?? initial;
   const samples = suite.source !== undefined && suite.source !== file.text ? clearResults(suite.samples) : suite.samples;
   const ready = mode === "acm" || (entry && source === file.text);
-  const canRun = Boolean(ready && file.language && debug?.launch?.start && !debug.launch.disabled);
+  const canRun = Boolean(!loading && ready && file.language && debug?.launch?.start && !debug.launch.disabled);
 
-  function selectEntry(value: string) {
-    setFiles((current) => ({ ...current, [file.id]: { suites: current[file.id]?.suites ?? {}, selected: value } }));
+  function setMode(mode: SampleMode) {
+    changeFile(group => group.mode === mode ? group : { ...group, mode });
   }
 
-  // Discard the inputs and captured output when their editor closes.
-  useEffect(() => {
-    const closed = Object.keys(files).filter((id) => !file.getDocument(id));
-    if (closed.length) setFiles((current) => {
-      const next = { ...current };
-      for (const id of closed) delete next[id];
-      return next;
-    });
-  }, [file, files]);
+  function selectEntry(value: string) {
+    changeFile(group => ({ ...group, selected: value }));
+  }
 
-  function update(change: (samples: Sample[]) => Sample[], runSource?: string) {
-    setFiles((current) => {
-      const group = current[file.id];
-      const previous = group?.suites[key] ?? initial;
+  function update(change: (samples: Sample[]) => Sample[], runSource?: string, persist = true) {
+    changeFile(group => {
+      const previous = group.suites[key] ?? initial;
       const rows = change(previous.samples);
-      if (rows === previous.samples) return current;
+      if (rows === previous.samples) return group;
       const next = { samples: rows, source: runSource ?? previous.source };
-      return { ...current, [file.id]: { ...group, suites: { ...group?.suites, [key]: next } } };
-    });
+      return { ...group, suites: { ...group.suites, [key]: next } };
+    }, persist);
   }
 
   async function run(sample?: Sample, action: "run" | "debug" = "run") {
@@ -83,7 +67,7 @@ export function useSamples(mode: SampleMode) {
         return { ...row, result: { status: "invalidInput", stderr: error instanceof Error ? error.message : String(error) } };
       }
     });
-    update(() => rows, text);
+    update(() => rows, text, false);
     if (!inputs.length) return;
     let received = 0;
     let last: SampleResult = { status: "failed" };
@@ -93,7 +77,7 @@ export function useSamples(mode: SampleMode) {
         received++;
         const output = program.marker ? coreResult(result, program.marker) : result;
         last = output;
-        update((rows) => recordResult(rows, output));
+        update((rows) => recordResult(rows, output), text, false);
       };
       if (action === "debug") {
         const sessionId = debug?.launch?.start?.({ ...program, stdin: inputs[0] });
@@ -108,7 +92,7 @@ export function useSamples(mode: SampleMode) {
       const detail = error && typeof error === "object" && "message" in error ? String(error.message) : runErrorCode(error);
       last = { status: "failed", stderr: detail };
     }
-    if (received < inputs.length) update((rows) => recordResult(rows, last, true));
+    if (received < inputs.length) update((rows) => recordResult(rows, last, true), text, false);
   }
 
   const session = debug?.state;
@@ -138,7 +122,8 @@ export function useSamples(mode: SampleMode) {
   }
 
   return {
-    coreDocument: entry ? file.id : undefined,
+    mode, setMode, loading, loadError, saveError,
+    coreDocument: !loading && entry ? file.id : undefined,
     id: file.id + ":" + key, samples, update, canRun, run, running: execution.runningSamples, stop, stopError,
     entry, choices, selected: selected?.value ?? "", selectEntry,
   };
