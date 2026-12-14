@@ -211,6 +211,7 @@
   "problemDebugDesktop": "Debugging is available in the desktop app.",
   "problemDebugOpenProblem": "Open the editor to start debugging.",
   "problemDebugToggleBreakpoint": "Toggle breakpoint",
+  "problemDebugRunToCursor": "Run to Cursor",
   "problemDebugControls": "Debug controls",
   "problemDebugContinue": "Continue",
   "problemDebugStepOver": "Step over",

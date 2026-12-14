@@ -211,6 +211,7 @@
   "problemDebugDesktop": "请在桌面应用中使用调试。",
   "problemDebugOpenProblem": "打开编辑器后即可启动调试。",
   "problemDebugToggleBreakpoint": "切换断点",
+  "problemDebugRunToCursor": "运行到光标所在行",
   "problemDebugControls": "调试控制",
   "problemDebugContinue": "继续",
   "problemDebugStepOver": "单步跳过",

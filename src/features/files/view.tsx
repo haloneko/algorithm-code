@@ -19,6 +19,7 @@ import { codeSyntaxHighlighting } from "../../shared/ui/codeEditorTheme";
 import { CodeEditorSurface, codeEditorContent, codeEditorSurfaceExtensions } from "../../shared/ui/CodeEditorSurface";
 import { EditorActionsContext } from "./editorActions";
 import { editorClipboardTarget, registerMenuEditor } from "./editorMenu";
+import { cursorTarget } from "./runToCursor";
 import { EditorPathBar } from "./EditorPathBar";
 import { canLoadDebugVariables, isDebugActive, ProblemDebugContext, type DebugSample } from "../problem/localDebug";
 import { debugHover } from "../problem/debugHover";
@@ -64,10 +65,31 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   const editor = useRef<EditorView | null>(null);
   const mount = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<EditorView>();
-  useLayoutEffect(() => view && registerMenuEditor(documentId, view), [documentId, view]);
-  const clipboard = useClipboardMenu(() => view?.contentDOM ?? null, (origin) =>
-    origin instanceof Node && view?.contentDOM.contains(origin) ? editorClipboardTarget(documentId) : undefined);
   const breakpoints = useRef<readonly number[]>([]);
+  const runToCursor = useCallback((pos?: number) => {
+    const current = debuggerRef.current?.state;
+    if (!view || view !== editor.current || current?.problemId !== debugId) return;
+    const line = cursorTarget(view.state, current, breakpoints.current, pos);
+    if (line === undefined) return;
+    return () => {
+      const latest = debuggerRef.current?.state;
+      if (view !== editor.current || latest?.sessionId !== current.sessionId ||
+          latest.variableRevision !== current.variableRevision || !canLoadDebugVariables(latest)) return;
+      view.focus();
+      latest.action({ runToLine: line });
+    };
+  }, [view, debugId]);
+  useLayoutEffect(() => view && registerMenuEditor(documentId, view, () => runToCursor()?.()),
+    [documentId, view, runToCursor]);
+  const clipboard = useClipboardMenu(() => view?.contentDOM ?? null, (origin, event) => {
+    if (!(origin instanceof Node) || !view?.contentDOM.contains(origin)) return;
+    const target = editorClipboardTarget(documentId);
+    if (target && debugging) {
+      const pos = event && view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+      target.menuCommands = { "editor.runToCursor": runToCursor(pos) };
+    }
+    return target;
+  });
   const [position, setPosition] = useState(initialPosition);
   const [readOnly] = useState(() => new Compartment());
   const [debugValues] = useState(() => new Compartment());

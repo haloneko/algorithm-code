@@ -9,9 +9,12 @@ export type EditorMenuCommand = keyof typeof editorActions | "find" | "replace" 
 
 const editors = new Map<string, EditorView>();
 
-export function registerMenuEditor(documentId: string, view: EditorView) {
+export function registerMenuEditor(documentId: string, view: EditorView, runToCursor: () => void) {
   editors.set(documentId, view);
-  const unregister = registerShortcutScope(view.scrollDOM, "editor", { "editor.rename": () => renameVariable(view) });
+  const unregister = registerShortcutScope(view.scrollDOM, "editor", {
+    "editor.rename": () => renameVariable(view),
+    "editor.runToCursor": runToCursor,
+  });
   return () => {
     unregister();
     if (editors.get(documentId) === view) editors.delete(documentId);

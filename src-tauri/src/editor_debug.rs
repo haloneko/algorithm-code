@@ -1295,6 +1295,47 @@ mod tests {
         assert_eq!(done.stdout.trim(), "36");
     }
 
+    fn check_run_to_cursor(request: DebugStartRequest) {
+        let active = active();
+        let (mut session, paused) = start_session(request, &active).unwrap();
+        assert_eq!(paused.location.line, Some(2));
+        let mut resume = |breakpoints| {
+            session
+                .step(
+                    &DebugStepRequest {
+                        session_id: 1,
+                        action: DebugAction::Continue,
+                        breakpoints,
+                    },
+                    &active,
+                )
+                .unwrap()
+                .location
+        };
+        // An earlier user breakpoint interrupts the first request. After hitting
+        // line 4, only line 3 should remain active on the loop's second pass.
+        assert_eq!(resume(vec![3, 4]).line, Some(3));
+        assert_eq!(resume(vec![3, 4]).line, Some(4));
+        assert_eq!(resume(vec![3]).line, Some(3));
+        assert!(matches!(resume(vec![3]).status, DebugStatus::Finished));
+    }
+
+    #[test]
+    fn python_run_to_cursor() {
+        if find_python().is_some() {
+            let source = "total = 0\nfor i in range(2):\n    total += i\n    total += 1\n";
+            check_run_to_cursor(request(EditorLanguage::Python, source, &[2]));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an installed GDB and OS permission to debug a child process"]
+    fn cpp_run_to_cursor() {
+        let _gdb = GDB_TEST.lock().unwrap();
+        let source = "int main() { int total = 0;\n    for (int i=0; i<2; i++) {\n        total += i;\n        total++;\n    }\n}\n";
+        check_run_to_cursor(request(EditorLanguage::Cpp, source, &[2]));
+    }
+
     #[test]
     fn python_breakpoints_variables_frames_and_input() {
         if find_python().is_none() {

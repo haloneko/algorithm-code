@@ -211,6 +211,7 @@
   "problemDebugDesktop": "請在桌面應用程式中使用偵錯功能。",
   "problemDebugOpenProblem": "開啟編輯器後即可開始偵錯。",
   "problemDebugToggleBreakpoint": "切換中斷點",
+  "problemDebugRunToCursor": "執行到游標所在行",
   "problemDebugControls": "偵錯控制",
   "problemDebugContinue": "繼續",
   "problemDebugStepOver": "逐步跳過",

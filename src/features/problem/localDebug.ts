@@ -4,6 +4,15 @@ import { debugTimeoutMessages, type DebugTimeoutPhase } from "../../shared/debug
 import type { CodeLanguage } from "../../shared/codeLanguages";
 
 export type DebugAction = "continue" | "stepOver" | "stepInto" | "stepOut";
+type ResumeAction = DebugAction | { runToLine: number };
+
+// Both drivers replace their breakpoint set before each resume. Never persist the cursor target.
+export function resumeRequest(sessionId: number, action: ResumeAction, breakpoints: readonly number[]) {
+  if (typeof action === "string") return { sessionId, action, breakpoints };
+  const line = action.runToLine;
+  return { sessionId, action: "continue" as const,
+    breakpoints: breakpoints.includes(line) ? breakpoints : [...breakpoints, line].sort((a, b) => a - b) };
+}
 
 export interface DebugFrame {
   id: number;
@@ -85,7 +94,7 @@ interface VariableRequests {
 const maxCachedRows = 32_768;
 
 export interface LocalDebug extends DebugSession {
-  action(action: DebugAction | "restart" | "stop"): void;
+  action(action: ResumeAction | "restart" | "stop"): void;
   sendInput(text: string | null): Promise<void>;
   selectFrame(id: number): void;
   reveal(): void;
@@ -291,13 +300,13 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     }
   }
 
-  function step(sessionId: number, action: DebugAction) {
+  function step(sessionId: number, action: ResumeAction) {
     return invoke<DebugSnapshot>("debug_step", {
-      request: { sessionId, action, breakpoints: launch.current?.draft.readBreakpoints() ?? [] },
+      request: resumeRequest(sessionId, action, launch.current?.draft.readBreakpoints() ?? []),
     });
   }
 
-  function action(action: DebugAction | "restart" | "stop") {
+  function action(action: ResumeAction | "restart" | "stop") {
     const current = active.current;
     if (!current) return;
     if (action === "stop" || action === "restart") {
