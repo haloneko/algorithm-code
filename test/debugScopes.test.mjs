@@ -7,7 +7,7 @@ const [{ debugVariableScope, readVariableScopes }] = await loadModules("/src/fea
 const graph = (reference) => ({ name: "g", type: "list", value: "[…]", reference });
 const variables = (ref, u) => [graph(ref), { ...graph(ref + 1), name: "vis" }, { name: "u", type: "int", value: String(u) }];
 const stack = (...names) => ({
-  sessionId: 1, language: "python", selectedFrame: 0,
+  launchId: 1, language: "python", selectedFrame: 0,
   frames: names.map((name, id) => ({ id, name, line: 20 + id })),
   loadFrameVariables: async () => assert.fail("unexpected background frame"),
   loadVariableChildren: async () => assert.fail("unexpected variable read"),
@@ -56,7 +56,8 @@ test("A module graph and its visit list stay global while the default pointer fo
   const pointers = activePointers([u, explicitGlobal], [...local.pointers, ...updated.pointers], [0, 1, 9], resolveScope);
   assert.deepEqual(pointers.map(({ name, vertex }) => [name, vertex]), [["u", 9], ["::u", 1]]);
   assert.equal(debugVariableScope({ ...inner, selectedFrame: 1 }), scope);
-  assert.notEqual(debugVariableScope({ ...top, sessionId: 2 }), scope);
+  assert.equal(debugVariableScope({ ...top, sessionId: 9 }), scope, "restarting keeps the graph bound to the same launch");
+  assert.notEqual(debugVariableScope({ ...top, launchId: 2 }), scope);
 });
 
 test("Recursion keeps the original frame, reads its continuation once, and releases it on return", async () => {

@@ -1,0 +1,69 @@
+.debug-toolbar {
+  --bar-width: min(212px, 100vw - 8px);
+  position: fixed;
+  z-index: 15;
+  top: clamp(34px, var(--drag-y, 38px), 100vh - 38px);
+  left: clamp(4px, var(--drag-x, 50vw - var(--bar-width) / 2), 100vw - var(--bar-width) - 4px);
+  display: grid;
+  grid-template-columns: 18px repeat(6, minmax(0, 1fr));
+  align-items: center;
+  box-sizing: border-box;
+  width: var(--bar-width);
+  height: 34px;
+  padding: 2px 4px 2px 0;
+  border: 1px solid var(--floating-surface-border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--sidebar-background) 88%, var(--accent-color));
+  box-shadow: 0 3px 12px #0003;
+  color: var(--editor-active-line-number);
+  user-select: none;
+}
+
+.debug-toolbar__grip {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.debug-toolbar__grip:active { cursor: grabbing; }
+
+.debug-toolbar__grip::before {
+  content: "";
+  width: 8px;
+  height: 12px;
+  background: radial-gradient(circle, var(--muted-color) 1px, transparent 1.4px) 0 0 / 4px 4px;
+  opacity: 0.75;
+}
+
+.debug-toolbar button {
+  display: grid;
+  place-items: center;
+  height: 28px;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.debug-toolbar button.debug-toolbar__restart { color: var(--success-color); }
+.debug-toolbar button.debug-toolbar__stop { color: var(--error-color); }
+
+.debug-toolbar button:enabled:not([aria-disabled]):hover {
+  background: var(--tab-close-hover-background);
+}
+
+.debug-toolbar button:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: -1px;
+}
+
+.debug-toolbar button:disabled,
+.debug-toolbar:not([data-refreshing]) button[aria-disabled] {
+  cursor: default;
+  opacity: 0.42;
+}

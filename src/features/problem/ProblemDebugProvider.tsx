@@ -3,6 +3,7 @@ import { useCallback, useContext, useLayoutEffect, useRef, useState } from "reac
 import { t } from "../../i18n";
 import type { WorkspaceProviderProps } from "../../workspace/sidebarMenu";
 import { ExecutionPanelContext } from "../../workspace/executionPanelContext";
+import { DebugToolbar } from "./DebugToolbar";
 import { sessionStatus } from "./debugLabels";
 import { debugSourceTarget, isDebugActive, ProblemDebugContext, useLocalDebug, type LocalDebug, type ProblemDebugLaunch } from "./localDebug";
 import { isSessionGraph } from "./visualization/graphTarget";
@@ -57,13 +58,16 @@ export function ProblemDebugProvider({ activeTarget, openSidebar, revealTarget, 
     : activeProblemId ? registeredLaunch[activeProblemId] : undefined;
   const debug = useLocalDebug(
     () => { show(); openSidebar(problemDebugSidebarId); },
-    (problemId, pausedSessionId) => {
+    (problemId, launchId) => {
       // Stepping refreshes the graph in place. An explicit reveal still selects the source.
-      if (pausedSessionId !== undefined && isSessionGraph(currentTarget.current, pausedSessionId)) return;
+      if (launchId !== undefined && isSessionGraph(currentTarget.current, launchId)) return;
       revealTarget(debugSourceTarget(problemId));
     },
   );
   useDebugTerminal(debug.state);
 
-  return <ProblemDebugContext value={{ ...debug, activeProblemId, registerLaunch, launch }}>{children}</ProblemDebugContext>;
+  return <ProblemDebugContext value={{ ...debug, activeProblemId, registerLaunch, launch }}>
+    {children}
+    {debug.state && isDebugActive(debug.state) && <DebugToolbar state={debug.state} />}
+  </ProblemDebugContext>;
 }

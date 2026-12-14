@@ -1,18 +1,18 @@
 import type { DebugFrame, DebugVariable, LocalDebug } from "./localDebug";
 import { readVariablePages } from "./variablePages";
 
-type Stack = Pick<LocalDebug, "language" | "sessionId" | "frames" | "selectedFrame">;
+type Stack = Pick<LocalDebug, "language" | "launchId" | "frames" | "selectedFrame">;
 
 // Both debuggers number frames from the top. The caller chain stays the same
 // while stepping into a child, and distinguishes recursive calls to the same function.
-function frameScope({ sessionId, language, frames = [] }: Stack, index: number) {
+function frameScope({ launchId, language, frames = [] }: Stack, index: number) {
   // The Python driver runs the script with the same mapping for locals and globals.
-  if (language === "python" && frames[index]?.name === "<module>") return `${sessionId}:global`;
-  return `${sessionId}:${JSON.stringify(frames.slice(index).map((frame) => frame.name))}`;
+  if (language === "python" && frames[index]?.name === "<module>") return `${launchId}:global`;
+  return `${launchId}:${JSON.stringify(frames.slice(index).map((frame) => frame.name))}`;
 }
 
 export function debugVariableScope(session: Stack, global = false) {
-  if (global) return `${session.sessionId}:global`;
+  if (global) return `${session.launchId}:global`;
   const index = session.frames?.findIndex(({ id }) => id === session.selectedFrame) ?? -1;
   return frameScope(session, index < 0 ? 0 : index);
 }

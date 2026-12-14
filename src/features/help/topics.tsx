@@ -86,6 +86,7 @@ const steps = [
   [actionLabels.stepOver, "helpOver"],
   [actionLabels.stepInto, "helpInto"],
   [actionLabels.stepOut, "helpOut"],
+  ["problemDebugRestart", "helpDebugRestart"],
 ] as const;
 
 function DebugGuide() {

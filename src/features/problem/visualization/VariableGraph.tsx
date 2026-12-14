@@ -231,7 +231,7 @@ export default function VariableGraph(props: WorkspaceViewProps) {
   const target = useMemo(() => JSON.parse(params.variable) as GraphTarget, [params.variable]);
   const format = params.format as GraphFormat;
   const state = useContext(ProblemDebugContext)?.state;
-  const session = state && isDebugActive(state) && isSessionGraph(props, state.sessionId) ? state : undefined;
+  const session = state && isDebugActive(state) && isSessionGraph(props, state.launchId) ? state : undefined;
   const waiting = session && !canLoadDebugVariables(session);
   const available = session && !waiting;
   const debug = visible && available ? session : undefined;

@@ -40,6 +40,8 @@ interface DebugSnapshot extends DebugFrameVariables, DebugOutput {
 }
 
 interface DebugSession {
+  // Samples and visualizations follow a launch across fresh backend sessions.
+  launchId: number;
   sessionId: number;
   problemId: string;
   language: CodeLanguage;
@@ -83,7 +85,7 @@ interface VariableRequests {
 const maxCachedRows = 32_768;
 
 export interface LocalDebug extends DebugSession {
-  action(action: DebugAction | "stop"): void;
+  action(action: DebugAction | "restart" | "stop"): void;
   sendInput(text: string | null): Promise<void>;
   selectFrame(id: number): void;
   reveal(): void;
@@ -147,7 +149,7 @@ let nextSessionId = Date.now();
 
 export function useLocalDebug(onStart: () => void, onReveal: (problemId: string, pausedSessionId?: number) => void): DebugWorkspace {
   const active = useRef<DebugSession | undefined>(undefined);
-  const readBreakpoints = useRef<DebugSource["readBreakpoints"]>(undefined);
+  const launch = useRef<{ draft: DebugSource; sample?: DebugSample }>(undefined);
   const variableRequests = useRef<VariableRequests | undefined>(undefined);
   const [session, setSession] = useState<DebugSession>();
 
@@ -156,7 +158,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     if (next?.status !== "paused" || next.variableRevision !== variableRequests.current?.revision) {
       variableRequests.current = undefined;
     }
-    if (!isDebugActive(next)) readBreakpoints.current = undefined;
+    if (!isDebugActive(next)) launch.current = undefined;
     setSession(next);
   }, []);
 
@@ -201,7 +203,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
       revealKey: current.revealKey + Number(paused),
       variableRevision: current.variableRevision + Number(paused),
     });
-    if (paused) onReveal(current.problemId, sessionId);
+    if (paused) onReveal(current.problemId, current.launchId);
   }
 
   const fail = useCallback((sessionId: number, error: unknown) => {
@@ -222,19 +224,25 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
 
   function start(problemId: string, draft: DebugSource, sample?: DebugSample) {
     if (isDebugActive(active.current)) return;
+    return begin(problemId, draft, sample);
+  }
+
+  function begin(problemId: string, draft: DebugSource, sample?: DebugSample, previous?: DebugSession) {
     const sessionId = ++nextSessionId;
+    const points = previous ? draft.readBreakpoints() : draft.breakpoints;
     const { language } = draft;
     const source = sample?.source ?? draft.source;
     const lines = sample?.entryLine ? draft.source.split("\n") : undefined;
     // Replacing the editor contents may leave a breakpoint on the trailing blank line.
-    const userBreakpoints = lines ? draft.breakpoints.filter((line) => lines[line - 1]?.trim()) : draft.breakpoints;
+    const userBreakpoints = lines ? points.filter((line) => lines[line - 1]?.trim()) : points;
     const breakpoints = sample?.entryLine && !userBreakpoints.length ? [sample.entryLine] : userBreakpoints;
-    readBreakpoints.current = draft.readBreakpoints;
+    launch.current = { draft, sample };
     replace({
-      sessionId, problemId, language, status: "starting", revealKey: 0, variableRevision: 0,
+      sessionId, launchId: previous?.launchId ?? sessionId, problemId, language, status: "starting",
+      revealKey: previous?.revealKey ?? 0, variableRevision: previous?.variableRevision ?? 0,
       resultMarker: sample?.marker, sourceLines: lines?.length,
     });
-    onStart();
+    if (!previous) onStart();
     // An empty sample is EOF. Only interactive launches request terminal input.
     const onInput = sample ? null : new Channel<DebugOutput>();
     if (onInput) onInput.onmessage = (output) => {
@@ -263,7 +271,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     }
   }
 
-  async function stop(current: DebugSession) {
+  async function stop(current: DebugSession, restart = false) {
     if (current.stopping) return;
     if (!isDebugActive(current)) {
       replace();
@@ -273,7 +281,10 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     replace({ ...current, stopping: true });
     try {
       await invoke("debug_stop", { sessionId });
-      if (active.current?.sessionId === sessionId) replace();
+      if (active.current?.sessionId !== sessionId) return;
+      const original = launch.current;
+      if (restart && original) begin(current.problemId, original.draft, original.sample, current);
+      else replace();
     } catch (error) {
       const pending = active.current;
       if (pending?.sessionId === sessionId) replace({ ...pending, ...debugError(error), stopping: false });
@@ -282,15 +293,15 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
 
   function step(sessionId: number, action: DebugAction) {
     return invoke<DebugSnapshot>("debug_step", {
-      request: { sessionId, action, breakpoints: readBreakpoints.current?.() ?? [] },
+      request: { sessionId, action, breakpoints: launch.current?.draft.readBreakpoints() ?? [] },
     });
   }
 
-  function action(action: DebugAction | "stop") {
+  function action(action: DebugAction | "restart" | "stop") {
     const current = active.current;
     if (!current) return;
-    if (action === "stop") {
-      void stop(current);
+    if (action === "stop" || action === "restart") {
+      void stop(current, action === "restart");
       return;
     }
     if (!canLoadDebugVariables(current) || current.readingVariables) return;
