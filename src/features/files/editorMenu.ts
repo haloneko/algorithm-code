@@ -15,6 +15,7 @@ export function registerMenuEditor(documentId: string, view: EditorView, runToCu
   const unregister = registerShortcutScope(view.scrollDOM, "editor", {
     "editor.rename": () => renameVariable(view),
     "editor.formatDocument": () => void formatDocument(view),
+    "editor.toggleComment": () => editorActions.toggleComment(view),
     "editor.fold": () => editorActions.fold(view),
     "editor.unfold": () => editorActions.unfold(view),
     "editor.foldAll": () => editorActions.foldAll(view),

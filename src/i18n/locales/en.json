@@ -510,6 +510,7 @@
   "shortcutWindowScope": "Window",
   "editorRename": "Rename variable",
   "editorFormatDocument": "Format Document",
+  "editorToggleComment": "Toggle Line Comment",
   "editorFold": "Fold",
   "editorUnfold": "Unfold",
   "editorFoldAll": "Fold All",

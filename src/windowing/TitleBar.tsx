@@ -77,6 +77,8 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
         || command === "redo" && redoDepth(activeEditor.state) === 0
         || command === "rename" && !canRenameVariable(activeEditor.state)
         || command === "formatDocument" && !canFormat(activeEditor)
+        || command === "toggleComment" && (activeEditor.state.readOnly ||
+          !activeEditor.state.languageDataAt("commentTokens", activeEditor.state.selection.main.from).length)
         || (command === "fold" || command === "foldAll") && !activeEditor.state.field(foldState, false)
         || (command === "unfold" || command === "unfoldAll") && !foldedRanges(activeEditor.state).size
         || command === "cursorsAtLineEnds" && activeEditor.state.selection.ranges.every((range) => range.empty);
@@ -103,7 +105,7 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
       case "menu.edit": return [
         ...editorMenuItems(["undo", "redo"]),
         ...commandEntries(clipboardCommands(openMenu?.clipboard ?? editorClipboardTarget(files.activeId)), "editor.cut"),
-        ...editorMenuItems(["find", "replace", "rename", "formatDocument"]),
+        ...editorMenuItems(["find", "replace", "rename", "toggleComment", "formatDocument"]),
         ...editorMenuItems(["fold", "unfold", "foldAll", "unfoldAll"]),
       ];
       case "menu.selection": return editorMenuItems(selectionItems);

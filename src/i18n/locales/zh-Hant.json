@@ -510,6 +510,7 @@
   "shortcutWindowScope": "視窗",
   "editorRename": "重新命名變數",
   "editorFormatDocument": "格式化文件",
+  "editorToggleComment": "切換行註解",
   "editorFold": "摺疊",
   "editorUnfold": "展開",
   "editorFoldAll": "全部摺疊",

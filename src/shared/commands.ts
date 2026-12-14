@@ -1,6 +1,6 @@
 import {
   addCursorAbove, addCursorBelow, defaultKeymap, historyKeymap, redo, selectAll, selectLine, selectParentSyntax,
-  redoSelection, toggleTabFocusMode, undo, undoSelection,
+  redoSelection, toggleComment, toggleTabFocusMode, undo, undoSelection,
 } from "@codemirror/commands";
 import { searchKeymap, selectNextOccurrence } from "@codemirror/search";
 import { foldAll, foldCode, unfoldAll, unfoldCode } from "@codemirror/language";
@@ -39,14 +39,15 @@ export const editorKeymap: KeyBinding[] = [
   { key: "Alt-Shift-i", run: cursorsAtLineEnds, preventDefault: true },
   { key: "Ctrl-Alt-Shift-ArrowUp", run: columnSelectUp, preventDefault: true },
   { key: "Ctrl-Alt-Shift-ArrowDown", run: columnSelectDown, preventDefault: true },
-  ...defaultKeymap.filter(({ run }) => run !== toggleTabFocusMode),
+  // The configurable editor shortcut owns comment toggling, including when unbound.
+  ...defaultKeymap.filter(({ run }) => run !== toggleTabFocusMode && run !== toggleComment),
   // An unhandled Escape would temporarily put CodeMirror into Tab-to-focus mode.
   { key: "Escape", preventDefault: true },
 ];
 
 // Look up the shortcut by the same command the menu executes.
 export const editorActions = {
-  fold: foldCode, unfold: unfoldCode, foldAll, unfoldAll,
+  toggleComment, fold: foldCode, unfold: unfoldCode, foldAll, unfoldAll,
   undo, redo, selectAll, selectLine, expandSelection: selectParentSyntax,
   cursorAbove: addCursorAbove, cursorBelow: addCursorBelow, cursorsAtLineEnds, undoSelection: undoCursor,
   columnSelectUp, columnSelectDown, selectNextOccurrence, selectAllOccurrences,
@@ -92,6 +93,7 @@ export const commands = {
   "editor.replace": { scope: "editor", titleKey: "editorReplace", configurable: true, defaultKey: "Ctrl+H" },
   "editor.rename": { scope: "editor", titleKey: "editorRename", configurable: true, defaultKey: "F2" },
   "editor.formatDocument": { scope: "editor", titleKey: "editorFormatDocument", configurable: true, defaultKey: "Alt+Shift+F" },
+  "editor.toggleComment": { scope: "editor", titleKey: "editorToggleComment", configurable: true, defaultKey: "Mod+Slash" },
   "editor.fold": { scope: "editor", titleKey: "editorFold", configurable: true, defaultKey: "Ctrl+Shift+BracketLeft" },
   "editor.unfold": { scope: "editor", titleKey: "editorUnfold", configurable: true, defaultKey: "Ctrl+Shift+BracketRight" },
   "editor.foldAll": { scope: "editor", titleKey: "editorFoldAll", configurable: true, defaultKey: "Ctrl+Alt+BracketLeft" },
