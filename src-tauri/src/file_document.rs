@@ -9,6 +9,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 #[cfg(desktop)]
 use tauri_plugin_dialog::DialogExt;
 
+#[cfg(windows)]
+mod windows_shell;
+
 #[derive(Clone, Default)]
 pub(crate) struct FileState(Arc<Mutex<Option<PathBuf>>>);
 
@@ -170,6 +173,236 @@ pub(crate) async fn read_directory(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[derive(Clone, serde::Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub(crate) enum FileEdit {
+    Create { name: String },
+    CreateFolder { name: String },
+    Rename { name: String, directory: bool },
+    Trash { directory: bool },
+}
+
+fn file_destination(parent: &Path, name: &str) -> Result<PathBuf, String> {
+    if name.trim().is_empty()
+        || name.ends_with([' ', '.'])
+        || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        || name.chars().any(char::is_control)
+    {
+        return Err("fileInvalidName".into());
+    }
+    #[cfg(windows)]
+    {
+        let stem = name
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim_end()
+            .to_ascii_uppercase();
+        if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || ["COM", "LPT"].iter().any(|prefix| {
+                stem.strip_prefix(prefix)
+                    .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+            })
+        {
+            return Err("fileInvalidName".into());
+        }
+    }
+    Ok(parent.join(name))
+}
+
+fn edit_error(error: io::Error) -> String {
+    if error.kind() == io::ErrorKind::AlreadyExists {
+        "fileNameConflict".into()
+    } else {
+        error.to_string()
+    }
+}
+
+fn apply_file_edit(
+    folder: &FolderState,
+    path: &Path,
+    edit: FileEdit,
+    recycle: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<Option<FolderEntry>, String> {
+    let source = checked_path(folder, path)?;
+    let entry = fs::symlink_metadata(path).map_err(edit_error)?;
+    if !entry.is_file() && !entry.is_dir() {
+        return Err("fileInvalidTarget".into());
+    }
+
+    let directory = match &edit {
+        FileEdit::Create { name } | FileEdit::CreateFolder { name } => {
+            if !entry.is_dir() {
+                return Err("fileInvalidTarget".into());
+            }
+            let target = file_destination(&source, name)?;
+            let creating_folder = matches!(edit, FileEdit::CreateFolder { .. });
+            if creating_folder {
+                fs::create_dir(&target).map_err(edit_error)?;
+            } else {
+                fs::File::create_new(&target).map_err(edit_error)?;
+            }
+            return Ok(Some(folder_entry(&target, creating_folder)));
+        }
+        FileEdit::Rename { directory, .. } | FileEdit::Trash { directory } => *directory,
+    };
+    // A stale file row must never authorize recycling a directory in its place.
+    let parent = source.parent().ok_or("fileInvalidTarget")?;
+    if directory != entry.is_dir() || source != path {
+        return Err("fileInvalidTarget".into());
+    }
+    let root = root_path(folder)?.ok_or("fileInvalidTarget")?;
+    let result = if let FileEdit::Rename { name, .. } = edit {
+        let target = file_destination(parent, &name)?;
+        if target != source {
+            match fs::symlink_metadata(&target) {
+                Ok(meta)
+                    if cfg!(windows)
+                        && !meta.is_symlink()
+                        && target.canonicalize().ok().as_ref() == Some(&source) => {}
+                Ok(_) => return Err("fileNameConflict".into()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(edit_error(e)),
+            }
+            fs::rename(&source, &target).map_err(edit_error)?;
+        }
+        Some(target)
+    } else {
+        recycle(&source)?;
+        None
+    };
+    if source == root {
+        set_root(folder, result.as_deref())?;
+    }
+    Ok(result.as_deref().map(|p| folder_entry(p, directory)))
+}
+
+#[tauri::command]
+pub(crate) async fn edit_folder_file(
+    folder: State<'_, FolderState>,
+    state: State<'_, FileState>,
+    path: String,
+    edit: FileEdit,
+) -> Result<Option<FolderEntry>, String> {
+    let folder = folder.inner().clone();
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut current = state.0.lock().map_err(|error| error.to_string())?;
+        let path = Path::new(&path);
+        let entry = apply_file_edit(&folder, path, edit.clone(), |source| {
+            trash::delete(source).map_err(|error| error.to_string())
+        })?;
+        match edit {
+            FileEdit::Create { .. } => {
+                *current = entry.as_ref().map(|item| PathBuf::from(&item.path))
+            }
+            FileEdit::CreateFolder { .. } => {}
+            _ => {
+                if let Some(rest) = current
+                    .as_deref()
+                    .and_then(|file| file.strip_prefix(path).ok())
+                {
+                    *current = entry.as_ref().map(|item| {
+                        let mut next = PathBuf::from(&item.path);
+                        if !rest.as_os_str().is_empty() {
+                            next.push(rest);
+                        }
+                        next
+                    });
+                }
+            }
+        }
+        Ok(entry)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn can_paste_files(
+    folder: State<'_, FolderState>,
+    path: String,
+) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let folder = folder.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            checked_path(&folder, Path::new(&path))
+                .is_ok_and(|source| source == Path::new(&path) && windows_shell::can_paste(&source))
+        })
+        .await
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (folder, path);
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn file_shell_action(
+    window: tauri::WebviewWindow,
+    folder: State<'_, FolderState>,
+    state: State<'_, FileState>,
+    path: String,
+    action: ShellAction,
+) -> Result<ShellResult, String> {
+    let folder = folder.inner().clone();
+    let state = state.inner().clone();
+    #[cfg(windows)]
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = checked_path(&folder, Path::new(&path))?;
+        if source != Path::new(&path) {
+            return Err("fileInvalidTarget".into());
+        }
+        #[cfg(windows)]
+        {
+            let result = windows_shell::run(owner, &source, action)?;
+            if !result.moves.is_empty() {
+                let mut current = state.0.lock().map_err(|e| e.to_string())?;
+                for (old, new) in &result.moves {
+                    if let Some(tail) = current
+                        .as_ref()
+                        .and_then(|p| p.strip_prefix(&old.path).ok())
+                    {
+                        let mut path = PathBuf::from(&new.path);
+                        if !tail.as_os_str().is_empty() {
+                            path.push(tail);
+                        }
+                        *current = Some(path);
+                        break;
+                    }
+                }
+            }
+            Ok(result)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (window, state, action);
+            Err("fileShellUnavailable".into())
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ShellAction {
+    Reveal,
+    Copy,
+    Cut,
+    Paste,
+}
+
+#[derive(Default, Serialize)]
+pub(crate) struct ShellResult {
+    moves: Vec<(FolderEntry, FolderEntry)>,
+    error: Option<String>,
 }
 
 #[tauri::command]
@@ -351,6 +584,16 @@ pub(crate) async fn save_file(
 mod tests {
     use super::*;
 
+    fn apply_file_edit(
+        folder: &FolderState,
+        path: &Path,
+        edit: FileEdit,
+    ) -> Result<Option<FolderEntry>, String> {
+        super::apply_file_edit(folder, path, edit, |source| {
+            fs::rename(source, source.with_file_name("recycled")).map_err(edit_error)
+        })
+    }
+
     #[test]
     fn launch_paths_resolve_relative_files_and_folders() {
         let directory = tempfile::tempdir().unwrap();
@@ -411,6 +654,136 @@ mod tests {
 
         open_folder_at_path(&folder, directory.path()).unwrap();
         assert!(checked_path(&folder, &path).is_ok());
+    }
+
+    #[test]
+    fn folder_files_keep_custom_extensions_and_never_replace_a_sibling() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = FolderState::default();
+        open_folder_at_path(&folder, temp.path()).unwrap();
+        let dir = temp.path().join("src");
+        fs::create_dir(&dir).unwrap();
+        let create =
+            |name: &str| apply_file_edit(&folder, &dir, FileEdit::Create { name: name.into() });
+        let file = create("示例.test.in").unwrap().unwrap();
+        assert_eq!(file.name, "示例.test.in");
+        let path = Path::new(&file.path);
+        fs::write(path, "data").unwrap();
+        assert!(create("示例.test.in").is_err());
+        create("taken.py").unwrap();
+        let rename = |name: &str| {
+            apply_file_edit(
+                &folder,
+                path,
+                FileEdit::Rename {
+                    name: name.into(),
+                    directory: false,
+                },
+            )
+        };
+        assert!(rename("taken.py").is_err());
+        assert!(rename("../other").is_err());
+        let next = rename("new.cpp").unwrap().unwrap();
+        assert!(!path.exists());
+        assert_eq!(fs::read_to_string(&next.path).unwrap(), "data");
+        assert_eq!(fs::read_to_string(dir.join("taken.py")).unwrap(), "");
+        apply_file_edit(
+            &folder,
+            Path::new(&next.path),
+            FileEdit::Trash { directory: false },
+        )
+        .unwrap();
+        assert!(!Path::new(&next.path).exists());
+    }
+
+    #[test]
+    fn folder_edits_reject_invalid_names_directories_and_external_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        fs::create_dir(&root).unwrap();
+        let folder = FolderState::default();
+        open_folder_at_path(&folder, &root).unwrap();
+        for name in [
+            "",
+            "  ",
+            "..",
+            ".",
+            "bad.",
+            "../a",
+            "a/b",
+            "a\\b",
+            "a:b",
+            "bad\0name",
+        ] {
+            assert!(
+                apply_file_edit(&folder, &root, FileEdit::Create { name: name.into() }).is_err()
+            );
+        }
+        let outside = temp.path().join("other");
+        fs::write(&outside, "keep").unwrap();
+        for path in [&root, &outside] {
+            assert!(apply_file_edit(&folder, path, FileEdit::Trash { directory: false }).is_err());
+            assert!(apply_file_edit(
+                &folder,
+                path,
+                FileEdit::Rename {
+                    name: "new".into(),
+                    directory: false
+                }
+            )
+            .is_err());
+        }
+        assert_eq!(fs::read_to_string(outside).unwrap(), "keep");
+        assert!(root.exists());
+    }
+
+    #[test]
+    fn folder_edits_preserve_contents_and_failure_never_falls_back_to_delete() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = FolderState::default();
+        let root = temp.path().join("workspace");
+        fs::create_dir(&root).unwrap();
+        open_folder_at_path(&folder, &root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let create = || {
+            apply_file_edit(
+                &folder,
+                &root,
+                FileEdit::CreateFolder {
+                    name: "nested".into(),
+                },
+            )
+        };
+        let sub = create().unwrap().unwrap();
+        assert!(sub.is_directory && create().is_err());
+        let path = Path::new(&sub.path);
+        fs::write(path.join("keep.py"), "code").unwrap();
+        let rename = |name: &str| FileEdit::Rename {
+            name: name.into(),
+            directory: true,
+        };
+        let moved = apply_file_edit(&folder, path, rename("moved"))
+            .unwrap()
+            .unwrap();
+        let moved = Path::new(&moved.path);
+        let trash = FileEdit::Trash { directory: true };
+        assert!(
+            super::apply_file_edit(&folder, moved, trash.clone(), |_| Err("unavailable".into()))
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(moved.join("keep.py")).unwrap(), "code");
+        apply_file_edit(&folder, moved, trash.clone()).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("recycled/keep.py")).unwrap(),
+            "code"
+        );
+        let changed = apply_file_edit(&folder, &root, rename("renamed"))
+            .unwrap()
+            .unwrap();
+        let renamed = Path::new(&changed.path);
+        assert_eq!(root_path(&folder).unwrap().as_deref(), Some(renamed));
+        apply_file_edit(&folder, renamed, trash).unwrap();
+        assert!(root_path(&folder).unwrap().is_none());
     }
 
     #[test]

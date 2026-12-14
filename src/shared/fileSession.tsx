@@ -4,17 +4,21 @@ import { createContext, useContext, useEffect, useRef, useState, type PropsWithC
 import { languageForFileName, type CodeLanguage } from "./codeLanguages";
 import { useSettings } from "./settings";
 import { t } from "../i18n";
-import { openWorkspaceTarget } from "../workspace/navigation";
+import { notifyDeletedDocument, openWorkspaceTarget } from "../workspace/navigation";
 
 interface NativeFile { name: string; path: string; content: string }
 export interface FolderEntry { name: string; path: string; isDirectory: boolean }
+export type FileShellAction = "copy" | "cut" | "paste" | "reveal";
+interface ShellResult { moves: [FolderEntry, FolderEntry][]; error: string | null }
+export type FileEdit = { action: "create" | "createFolder" | "rename"; name: string } | { action: "trash" };
 type OpenedPath = { kind: "file"; entry: NativeFile } | { kind: "folder"; entry: FolderEntry };
 
 interface DocumentState {
   id: string;
   file?: NativeFile;
+  detachedName?: string;
   text: string;
-  saved: string;
+  saved: string | undefined;
   draftLanguage: CodeLanguage;
   templateLanguage?: CodeLanguage;
   error?: string;
@@ -35,6 +39,8 @@ interface FileSessionContext {
   closeFolder(): Promise<void>;
   openTemplate(file: string, language?: CodeLanguage): Promise<void>;
   findOpenPath(path: string): string | undefined;
+  fileShellAction(entry: FolderEntry, action: FileShellAction): Promise<void>;
+  editFolderFile(entry: FolderEntry, edit: FileEdit): Promise<void>;
   openPath(path: string): Promise<string | undefined>;
   saveFile(saveAs?: boolean, id?: string): Promise<void>;
 }
@@ -52,10 +58,25 @@ function normalizedPath(path: string) {
   return path.replace(/^\\\\\?\\/, "").replaceAll("\\", "/").toLowerCase();
 }
 
+function relativeDocument(path: string, entry: FolderEntry) {
+  const clean = (value: string) => value.replace(/^\\\\\?\\/, "").replaceAll("\\", "/");
+  const source = clean(entry.path);
+  const full = clean(path);
+  const match = path.includes("\\") ? full.slice(0, source.length).toLowerCase() === source.toLowerCase()
+    : full.startsWith(source);
+  if (!match) return;
+  if (full.length === source.length) return "";
+  if (entry.isDirectory && full[source.length] === "/") return full.slice(source.length);
+}
+
 function documentName(doc: DocumentState) {
-  return doc.file?.name ?? t("fileUntitled", {
+  return doc.file?.name ?? doc.detachedName ?? t("fileUntitled", {
     extension: doc.draftLanguage === "python" ? "py" : "cpp",
   });
+}
+
+function documentLanguage(doc: DocumentState) {
+  return doc.file || doc.detachedName ? languageForFileName(documentName(doc)) : doc.draftLanguage;
 }
 
 function draft(id: string, language: CodeLanguage = fallbackLanguage, text = ""): DocumentState {
@@ -282,6 +303,95 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     finally { setBusy(false); }
   }
 
+  function syncEntry(entry: FolderEntry, result: FolderEntry | null) {
+    const closed: string[] = [];
+    updateDocuments(current => {
+      const next = { ...current };
+      for (const doc of Object.values(current)) {
+        if (!doc.file) continue;
+        const suffix = relativeDocument(doc.file.path, entry);
+        if (suffix === undefined) continue;
+        if (result) {
+          const tail = result.path.includes("\\") ? suffix.replaceAll("/", "\\") : suffix;
+          const file = { ...doc.file, name: suffix ? doc.file.name : result.name, path: result.path + tail };
+          next[doc.id] = { ...doc, file, error: undefined };
+        } else if (doc.text !== doc.saved) {
+          // Ctrl+S should ask where to save the draft instead of recreating a trashed path.
+          next[doc.id] = { ...doc, file: undefined, detachedName: doc.file.name, saved: undefined, error: undefined };
+        } else closed.push(doc.id);
+      }
+      return next;
+    });
+    if (closed.length) {
+      closeDocuments(closed);
+      closed.forEach(notifyDeletedDocument);
+    }
+  }
+
+  async function fileShellAction(entry: FolderEntry, action: FileShellAction) {
+    if (busy) throw new Error(t("fileOperationBusy"));
+    setBusy(true);
+    try {
+      const result = await invoke<ShellResult>("file_shell_action", { path: entry.path, action });
+      for (const [source, target] of result.moves) syncEntry(source, target);
+      if (result.error) throw result.error;
+    } catch (cause) {
+      if (cause === "fileInvalidTarget" || cause === "fileNameConflict" || cause === "fileClipboardEmpty" ||
+          cause === "filePasteRecursive" || cause === "filePasteCancelled" || cause === "fileShellUnavailable") {
+        throw new Error(t(cause));
+      }
+      throw cause;
+    } finally {
+      if (action === "paste") setFolderRevision(value => value + 1);
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!folder) return;
+    // Pick up changes made in Explorer, including cuts pasted outside the app.
+    const refresh = () => setFolderRevision(value => value + 1);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [folder]);
+
+  async function editFolderFile(entry: FolderEntry, edit: FileEdit) {
+    if (busy) throw new Error(t("fileOperationBusy"));
+    const { path, isDirectory } = entry;
+    const creating = edit.action === "create" || edit.action === "createFolder";
+    if (edit.action === "trash") {
+      const dirty = Object.values(documentsRef.current).some(doc => doc.file && doc.text !== doc.saved &&
+        relativeDocument(doc.file.path, entry) !== undefined);
+      const prompt = t(isDirectory ? "fileTrashFolderConfirm" : "fileDeleteConfirm", { name: entry.name });
+      if (!window.confirm(prompt + (dirty ? "\n" + t("fileKeepDraft") : ""))) return;
+    } else {
+      const destination = creating ? path + "/" + edit.name :
+        path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1) + edit.name;
+      const open = findOpenPath(destination);
+      if (open && (creating || open !== findOpenPath(path))) throw new Error(t("fileNameConflict"));
+    }
+
+    setBusy(true);
+    try {
+      const result = await invoke<FolderEntry | null>("edit_folder_file", {
+        path, edit: { ...edit, directory: isDirectory },
+      });
+      if (!creating && path === folder?.path) updateFolder(result ?? undefined);
+      else setFolderRevision(value => value + 1);
+      if (creating) {
+        if (result && !result.isDirectory) openDocument({ name: result.name, path: result.path, content: "" });
+        return;
+      }
+
+      syncEntry(entry, result);
+    } catch (cause) {
+      if (cause === "fileInvalidName" || cause === "fileNameConflict" || cause === "fileInvalidTarget") {
+        throw new Error(t(cause));
+      }
+      throw cause;
+    } finally { setBusy(false); }
+  }
+
   async function saveFile(saveAs = false, id = activeIdRef.current) {
     if (!isTauri() || busy) return;
     const doc = documentsRef.current[id];
@@ -293,7 +403,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
       });
       if (next) {
         updateDocuments((current) => current[id] ? { ...current, [id]: {
-          ...current[id], file: next, templateLanguage: saveAs ? undefined : doc.templateLanguage, saved: doc.text, error: undefined,
+          ...current[id], file: next, detachedName: undefined, templateLanguage: saveAs ? undefined : doc.templateLanguage, saved: doc.text, error: undefined,
         } } : current);
         setFolderRevision((value) => value + 1);
       }
@@ -302,7 +412,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
   }
 
   return <Context value={{ documents, activeId, folder, folderRevision, busy,
-    activate, closeDocuments, setText, newFile, openFile, openFolder, closeFolder, openPath, openTemplate, findOpenPath, saveFile }}>{children}</Context>;
+    activate, closeDocuments, setText, newFile, openFile, openFolder, closeFolder, editFolderFile, fileShellAction, openPath, openTemplate, findOpenPath, saveFile }}>{children}</Context>;
 }
 
 export function useFileSession(id?: string) {
@@ -317,7 +427,7 @@ export function useFileSession(id?: string) {
     folder: context.folder,
     folderRevision: context.folderRevision,
     text: doc.text,
-    language: doc.file ? languageForFileName(doc.file.name) : doc.draftLanguage,
+    language: documentLanguage(doc),
     templateLanguage: doc.templateLanguage,
     revision: 0,
     dirty: doc.text !== doc.saved,
@@ -327,7 +437,7 @@ export function useFileSession(id?: string) {
       const entry = context.documents[key];
       return entry && { name: documentName(entry), dirty: entry.text !== entry.saved,
         path: entry.file?.path, error: entry.error,
-        language: entry.file ? languageForFileName(entry.file.name) : entry.draftLanguage };
+        language: documentLanguage(entry) };
     },
     activate: context.activate,
     closeDocuments: context.closeDocuments,
@@ -336,6 +446,8 @@ export function useFileSession(id?: string) {
     openFile: context.openFile,
     openFolder: context.openFolder,
     closeFolder: context.closeFolder,
+    editFolderFile: context.editFolderFile,
+    fileShellAction: context.fileShellAction,
     openPath: context.openPath,
     openTemplate: context.openTemplate,
     findOpenPath: context.findOpenPath,

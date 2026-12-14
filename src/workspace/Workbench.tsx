@@ -21,7 +21,7 @@ import {
   type WorkspaceTarget,
 } from "./layout";
 import { PaneDropPreview } from "./PaneDropPreview";
-import { onOpenWorkspaceTarget, registerCloseActiveFile } from "./navigation";
+import { onDeletedDocument, onOpenWorkspaceTarget, registerCloseActiveFile } from "./navigation";
 import { PaneSeparator } from "./PaneSeparator";
 import { WorkspaceSidebar } from "./sidebar";
 import { workspaceSections } from "./sidebarMenu";
@@ -369,6 +369,14 @@ export function Workbench() {
   const frameByPane = useMemo(() => new Map(frames.map((frame) => [frame.pane.id, frame])), [frames]);
   const frameByView = useMemo(() => new Map(frames.flatMap((frame) =>
     frame.pane.tabs.map((id) => [id, frame] as const))), [frames]);
+  useLayoutEffect(() => onDeletedDocument((id) => {
+    for (const [tabId, target] of layout.targets) {
+      if (target.id !== "file-editor" || target.params.document !== id) continue;
+      const frame = frameByView.get(tabId);
+      if (frame) rawDispatch({ type: "close", pane: frame.pane.id, tabId });
+    }
+  }), [layout.targets, frameByView]);
+
   function dispatch(action: LayoutAction) {
     if (action.type === "close") {
       const pane = frames.find((frame) => frame.pane.id === action.pane)?.pane;

@@ -22,6 +22,16 @@ export function onOpenWorkspaceTarget(open: typeof openWorkspaceTarget) {
   return () => navigation.removeEventListener("open", handle);
 }
 
+export function notifyDeletedDocument(id: string) {
+  navigation.dispatchEvent(new CustomEvent("deleted-document", { detail: id }));
+}
+
+export function onDeletedDocument(close: (id: string) => void) {
+  const handle = (event: Event) => close((event as CustomEvent<string>).detail);
+  navigation.addEventListener("deleted-document", handle);
+  return () => navigation.removeEventListener("deleted-document", handle);
+}
+
 export function openTerminal() {
   navigation.dispatchEvent(new Event("open-terminal"));
 }

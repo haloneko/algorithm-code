@@ -1,11 +1,9 @@
-.file-tree__folder-row {
+.file-tree__row {
   display: flex;
-  min-inline-size: 0;
-}
-
-.workbench-sidebar .file-tree__folder-toggle {
-  flex: 1;
-  min-inline-size: 0;
+  align-items: center;
+  gap: var(--space-sm);
+  block-size: var(--sidebar-row-height);
+  padding-inline-start: calc(var(--space-sm) + var(--menu-indent));
 }
 
 .file-tree__folder-toggle .app-icon:first-child {
@@ -16,10 +14,29 @@
   transform: rotate(90deg);
 }
 
-.workbench-sidebar .file-tree__refresh {
-  flex: none;
-  inline-size: 28px;
-  justify-content: center;
-  padding-inline: 0;
-  color: var(--muted-color);
+.file-tree__edit .ui-input {
+  flex: 1;
+  block-size: 100%;
+  border: 0;
+  border-radius: 0;
+  background: var(--navigation-hover);
+}
+
+.file-tree__edit .ui-input__control {
+  padding: 0 4px 0 0;
+  font-size: var(--ui-font-size-small);
+  caret-color: var(--text-color);
+  outline: none;
+}
+
+.file-tree__edit .ui-input__control[aria-invalid="true"] {
+  box-shadow: inset 0 -1px var(--error-color);
+}
+
+.file-tree__edit [role="alert"] {
+  margin-block-start: 4px;
+  padding-inline: calc(var(--space-sm) + var(--menu-indent)) var(--space-sm);
+  overflow-wrap: anywhere;
+  font-size: var(--ui-font-size-caption);
+  color: var(--error-color);
 }
