@@ -5,7 +5,8 @@ export interface PythonType {
   typeName?: string;
   elementType?: PythonType;
   items?: (PythonType | undefined)[];
-  values?: Map<string, PythonType | undefined>;
+  values?: Map<string | number, PythonType | undefined>;
+  constant?: string | number;
   detail?: string;
 }
 

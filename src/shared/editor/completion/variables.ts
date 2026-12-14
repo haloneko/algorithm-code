@@ -3,6 +3,7 @@ import { localCompletionSource } from "@codemirror/lang-python";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import { cppFunctions } from "../analysis/cpp/functions";
+import { cppFacts } from "../analysis/cpp/constants";
 import { pythonAnalysis } from "../analysis/python";
 import { pythonCallAt } from "../analysis/python/calls";
 import { completionWeights, cppCompletionCatalog, pythonCompletionCatalog, variableNames } from "./catalog";
@@ -177,7 +178,12 @@ function declaredType(node: SyntaxNode) {
   return [...children(node)].find(child => child.name.endsWith("Type") || child.name.endsWith("TypeIdentifier"));
 }
 
-function cppBindingType(state: EditorState, binding: SyntaxNode, indices = 0, depth = 0): CppReceiver | undefined {
+function tupleGetter(state: EditorState, node: SyntaxNode) {
+  const fn = node.firstChild;
+  return node.name === "TemplateFunction" && fn && /^(std::)?get$/.test(state.sliceDoc(fn.from, fn.to));
+}
+
+function cppBindingType(state: EditorState, binding: SyntaxNode, indices = 0, depth = 0, tupleIndex?: number): CppReceiver | undefined {
   let declaration = binding.parent;
   let dimensions = 0;
   let init: SyntaxNode | null = null;
@@ -197,8 +203,8 @@ function cppBindingType(state: EditorState, binding: SyntaxNode, indices = 0, de
   if (!type && init && declaration.getChild("auto") && depth < 12) {
     type = init.name === "CallExpression" ? init.getChild("TemplateFunction") ?? undefined
       : init.name === "CompoundLiteralExpression" ? declaredType(init) : undefined;
-    if (!type) {
-      const inferred = cppReceiverType(state, binding, init, indices, depth + 1);
+    if (!type || tupleGetter(state, type)) {
+      const inferred = cppReceiverType(state, binding, init, indices, depth + 1, tupleIndex);
       if (!inferred) return;
       readonly ||= reference && inferred.readonly;
       return { ...inferred, readonly, detail: (readonly ? "const " : "") + inferred.detail.replace(/^const /, "") };
@@ -208,6 +214,17 @@ function cppBindingType(state: EditorState, binding: SyntaxNode, indices = 0, de
     const qualifier = type.getChild("TemplateArgumentList") ? type.firstChild : type;
     if (!qualifier) return;
     const name = state.sliceDoc(qualifier.from, qualifier.to).replace(/\s+/g, "");
+    if (tupleIndex !== undefined) {
+      const base = name.replace(/^std::/, "");
+      if (!["tuple", "pair", "array"].includes(base) ||
+          (!name.startsWith("std::") && !cppStdVisible(state, binding.from, base))) return;
+      const item = type.getChild("TemplateArgumentList")?.getChildren("TypeDescriptor")[base === "array" ? 0 : tupleIndex];
+      if (!item || item.getChild("AbstractPointerDeclarator")) return;
+      readonly ||= !!item.getChild("const");
+      type = declaredType(item);
+      tupleIndex = undefined;
+      continue;
+    }
     if (!indices) return { name, readonly, detail: (readonly ? "const " : "") + state.sliceDoc(type.from, type.to) };
     const standard = cppStandardType(state, binding, name);
     const map = standard === "map" || standard === "unordered_map";
@@ -239,16 +256,31 @@ export function cppNameIsVariable(state: EditorState, node: SyntaxNode, from: nu
 
 interface CppReceiver { name: string; standard?: string; readonly: boolean; detail: string }
 
-export function cppReceiverType(state: EditorState, node: SyntaxNode, receiver: SyntaxNode, indices = 0, depth = 0): CppReceiver | undefined {
-  while (receiver.name === "SubscriptExpression" && receiver.firstChild) {
-    indices++;
-    receiver = receiver.firstChild;
+export function cppReceiverType(state: EditorState, node: SyntaxNode, receiver: SyntaxNode, indices = 0, depth = 0, tupleIndex?: number): CppReceiver | undefined {
+  const text = (part: SyntaxNode) => state.sliceDoc(part.from, part.to);
+  while (receiver.firstChild) {
+    const inner = receiver.firstChild;
+    if (receiver.name === "SubscriptExpression") {
+      indices++;
+      receiver = inner;
+    } else if (receiver.name === "CallExpression" && inner.name === "FieldExpression" &&
+        inner.firstChild && inner.lastChild && ["front", "back", "at"].includes(text(inner.lastChild))) {
+      indices++;
+      receiver = inner.firstChild;
+    } else if (receiver.name === "CallExpression" && tupleGetter(state, inner)) {
+      const index = inner.getChild("TemplateArgumentList")?.firstChild?.nextSibling;
+      const arg = receiver.getChild("ArgumentList")?.firstChild?.nextSibling;
+      if (!arg || !index || tupleIndex !== undefined) return;
+      tupleIndex = cppFacts(state, node, receiver.from).number(index);
+      if (tupleIndex === undefined || tupleIndex < 0) return;
+      receiver = arg;
+    } else return;
   }
   if (receiver.name !== "Identifier") return;
   const name = state.sliceDoc(receiver.from, receiver.to);
   for (const { binding, label } of cppVisibleBindings(state, node, receiver.from)) {
     if (label !== name) continue;
-    const type = cppBindingType(state, binding, indices, depth);
+    const type = cppBindingType(state, binding, indices, depth, tupleIndex);
     if (type) return { ...type, standard: cppStandardType(state, binding, type.name) };
     return;
   }
@@ -294,8 +326,14 @@ export const cppVariableCompletions: CompletionSource = (context) => {
   if (!word && !naming && !context.explicit) return null;
 
   const options = new Map<string, Completion>();
+  const { facts } = cppFacts(state, node, from);
   for (const { binding, label, boost } of cppVisibleBindings(state, node, from)) {
-    if (!isLambda(binding)) options.set(label, { label, type: "variable", boost, detail: cppBindingType(state, binding)?.detail });
+    if (isLambda(binding)) continue;
+    const fact = facts.get(label);
+    const type = cppBindingType(state, binding)?.detail;
+    const detail = fact?.items ? [type, "size = " + fact.items.length].filter(Boolean).join(" · ")
+      : fact?.value !== undefined ? (type ?? "auto") + " = " + fact.value : type;
+    options.set(label, { label, type: "variable", boost, detail });
   }
   if (!naming) {
     for (const [name, fn] of functionOptions(state, node, from)) {
@@ -380,8 +418,13 @@ function pythonLocalOptions(context: CompletionContext, skipName?: string) {
   // The Python language package returns names from inner scopes first.
   for (const [order, option] of locals.entries()) {
     if (option.type === "variable" && option.label === skipName) continue;
-    if (!options.has(option.label)) options.set(option.label, { ...option,
-      detail: types?.get(option.label)?.detail ?? option.detail, boost: bindingBoost(0, order) });
+    if (options.has(option.label)) continue;
+    const type = types?.get(option.label);
+    const size = type?.items?.length ?? type?.values?.size;
+    let detail = type?.detail ?? option.detail;
+    if (size !== undefined) detail = type?.typeName + " · len = " + size;
+    else if (typeof type?.constant === "number") detail = "int = " + type.constant;
+    options.set(option.label, { ...option, detail, boost: bindingBoost(0, order) });
   }
   return options;
 }

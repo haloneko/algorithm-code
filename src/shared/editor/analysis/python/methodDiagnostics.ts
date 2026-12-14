@@ -5,7 +5,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { fallbackLocale, t, type Locale } from "../../../../i18n";
 import { pythonCompletionCatalog } from "../../completion/catalog";
 import { pythonStatements, textOf, type PythonType } from "./symbols";
-import { indexedValue, literalValue, updateContainer } from "./containers";
+import { containerResult, indexedValue, lengthValue, literalValue, updateContainer } from "./containers";
 
 // Only use types whose completion list covers all public methods. A partial
 // completion list (e.g. bytes) cannot prove that a method is missing.
@@ -26,8 +26,11 @@ export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fal
       if (value.name === "VariableName") return bindings.get(textOf(state, value));
       if (value.name === "MemberExpression" && value.firstChild && value.lastChild?.name === "]") {
         const receiver = typeOf(value.firstChild);
-        return receiver && indexedValue(state, value, receiver);
+        return receiver && indexedValue(value, receiver, typeOf);
       }
+      if (value.name === "CallExpression" && value.firstChild && textOf(state, value.firstChild) === "len" &&
+          !bindings.has("len")) return lengthValue(value, typeOf);
+      if (value.name === "CallExpression") return containerResult(state, value, typeOf);
       return literalValue(state, value, typeOf);
     }
 
@@ -36,7 +39,7 @@ export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fal
       if (statement.name === "Comment" || statement.name === ":") continue;
       // Keep inference local to straight-line code. Branches, loops and nested
       // definitions can rebind names or introduce new scopes.
-      if (!["AssignStatement", "ExpressionStatement", "ReturnStatement", "AssertStatement"].includes(statement.name)) {
+      if (!["AssignStatement", "UpdateStatement", "DeleteStatement", "ExpressionStatement", "ReturnStatement", "AssertStatement"].includes(statement.name)) {
         bindings.clear();
         continue;
       }
@@ -65,9 +68,22 @@ export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fal
         });
       });
 
-      updateContainer(state, statement, typeOf);
-      if (statement.name !== "AssignStatement") continue;
+      const updated = updateContainer(state, statement, typeOf);
+      if (statement.name === "DeleteStatement") {
+        const deleted = statement.getChild("del")?.nextSibling;
+        if (deleted?.name === "VariableName") bindings.delete(textOf(state, deleted));
+        continue;
+      }
+      if (statement.name !== "AssignStatement" && statement.name !== "UpdateStatement") continue;
       const target = statement.firstChild;
+      if (statement.name === "UpdateStatement") {
+        if (target?.name === "VariableName") {
+          const name = textOf(state, target);
+          if (updated) bindings.set(name, updated);
+          else bindings.delete(name);
+        }
+        continue;
+      }
       const op = statement.getChild("AssignOp");
       const value = op?.nextSibling;
       if (target?.name === "MemberExpression" && target.nextSibling?.name === "AssignOp" && !value?.nextSibling) continue;
@@ -75,9 +91,9 @@ export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fal
         bindings.clear();
         continue;
       }
-      const type = typeOf(value);
+      const type = updated ?? typeOf(value);
       const name = textOf(state, target);
-      if (type?.typeName && methods.has(type.typeName)) bindings.set(name, type);
+      if (type?.typeName) bindings.set(name, type);
       else bindings.delete(name);
     }
   }

@@ -7,7 +7,7 @@ import {
   annotation, definition, functionSymbol, hasDecorator, literalType, parameters, pythonImportBindings,
   pythonStatements, textOf, type PythonSymbol,
 } from "./symbols";
-import { indexedValue, literalValue, updateContainer } from "./containers";
+import { containerResult, forgetContents, indexedValue, lengthValue, literalValue, updateContainer } from "./containers";
 
 type Bindings = Map<string, PythonSymbol>;
 
@@ -108,8 +108,24 @@ class PythonAnalysis {
   }
 
   private bindStatement(item: SyntaxNode) {
-    updateContainer(this.state, item, node => this.resolve(node));
-    const target = item.firstChild;
+    const updated = updateContainer(this.state, item, node => this.resolve(node));
+    const target = item.name === "DeleteStatement" ? item.getChild("del")?.nextSibling : item.firstChild;
+    if (updated && target?.name === "VariableName") {
+      const value = "kind" in updated && updated.kind === "variable" ? updated as PythonSymbol : { ...updated, kind: "variable" as const };
+      this.bindings.set(textOf(this.state, target), value);
+      return;
+    }
+    if (["IfStatement", "ForStatement", "WhileStatement", "TryStatement", "WithStatement", "MatchStatement"].includes(item.name)) {
+      item.cursor().iterate(ref => {
+        if (ref.name !== "VariableName") return;
+        const name = textOf(this.state, ref.node);
+        const value = this.bindings.get(name);
+        if (!value) return;
+        if (value.items || value.values) forgetContents(value);
+        if (value.constant !== undefined) this.bindings.set(name, { kind: "variable" });
+      });
+      return;
+    }
     if (item.name === "AssignStatement" && target?.name === "VariableName") {
       this.bindings.set(textOf(this.state, target), this.assignedValue(target));
     } else if ((item.name === "UpdateStatement" || item.name === "DeleteStatement") && target?.name === "VariableName") {
@@ -151,11 +167,27 @@ class PythonAnalysis {
     }
     const first = node.firstChild;
     if (node.name === "CallExpression" && first) {
-      const callee = this.resolve(first, locals);
+      const method = first.name === "MemberExpression" && first.lastChild?.name === "PropertyName" ? first.lastChild : null;
+      const receiver = method && first.firstChild ? this.resolve(first.firstChild, locals) : undefined;
+      const callee = method
+        ? receiver && this.property(receiver, textOf(this.state, method))
+        : this.resolve(first, locals);
       if (callee?.kind === "class" && callee.typeName) return instance(callee.typeName);
       if (callee?.returns) return { kind: "variable", ...callee.returns };
+      if (!callee && receiver) {
+        const value = containerResult(this.state, node, item => this.resolve(item, locals), receiver);
+        if (value) return { ...value, kind: "variable" };
+      }
       if (!callee && first.name === "VariableName") {
         const name = textOf(this.state, first);
+        if (name === "len") {
+          const length = lengthValue(node, item => this.resolve(item, locals));
+          if (length) return { kind: "variable", ...length };
+        }
+        if (node.getChild("ArgList")?.getChild(")") && !node.getChild("ArgList")?.getChild("Expression")) {
+          if (name === "list") return { ...instance(name), items: [] };
+          if (name === "dict") return { ...instance(name), values: new Map() };
+        }
         if (Object.hasOwn(pythonCompletionCatalog.methods, name)) return instance(name);
       }
     }
@@ -163,17 +195,20 @@ class PythonAnalysis {
       const receiver = this.resolve(first, locals);
       if (!receiver) return;
       if (node.lastChild?.name === "]") {
-        const item = indexedValue(this.state, node, receiver);
+        const item = indexedValue(node, receiver, part => this.resolve(part, locals));
         if (item && "kind" in item && item.kind === "variable") return item as PythonSymbol;
         return item && { ...item, kind: "variable" };
       }
       if (node.lastChild?.name !== "PropertyName") return;
-      const property = textOf(this.state, node.lastChild);
-      if (receiver.importPath) return { kind: "variable", importPath: receiver.importPath + "." + property };
-      return this.membersOf(receiver)?.get(property);
+      return this.property(receiver, textOf(this.state, node.lastChild));
     }
     const type = literalValue(this.state, node, item => this.resolve(item, locals));
     return type && { kind: "variable", ...type };
+  }
+
+  private property(receiver: PythonSymbol, name: string): PythonSymbol | undefined {
+    if (receiver.importPath) return { kind: "variable", importPath: receiver.importPath + "." + name };
+    return this.membersOf(receiver)?.get(name);
   }
 
   membersOf(receiver: PythonSymbol): Bindings | undefined {

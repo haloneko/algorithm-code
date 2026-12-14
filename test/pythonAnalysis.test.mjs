@@ -105,6 +105,44 @@ test("Python indexes mixed literals by position and preserves nested types", asy
   }
 });
 
+test("Python propagates constant keys and follows ordered mutations", async () => {
+  for (const [body, method] of [
+    ["i=2-1\na[i].", "count"],
+    ["i=0\nj=i\ni+=1\na[j].", "append"],
+    ["i=0\ni+=1\na[i].", "count"],
+    ["i=len(a)-1\na[i].", "count"],
+    ["a.insert(1,{})\na[1].", "keys"],
+    ["a.extend([{},'s'])\na[-1].", "split"],
+    ["b=a.pop(0)\nb.", "append"],
+    ["a.pop(0)\na[0].", "count"],
+    ["del a[0]\na[0].", "count"],
+    ["a.reverse()\na[1].", "append"],
+    ["alias=a\nalias.clear()\na.append({})\na[0].", "keys"],
+    ["a += [{}]\na[2].", "keys"],
+    ["indices=[1,0]\na[indices[1]].", "append"],
+    ["k='x'\nd={}\nd.update({'x':()})\nd[k].", "count"],
+    ["d={}\nd.setdefault('x',[])\nd['x'].", "append"],
+    ["d={'x':{}}\nx=d.pop('x')\nx.", "keys"],
+    ["i=1\nk='name'\nd={k: a[i]}\nd.get(k).", "count"],
+    ["i=1\nb=a[i:]\na.clear()\nb[0].", "count"],
+    ["b=a.copy()\nb.reverse()\na[0].", "append"],
+    ["indices=[0,1]\nindices[0]+=1\na[indices[0]].", "count"],
+    ["i=-3//2\na[i].", "append"],
+    ["i=-3%2\na[i].", "count"],
+    ["a.append({})\ni=len(a)-1\na[i].", "keys"],
+  ]) {
+    const source = "a=[[],()]\n" + body;
+    assert.ok((await complete(source)).some(o => o.label === method), source);
+  }
+});
+
+test("Python stops propagating uncertain indices and mutable positions", async () => {
+  for (const body of [
+    "i=0\ni=unknown\na[i].", "i=0\nif flag: i=1\na[i].", "change(a)\na[0].",
+    "i=1//0\na[i].", "a.insert(k,[])\na[0].", "i=0\ndel i\na[i].",
+  ]) assert.deepEqual(await complete("a=[[],()]\n" + body), [], body);
+});
+
 test("Python infers simple returns but does not guess between branches", async () => {
   const direct = await complete(model + "def make():\n    return Box('x')\nmake().");
   assert.ok(direct.some(({ label }) => label === "put"));

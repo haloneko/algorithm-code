@@ -274,6 +274,26 @@ a[1].append(1)`);
   ]);
 });
 
+test("Python diagnostics use propagated keys and discard uncertain positions", async () => {
+  const view = editor(`a=[[],()]
+i=2-1
+a[i].append(0)
+a.insert(i,{})
+a[i].get('key')
+a[i].append(0)
+b=a.pop(i)
+b.get('key')
+a[i].count(1)
+i=int(input())
+a[i].nope()
+modify(a)
+a[0].nope()`);
+  const errors = await pythonLintSource()(view);
+  assert.deepEqual(errors.map(d => d.message), [
+    "'tuple' object has no attribute 'append'", "'dict' object has no attribute 'append'",
+  ]);
+});
+
 test("Python skips valid methods, dynamic types, shadowed names and uncertain control flow", async (t) => {
   bridge(t, () => []);
   const view = editor(`a = []
