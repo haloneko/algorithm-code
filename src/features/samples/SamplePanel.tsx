@@ -4,7 +4,7 @@ import { Icon } from "../../shared/Icon";
 import { Select } from "../../shared/ui/Fields";
 import { SidebarDisclosure } from "../../workspace/SidebarDisclosure";
 import { runStatus } from "../problem/localRun";
-import { SampleModes, type SampleMode } from "./SampleModes";
+import { SampleModes } from "./SampleModes";
 import { firstSample, isPending, summarizeSamples, type sampleVerdict, type Sample } from "./samples";
 import { useSamples } from "./useSamples";
 import { useCoreDocument } from "./useCoreEnvironment";
@@ -165,10 +165,10 @@ function SampleList({ suite }: { suite: Suite }) {
 }
 
 export function SamplePanel({ active }: { active?: boolean }) {
-  const [mode, setMode] = useState<SampleMode>("core");
-  const suite = useSamples(mode);
+  const suite = useSamples();
   useCoreDocument(active ? suite.coreDocument : undefined);
-  const { entry, running, canRun } = suite;
+  const { mode, setMode, entry, running, canRun } = suite;
+  if (suite.loading) return <p className="samples__empty">{t("sidebarLoading")}</p>;
   const action = t(running ? "problemDebugStop" : "sampleRunAll");
   return (
     <section className="samples" aria-label={t("samplePanel")}>
@@ -182,6 +182,8 @@ export function SamplePanel({ active }: { active?: boolean }) {
         </button>
       </header>
       <SampleModes mode={mode} onChange={setMode}>
+        {suite.loadError && <p role="alert">{t("sampleLoadError", { error: suite.loadError })}</p>}
+        {suite.saveError && <p role="alert">{t("sampleSaveError", { error: suite.saveError })}</p>}
         {suite.stopError && <p role="alert">{suite.stopError}</p>}
         {entry && (
           <label className="samples__entry" title={t("sampleEntryHint")}>

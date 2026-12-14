@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from "react";
 import { languageForFileName, type CodeLanguage } from "./codeLanguages";
 import { useSettings } from "./settings";
+import { flushPendingWrites } from "./pendingWrites";
 import { t } from "../i18n";
 import { notifyDeletedDocument, openWorkspaceTarget } from "../workspace/navigation";
 
@@ -144,9 +145,10 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     if (!isTauri()) return;
     let unlisten: (() => void) | undefined;
     let active = true;
-    void getCurrentWindow().onCloseRequested((event) => {
+    void getCurrentWindow().onCloseRequested(async (event) => {
       if (Object.values(documentsRef.current).some((doc) => doc.text !== doc.saved) &&
-        !window.confirm(t("fileConfirmClose"))) event.preventDefault();
+        !window.confirm(t("fileConfirmClose"))) return event.preventDefault();
+      await flushPendingWrites();
     }).then((stop) => { if (active) unlisten = stop; else stop(); });
     return () => { active = false; unlisten?.(); };
   }, []);
