@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadModules } from "./loadModules.mjs";
 
-const [{ clearResults, firstSample, recordResult, sampleVerdict }, { coreInput, coreResult, defaultEntry, findEntries }] =
+const [{ clearResults, firstSample, recordResult, sampleVerdict, summarizeSamples }, { coreInput, coreResult, defaultEntry, findEntries }] =
   await loadModules("/src/features/samples/samples.ts", "/src/features/samples/core/index.ts");
 
 function judge(stdout, expected, status = "success") {
@@ -19,6 +19,8 @@ test("ACM output ignores line endings and trailing whitespace but preserves line
 
 test("An omitted expectation skips judging and execution errors take priority", () => {
   assert.equal(judge("42", ""), "success");
+  assert.equal(judge("42", "  \n"), "success");
+  assert.equal(judge("", "", "runtime_error"), "runtime_error");
   assert.equal(judge("42", "42", "runtime_error"), "runtime_error");
   assert.equal(judge("42", "42", "output_limit"), "output_limit");
   assert.equal(sampleVerdict(firstSample), "idle");
@@ -26,6 +28,24 @@ test("An omitted expectation skips judging and execution errors take priority", 
 
 const batch = ["running", "queued", "queued"].map((status, index) =>
   ({ ...firstSample, id: index + 1, result: { status } }));
+
+test("Summary separates judged cases from unchecked runs and preserves zero duration", () => {
+  const rows = batch.map((row, i) => ({ ...row, expected: i === 2 ? "" : "42" }));
+  const first = recordResult(rows, { status: "success", stdout: "42", durationMs: 0 });
+  assert.equal(summarizeSamples(first).durationMs, 0);
+  const second = recordResult(first, { status: "success", returnValue: "41", durationMs: 8 });
+  const done = recordResult(second, { status: "success", stdout: "42", durationMs: 3 });
+  assert.deepEqual(summarizeSamples(done), {
+    verdicts: ["passed", "wrong", "success"], checked: 2, passed: 1, durationMs: 11,
+  });
+  assert.equal(summarizeSamples(clearResults(done)).durationMs, undefined);
+});
+
+test("A shared compile failure contributes its duration once", () => {
+  const error = { status: "compile_error", durationMs: 120 };
+  const done = recordResult(recordResult(batch, error), error, true);
+  assert.equal(summarizeSamples(done).durationMs, 120);
+});
 
 test("Results advance one case at a time and stopping preserves finished cases", () => {
   const next = recordResult(batch, { status: "runtime_error", stderr: "boom" });

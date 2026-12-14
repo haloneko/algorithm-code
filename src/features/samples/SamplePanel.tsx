@@ -4,9 +4,8 @@ import { Icon } from "../../shared/Icon";
 import { Select } from "../../shared/ui/Fields";
 import { SidebarDisclosure } from "../../workspace/SidebarDisclosure";
 import { runStatus } from "../problem/localRun";
-import { argumentHint } from "./core";
 import { SampleModes, type SampleMode } from "./SampleModes";
-import { firstSample, isPending, sampleVerdict, type Sample } from "./samples";
+import { firstSample, isPending, summarizeSamples, type sampleVerdict, type Sample } from "./samples";
 import { useSamples } from "./useSamples";
 import { useCoreDocument } from "./useCoreEnvironment";
 import "./samples.css";
@@ -28,25 +27,25 @@ const verdictLabels = {
 interface SampleCaseProps {
   suite: Suite;
   sample: Sample;
+  verdict: ReturnType<typeof sampleVerdict>;
   number: number;
   autoFocus: boolean;
   onRemove?: () => void;
 }
 
-function SampleCase({ suite, sample, number, autoFocus, onRemove }: SampleCaseProps) {
+function SampleCase({ suite, sample, verdict, number, autoFocus, onRemove }: SampleCaseProps) {
   const { entry, canRun, run, update } = suite;
   const [expanded, setExpanded] = useState(true);
   const fieldsId = useId();
   const title = t("sampleNumber", { number });
   const { result } = sample;
-  const verdict = useMemo(() => sampleVerdict(sample), [sample]);
-  const status = t(verdictLabels[verdict]);
+  const status = verdict === "success" ? undefined : t(verdictLabels[verdict]);
   const busy = isPending(sample);
   const duration = result?.durationMs === undefined ? undefined : t("problemRunDuration", { duration: result.durationMs });
-  const success = verdict === "passed" || verdict === "success";
-  const failed = !success && !busy && verdict !== "idle" && verdict !== "stopped";
+  const passed = verdict === "passed";
+  const failed = !passed && !busy && verdict !== "success" && verdict !== "idle" && verdict !== "stopped";
   const progressIcon = verdict === "running" ? "spinner" : "pending";
-  const resultIcon = failed ? "warning" : success ? "check" : "stop";
+  const resultIcon = failed ? "warning" : passed ? "check" : "stop";
   const output = entry ? result?.returnValue : result?.stdout;
 
   function edit(change: Partial<Sample>) {
@@ -60,13 +59,13 @@ function SampleCase({ suite, sample, number, autoFocus, onRemove }: SampleCasePr
   }
 
   return (
-    <section className="samples__case" aria-label={title} data-outcome={failed ? "error" : success ? "success" : undefined}>
+    <section className="samples__case" aria-label={title} data-outcome={failed ? "error" : passed ? "passed" : undefined}>
       <header className="samples__case-header">
         <button type="button" className="samples__toggle" aria-expanded={expanded} aria-controls={fieldsId}
           onClick={() => setExpanded(!expanded)}>
           <Icon name="chevronRight" size={15} />
           <span className="workbench-sidebar__label">{title}</span>
-          {result && (busy || !expanded) && <span className="samples__verdict" title={status} aria-label={status}>
+          {result && status && <span className="samples__verdict" title={status} aria-label={status}>
             <Icon name={busy ? progressIcon : resultIcon} size={14} />
           </span>}
         </button>
@@ -94,7 +93,7 @@ function SampleCase({ suite, sample, number, autoFocus, onRemove }: SampleCasePr
               <textarea className="ui-field" data-selectable rows={1} spellCheck={false}
                 aria-label={parameter.name} value={sample.args?.[index] ?? ""} readOnly={busy}
                 onChange={(event) => editArgument(index, event.target.value)}
-                placeholder={argumentHint(parameter)} autoFocus={autoFocus && index === 0} />
+                autoFocus={autoFocus && index === 0} />
             </label>
           )) : (
             <label>
@@ -107,11 +106,14 @@ function SampleCase({ suite, sample, number, autoFocus, onRemove }: SampleCasePr
             {t("sampleExpected")}
             <textarea className="ui-field" data-selectable rows={entry ? 1 : 3} spellCheck={false}
               value={sample.expected} onChange={(event) => edit({ expected: event.target.value })}
-              autoFocus={autoFocus && entry?.parameters.length === 0} placeholder={t("sampleOptional")} />
+              autoFocus={autoFocus && entry?.parameters.length === 0} />
           </label>
           <div className="samples__result">
             <span>{t(entry ? "sampleReturn" : "sampleOutput")}</span>
-            <output className="samples__verdict" title={duration}>{status}</output>
+            {(status || duration) && <output className="samples__verdict">
+              {status && <span>{status}</span>}
+              {duration && <span className="samples__duration">{duration}</span>}
+            </output>}
           </div>
           {output !== undefined && (output || result?.status === "success") && (
             <pre data-selectable className="samples__output">{output || t("sampleEmptyOutput")}</pre>
@@ -130,6 +132,7 @@ function SampleCase({ suite, sample, number, autoFocus, onRemove }: SampleCasePr
 function SampleList({ suite }: { suite: Suite }) {
   const [added, setAdded] = useState<number>();
   const { samples, update } = suite;
+  const { verdicts, checked, passed, durationMs } = useMemo(() => summarizeSamples(samples), [samples]);
 
   function addSample() {
     const id = samples[samples.length - 1].id + 1;
@@ -139,8 +142,18 @@ function SampleList({ suite }: { suite: Suite }) {
 
   return (
     <>
+      {(durationMs !== undefined || (checked > 0 && samples.some(sample => sample.result))) && (
+        <div className="samples__summary" role="status">
+          {checked > 0 && <span data-passed={passed === checked || undefined}>
+            {t("samplePassCount", { passed, total: checked })}
+          </span>}
+          {durationMs !== undefined && <span className="samples__duration">
+            {t("sampleTotalDuration", { duration: durationMs })}
+          </span>}
+        </div>
+      )}
       {samples.map((sample, index) => (
-        <SampleCase key={sample.id} sample={sample} suite={suite} number={index + 1} autoFocus={added === sample.id}
+        <SampleCase key={sample.id} sample={sample} verdict={verdicts[index]} suite={suite} number={index + 1} autoFocus={added === sample.id}
           onRemove={samples.length > 1 ? () => update((rows) => rows.filter((row) => row.id !== sample.id)) : undefined} />
       ))}
       <button type="button" className="samples__add" onClick={addSample}>
@@ -165,7 +178,7 @@ export function SamplePanel({ active }: { active?: boolean }) {
           disabled={!running && !canRun}
           onClick={() => void (running ? suite.stop() : suite.run())}>
           <Icon name={running ? "stop" : "run"} />
-          <span>{action}</span>
+          <span className="samples__run-label">{action}</span>
         </button>
       </header>
       <SampleModes mode={mode} onChange={setMode}>
