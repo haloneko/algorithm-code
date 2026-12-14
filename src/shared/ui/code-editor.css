@@ -44,6 +44,85 @@
   min-inline-size: 0;
 }
 
+.code-editor__surface:is([data-line-highlight="line"], [data-line-highlight="all"]) {
+  --current-line-fill: var(--editor-active-line-background);
+}
+
+.code-editor__surface[data-line-highlight="line"] .cm-activeLine {
+  background-clip: content-box;
+}
+
+.code-editor__surface:is([data-line-highlight="gutter"], [data-line-highlight="all"]) {
+  --current-gutter-fill: var(--editor-active-line-background);
+}
+
+/* The first code column starts after the line's inline padding. */
+.code-editor__surface[data-line-highlight="gutter"] [data-has-selection="false"] .cm-activeLine {
+  background-image: linear-gradient(var(--current-gutter-fill) 0 0);
+  background-size: var(--space-sm) 100%;
+  background-position: left top;
+  background-repeat: no-repeat;
+  background-clip: padding-box, content-box;
+}
+
+.code-editor__surface .cm-cursor::after {
+  content: "";
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  background: currentColor;
+}
+
+.code-editor__surface[data-cursor="line"] .cm-cursor::after {
+  inline-size: 2px;
+  inset-inline-start: -1px;
+}
+
+.code-editor__surface[data-cursor="line-thin"] .cm-cursor::after {
+  inline-size: 1px;
+}
+
+.code-editor__surface[data-cursor="block"] .cm-cursor::after {
+  opacity: 0.5;
+}
+
+.code-editor__surface[data-cursor="block-outline"] .cm-cursor::after {
+  background: transparent;
+  border: 1px solid currentColor;
+}
+
+.code-editor__surface[data-cursor="underline"] .cm-cursor::after {
+  block-size: 2px;
+}
+
+.code-editor__surface[data-cursor="underline-thin"] .cm-cursor::after {
+  block-size: 1px;
+}
+
+/* Keep CodeMirror's blink cycle and its restart on cursor movement. */
+.code-editor__surface[data-cursor-blinking="smooth"] .cm-editor.cm-focused > .cm-scroller > .cm-cursorLayer {
+  animation-timing-function: linear(0, 0 40%, 1 85%, 1);
+}
+
+.code-editor__surface[data-cursor-blinking="phase"] .cm-editor.cm-focused > .cm-scroller > .cm-cursorLayer {
+  animation-timing-function: ease-in-out;
+}
+
+.code-editor__surface:is([data-cursor-blinking="solid"], [data-cursor-blinking="expand"]) .cm-cursorLayer {
+  animation: none !important;
+}
+
+.code-editor__surface[data-cursor-blinking="expand"] .cm-focused .cm-cursor::after {
+  animation: editor-cursor-expand 1.2s ease-in-out infinite;
+}
+
+@keyframes editor-cursor-expand {
+  0%, 20%, 100% { transform: scaleY(1); }
+  50%, 65% { transform: scaleY(0); }
+}
+
 .code-editor__mount {
   block-size: 100%;
   min-block-size: 0;
@@ -246,7 +325,14 @@
 
 .code-editor__surface .cm-editor .cm-line.cm-debug-current-line {
   background-color: var(--debug-current-line-background);
+}
+
+.code-editor__surface:not([data-line-highlight="all"]) .cm-line.cm-debug-current-line {
   background-clip: content-box;
+}
+
+.code-editor__surface[data-line-highlight="all"] .cm-lineNumbers .cm-gutterElement.cm-debug-paused {
+  background-color: var(--debug-current-line-background);
 }
 
 .code-editor__surface .cm-scroller {

@@ -52,6 +52,27 @@ export default function EditorSection({ settings, saving, saveChanges }: Setting
     { value: "localized", label: t("editorDiagnosticLocalized") },
   ] as const;
   const sizeModeOptions = [followInterface, { value: "custom", label: t("editorFontSizeCustom") }] as const;
+  const cursorOptions = [
+    { value: "line", label: t("editorCursorLine") },
+    { value: "line-thin", label: t("editorCursorThinLine") },
+    { value: "block", label: t("editorCursorBlock") },
+    { value: "block-outline", label: t("editorCursorOutline") },
+    { value: "underline", label: t("editorCursorUnderline") },
+    { value: "underline-thin", label: t("editorCursorThinUnderline") },
+  ] as const;
+  const blinkingOptions = [
+    { value: "blink", label: t("editorBlinkDefault") },
+    { value: "smooth", label: "smooth" },
+    { value: "phase", label: "phase" },
+    { value: "expand", label: "expand" },
+    { value: "solid", label: "solid" },
+  ] as const;
+  const highlightOptions = [
+    { value: "line", label: t("editorHighlightLine") },
+    { value: "gutter", label: t("editorHighlightGutter") },
+    { value: "all", label: t("editorHighlightAll") },
+    { value: "none", label: t("editorHighlightNone") },
+  ] as const;
 
   return (
     <>
@@ -90,6 +111,26 @@ export default function EditorSection({ settings, saving, saveChanges }: Setting
           invalidMessage={t("editorFontSizeInvalid")} min={8} max={40}
           value={settings.editorFontSize} saveChanges={saveChanges} />
       )}
+      {(["editorCursorStyle", "editorOvertypeCursorStyle"] as const).map(key => (
+        <div className="settings-row" key={key}>
+          <label id={key + "-label"} htmlFor={key}>{t(key)}</label>
+          <Select id={key} aria-labelledby={key + "-label"} options={cursorOptions}
+            value={settings[key]} disabled={saving} onValueChange={value => void saveChanges({ [key]: value })} />
+        </div>
+      ))}
+      <p className="settings-hint">{t("editorOvertypeHint")}</p>
+      <div className="settings-row">
+        <label id="editorCursorBlinking-label" htmlFor="editorCursorBlinking">{t("editorCursorBlinking")}</label>
+        <Select id="editorCursorBlinking" aria-labelledby="editorCursorBlinking-label" options={blinkingOptions}
+          value={settings.editorCursorBlinking} disabled={saving}
+          onValueChange={editorCursorBlinking => void saveChanges({ editorCursorBlinking })} />
+      </div>
+      <div className="settings-row">
+        <label id="editorLineHighlight-label" htmlFor="editorLineHighlight">{t("editorLineHighlight")}</label>
+        <Select id="editorLineHighlight" aria-labelledby="editorLineHighlight-label" options={highlightOptions}
+          value={settings.editorLineHighlight} disabled={saving}
+          onValueChange={editorLineHighlight => void saveChanges({ editorLineHighlight })} />
+      </div>
       {isTauri() && <TemplateSettings />}
     </>
   );

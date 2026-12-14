@@ -10,6 +10,7 @@ const settingsChanged = "algorithm-code:settings-changed";
 
 export const themes = ["system", "light", "dark", "mint", "lavender"] as const;
 export type Theme = (typeof themes)[number];
+export type CursorStyle = "line" | "line-thin" | "block" | "block-outline" | "underline" | "underline-thin";
 
 export interface AppSettings {
   theme: Theme;
@@ -21,6 +22,10 @@ export interface AppSettings {
   editorFont: FontPreset | "interface";
   editorFontSizeMode: "custom" | "interface";
   editorFontSize: number;
+  editorCursorStyle: CursorStyle;
+  editorCursorBlinking: "blink" | "smooth" | "phase" | "expand" | "solid";
+  editorOvertypeCursorStyle: CursorStyle;
+  editorLineHighlight: "line" | "gutter" | "all" | "none";
   terminalScrollbackLines: number;
   logMaxSizeMib: number;
   keybindings: ShortcutOverrides;

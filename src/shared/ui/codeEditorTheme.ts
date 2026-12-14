@@ -12,12 +12,17 @@ export const codeEditorTheme = EditorView.theme({
   ".cm-content": {
     fontWeight: "var(--editor-font-weight)",
     padding: "var(--code-editor-search-space) 0 var(--space-sm)",
-    caretColor: "var(--code-editor-caret)", fontVariantLigatures: "contextual",
+    fontVariantLigatures: "contextual",
   },
-  "&.cm-editor .cm-cursorLayer .cm-cursor, &.cm-editor .cm-dropCursor": {
+  "&.cm-editor .cm-dropCursor": {
     borderLeft: "2px solid var(--code-editor-caret)", marginLeft: "-1px",
   },
-  // drawSelection 隐藏编辑区的原生光标，聚焦输入控件时恢复主题光标颜色。
+  "&.cm-editor .cm-cursorLayer .cm-cursor": {
+    border: "none", marginLeft: "0", color: "var(--code-editor-caret)",
+  },
+  // The two full-height layers replace the native caret and selection inside code lines.
+  "&.cm-editor .cm-content, &.cm-editor .cm-line": { caretColor: "transparent !important" },
+  ".cm-line::selection, .cm-line ::selection": { backgroundColor: "transparent !important" },
   "&.cm-editor .cm-content :focus": { caretColor: "var(--code-editor-caret) !important" },
   ".cm-line": { padding: "0 var(--space-sm)" },
   ".cm-gutters": {
@@ -29,10 +34,15 @@ export const codeEditorTheme = EditorView.theme({
   "&.cm-editor .cm-scroller .cm-gutters.cm-gutters-before, &.cm-editor .cm-scroller .cm-gutters.cm-gutters-after": {
     border: "0",
   },
-  ".cm-activeLineGutter, .cm-activeLine": { backgroundColor: "var(--editor-active-line-background)" },
+  ".cm-activeLineGutter, .cm-activeLine": { backgroundColor: "transparent" },
+  "&[data-has-selection=false] .cm-activeLine:not(.cm-debug-current-line)": {
+    backgroundColor: "var(--current-line-fill, transparent)",
+  },
+  "&[data-has-selection=false] .cm-activeLineGutter": {
+    backgroundColor: "var(--current-gutter-fill, transparent)",
+  },
   ".cm-lineNumbers .cm-activeLineGutter": { color: "var(--editor-active-line-number)", fontWeight: "600" },
   ".cm-indentGuide": { backgroundColor: "var(--editor-indent-guide)" },
-  ".cm-selectionLayer .cm-selectionBackground": { display: "none" },
   ".cm-selectionBackground": { backgroundColor: "var(--editor-selection-background)" },
   "&.cm-editor.cm-focused .code-editor-selection .cm-selectionBackground": {
     backgroundColor: "var(--editor-focused-selection-background)",

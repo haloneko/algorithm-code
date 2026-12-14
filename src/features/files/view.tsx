@@ -10,6 +10,7 @@ import { locale, t } from "../../i18n";
 import { useClipboardMenu } from "../../shared/ClipboardMenu";
 import { editorKeymap, shortcutFor } from "../../shared/commands";
 import { useSettings } from "../../shared/settings";
+import { overtype, overtypeExtension } from "../../shared/editor/overtype";
 import { codeDiagnostics, setDiagnosticOptions } from "../../shared/editor/diagnostics";
 import { codeLanguageExtensions, codeAutocomplete } from "../../shared/editor/languageSupport";
 import { useFileSession } from "../../shared/fileSession";
@@ -29,7 +30,7 @@ import { ExecutionPanelContext } from "../../workspace/executionPanelContext";
 import "./files.css";
 
 const FILE_ID = "file-editor";
-const initialPosition = { line: 1, column: 1, cursors: 1 };
+const initialPosition = { line: 1, column: 1, cursors: 1, overtype: false };
 
 export const workspaceView = {
   id: FILE_ID,
@@ -84,7 +85,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     const instance = new EditorView({ parent: mount.current, state: EditorState.create({
       doc: filesRef.current.text,
       extensions: [
-        codeEditorSurfaceExtensions,
+        codeEditorSurfaceExtensions, overtypeExtension,
         ...(syntax ? [codeLanguageExtensions(syntax)] : []),
         codeSyntaxHighlighting,
         codeEditorContent(t("fileEditor")), breakpointGutter.of([]),
@@ -96,10 +97,12 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
           if (update.docChanged) filesRef.current.setText(update.state.doc.toString());
           const currentBreakpoints = update.state.field(breakpointLines);
           if (currentBreakpoints !== update.startState.field(breakpointLines)) breakpoints.current = currentBreakpoints;
-          if (update.docChanged || update.selectionSet) {
+          const overwriting = update.state.field(overtype);
+          if (update.docChanged || update.selectionSet || overwriting !== update.startState.field(overtype)) {
             const head = update.state.selection.main.head;
             const line = update.state.doc.lineAt(head);
-            setPosition({ line: line.number, column: head - line.from + 1, cursors: update.state.selection.ranges.length });
+            setPosition({ line: line.number, column: head - line.from + 1,
+              cursors: update.state.selection.ranges.length, overtype: overwriting });
           }
         }),
       ],
@@ -170,7 +173,9 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
         const pos = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
         view.dispatch({ selection: { anchor: pos } });
       }}>
-      <CodeEditorSurface mount={mount} editor={view} />
+      <CodeEditorSurface mount={mount} editor={view} lineHighlight={settings?.editorLineHighlight}
+        cursorBlinking={settings?.editorCursorBlinking}
+        cursorStyle={position.overtype ? settings?.editorOvertypeCursorStyle ?? "block" : settings?.editorCursorStyle} />
     </div>
     {clipboard.menu}
   </section>;
