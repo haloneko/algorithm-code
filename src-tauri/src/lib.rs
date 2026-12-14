@@ -82,6 +82,7 @@ pub fn run() {
             file_document::open_folder,
             file_document::close_folder,
             file_document::read_directory,
+            file_document::edit_folder_file,
             file_document::open_file_path,
             file_document::open_file,
             file_document::open_external_path,

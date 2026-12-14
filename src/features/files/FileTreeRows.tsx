@@ -1,65 +1,159 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { t } from "../../i18n";
+import { ContextMenu } from "../../shared/ContextMenu";
+import { Input } from "../../shared/ui/Fields";
 import { Icon } from "../../shared/Icon";
 import { FileTypeIcon } from "../../shared/FileTypeIcon";
 import { useFileSession, type FolderEntry } from "../../shared/fileSession";
 import type { SidebarNavigationProps } from "../../workspace/sidebarMenu";
 import "./file-tree.css";
 
-function FolderNode({ folder, depth, revision, activePath, onOpenPath, root = false }: {
-  folder: FolderEntry;
+function indent(depth: number) {
+  return { "--menu-indent": `${Math.min(depth * 12, 72)}px` } as CSSProperties;
+}
+
+function EntryIcon({ directory, name }: { directory: boolean; name: string }) {
+  return directory ? <Icon name="chevronRight" size={14} /> : <FileTypeIcon name={name} size={15} />;
+}
+
+function NameField({ directory, initial, onCancel, onSave }: {
+  directory: boolean;
+  initial?: string;
+  onCancel(): void;
+  onSave(name: string): Promise<void>;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [name, setName] = useState(initial ?? "");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  async function submit() {
+    if (saving) return;
+    if (!name || name === initial) return onCancel();
+    if (!name.trim()) return setError(t("fileInvalidName"));
+    setSaving(true);
+    try {
+      await onSave(name);
+      onCancel();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      setSaving(false);
+      input.current?.focus();
+    }
+  }
+
+  return <div className="file-tree__edit">
+    <div className="file-tree__row">
+      <EntryIcon directory={directory} name={name} />
+      <Input autoFocus ref={input} readOnly={saving} value={name} aria-invalid={!!error}
+        aria-label={t(initial ? "fileRename" : directory ? "fileNewFolder" : "fileNew")}
+        aria-description={t(directory ? "fileFolderNameHint" : "fileNameHint")}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+          event.stopPropagation();
+          event.preventDefault();
+          if (saving || event.repeat) return;
+          if (event.key === "Escape") onCancel();
+          else void submit();
+        }}
+        onBlur={() => { if (!saving) onCancel(); }}
+        onFocus={event => {
+          if (initial && name === initial) {
+            const dot = directory ? -1 : name.lastIndexOf(".");
+            event.target.setSelectionRange(0, dot > 0 ? dot : name.length);
+          }
+        }}
+        onChange={event => { setName(event.target.value); setError(""); }} />
+    </div>
+    {error && <div role="alert">{error}</div>}
+  </div>;
+}
+
+function TreeNode({ entry, depth, revision, root = false }: {
+  entry: FolderEntry;
   depth: number;
   revision: number;
-  activePath?: string;
-  onOpenPath: (path: string) => void;
   root?: boolean;
 }) {
+  const files = useFileSession();
+  const { path, name, isDirectory } = entry;
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number }>();
+  const [editing, setEditing] = useState<"create" | "createFolder" | "rename">();
+  const [error, setError] = useState("");
   const [expanded, setExpanded] = useState(root);
   const [entries, setEntries] = useState<FolderEntry[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string>();
+  const [loadError, setLoadError] = useState("");
   const [refresh, setRefresh] = useState(0);
-  const indent = { "--menu-indent": `${Math.min(depth * 12, 72)}px` } as CSSProperties;
 
   useEffect(() => {
-    if (!expanded) return;
+    if (!isDirectory || !expanded) return;
     let active = true;
     setLoading(true);
-    setError(undefined);
-    void invoke<FolderEntry[]>("read_directory", { path: folder.path }).then((next) => {
+    setLoadError("");
+    void invoke<FolderEntry[]>("read_directory", { path }).then(next => {
       if (active) setEntries(next);
-    }).catch((cause) => {
-      if (active) setError(cause instanceof Error ? cause.message : String(cause));
+    }).catch(cause => {
+      if (active) setLoadError(cause instanceof Error ? cause.message : String(cause));
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [folder.path, expanded, revision, refresh]);
+  }, [isDirectory, path, expanded, revision, refresh]);
 
-  return <li className="file-tree__folder" style={indent}>
-    <div className="file-tree__folder-row">
-      <button type="button" className="file-tree__folder-toggle" title={folder.path}
-        aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
-        <Icon name="chevronRight" size={14} />
-        <span className="workbench-sidebar__label">{folder.name}</span>
-      </button>
-      {root && <button type="button" className="file-tree__refresh" title={t("fileFolderRefresh")}
-        aria-label={t("fileFolderRefresh")} onClick={() => setRefresh((value) => value + 1)}>↻</button>}
-    </div>
-    {expanded && <ul className="workbench-sidebar__items">
-      {loading && <li className="workbench-sidebar__status">{t("fileFolderLoading")}</li>}
-      {error && <li className="workbench-sidebar__status" role="alert">{error}</li>}
-      {!loading && !error && entries.length === 0 &&
-        <li className="workbench-sidebar__status">{t("fileFolderEmpty")}</li>}
-      {!loading && !error && entries.map((entry) => entry.isDirectory
-        ? <FolderNode key={entry.path} folder={entry} depth={depth + 1} revision={revision}
-            activePath={activePath} onOpenPath={onOpenPath} />
-        : <li key={entry.path} style={{ "--menu-indent": `${Math.min((depth + 1) * 12, 72)}px` } as CSSProperties}>
-            <button type="button" title={entry.path} aria-current={activePath === entry.path || undefined}
-              onClick={() => onOpenPath(entry.path)}>
-              <FileTypeIcon name={entry.name} size={15} />
-              <span className="workbench-sidebar__label">{entry.name}</span>
-            </button>
-          </li>)}
+  function start(action: "create" | "createFolder" | "rename") {
+    setError("");
+    if (action !== "rename") setExpanded(true);
+    setEditing(action);
+  }
+
+  async function remove() {
+    setError("");
+    try { await files.editFolderFile(entry, { action: "trash" }); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  }
+
+  const creating = editing === "create" || editing === "createFolder";
+  return <li style={indent(depth)}>
+    {editing === "rename" ?
+      <NameField directory={isDirectory} initial={name} onCancel={() => setEditing(undefined)}
+        onSave={name => files.editFolderFile(entry, { action: "rename", name })} /> :
+      <button type="button" ref={anchor} title={path} className={isDirectory ? "file-tree__folder-toggle" : undefined}
+        aria-expanded={isDirectory ? expanded : undefined} aria-current={files.path === path || undefined}
+        onClick={() => isDirectory ? setExpanded(value => !value) : void files.openPath(path)}
+        onContextMenu={event => {
+          event.preventDefault();
+          setMenu({ x: event.clientX, y: event.clientY });
+        }}
+        onKeyDown={event => {
+          if (files.busy || event.repeat || (event.key !== "F2" && event.key !== "Delete")) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === "F2") start("rename");
+          else void remove();
+        }}>
+        <EntryIcon directory={isDirectory} name={name} />
+        <span className="workbench-sidebar__label">{name}</span>
+      </button>}
+    {error && <div className="workbench-sidebar__status" role="alert">{error}</div>}
+    {menu && <ContextMenu {...menu} anchor={anchor.current} label={name}
+      entries={[
+        ...(isDirectory ? [
+          { id: "create", label: t("fileNew"), run: files.busy ? undefined : () => start("create") },
+          { id: "createFolder", label: t("fileNewFolder"), run: files.busy ? undefined : () => start("createFolder") },
+          { id: "refresh", label: t("fileFolderRefresh"), run: () => { setExpanded(true); setRefresh(n => n + 1); } },
+        ] : []),
+        { id: "rename", label: t("fileRename"), separated: isDirectory, run: files.busy ? undefined : () => start("rename") },
+        { id: "trash", label: t("fileDelete"), run: files.busy ? undefined : remove },
+      ]} onDismiss={restore => { setMenu(undefined); if (restore) anchor.current?.focus(); }} />}
+    {isDirectory && expanded && <ul className="workbench-sidebar__items">
+      {creating && <li style={indent(depth + 1)}>
+        <NameField key={editing} directory={editing === "createFolder"} onCancel={() => setEditing(undefined)}
+          onSave={name => files.editFolderFile(entry, { action: editing, name })} />
+      </li>}
+      {loading && !entries.length && <li className="workbench-sidebar__status">{t("fileFolderLoading")}</li>}
+      {loadError && <li className="workbench-sidebar__status" role="alert">{loadError}</li>}
+      {!loadError && entries.map(child => <TreeNode key={child.path} entry={child} depth={depth + 1} revision={revision + refresh} />)}
     </ul>}
   </li>;
 }
@@ -67,16 +161,13 @@ function FolderNode({ folder, depth, revision, activePath, onOpenPath, root = fa
 export function FileTreeRows({ depth }: SidebarNavigationProps) {
   const files = useFileSession();
   if (!files.folder) {
-    return <li style={{ "--menu-indent": `${depth * 12}px` } as CSSProperties}>
-      <button type="button" onClick={() => void files.openFolder()}>
+    return <li style={indent(depth)}>
+      <button type="button" disabled={files.busy} onClick={() => void files.openFolder()}>
         <span className="workbench-sidebar__label">{t("fileOpenFolder")}</span>
       </button>
     </li>;
   }
 
-  return <FolderNode key={files.folder.path} folder={files.folder} depth={depth}
-    revision={files.folderRevision} activePath={files.path} root
-    onOpenPath={(path) => {
-      void files.openPath(path);
-    }} />;
+  return <TreeNode key={files.folder.path} entry={files.folder} depth={depth}
+    revision={files.folderRevision} root />;
 }
