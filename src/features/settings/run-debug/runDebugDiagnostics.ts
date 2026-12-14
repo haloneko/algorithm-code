@@ -24,6 +24,10 @@ export interface RunDebugReport {
 
 export type RunDebugProgress = RunDebugCheck;
 
+export function openCppDownload() {
+  return invoke<void>("open_cpp_download");
+}
+
 export function installPyright() {
   return invoke<RunDebugTool>("install_pyright");
 }

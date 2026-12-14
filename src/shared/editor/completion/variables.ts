@@ -2,6 +2,8 @@ import { CompletionContext, type Completion, type CompletionSource } from "@code
 import { localCompletionSource } from "@codemirror/lang-python";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
+import { NodeType, Tree } from "@lezer/common";
+import { cppLanguage } from "../syntaxHighlighting";
 import { cppFunctions } from "../analysis/cpp/functions";
 import { cppFacts } from "../analysis/cpp/constants";
 import { pythonAnalysis } from "../analysis/python";
@@ -12,7 +14,7 @@ import { cppStdVisible, pythonModuleMembers } from "./imports";
 type SyntaxNode = ReturnType<typeof syntaxTree>["topNode"];
 
 const priority = completionWeights.variables;
-const cppMethods = new Map<string, { read: readonly string[]; write: readonly string[] }>(Object.entries(cppCompletionCatalog.methods));
+const cppMethods = new Map<string, { read: readonly string[]; all: readonly string[] }>(Object.entries(cppCompletionCatalog.methods));
 const pythonMethods = new Map<string, readonly string[]>(Object.entries(pythonCompletionCatalog.methods));
 const validIdentifier = /^\p{ID_Continue}*$/u;
 const cppDeclarators = new Set([
@@ -70,6 +72,21 @@ function memberReceiver(state: EditorState, node: SyntaxNode, from: number) {
       ? receiver : null;
   }
   return null;
+}
+
+function cppMemberType(state: EditorState, node: SyntaxNode, from: number, before: string) {
+  if (!inContext(node, cppNonCode)) return;
+  const receiver = memberReceiver(state, node, from);
+  const type = receiver && cppReceiverType(state, node, receiver);
+  if (type) return type;
+
+  // A missing semicolon above can turn d[0][1] into an array declarator.
+  // Recover the expression locally, retaining document offsets and lexical scope.
+  if (before.length > 2048 || !/\]\s*\.\s*$/.test(before)) return;
+  const line = cppLanguage.parser.parse(before);
+  const tree = new Tree(NodeType.none, [line], [from - before.length], from);
+  const local = memberReceiver(state, tree.resolveInner(from, -1), from);
+  if (local) return cppReceiverType(state, node, local);
 }
 
 function methodCompletions(from: number, to: number, detail: string, methods: readonly string[]) {
@@ -183,7 +200,32 @@ function tupleGetter(state: EditorState, node: SyntaxNode) {
   return node.name === "TemplateFunction" && fn && /^(std::)?get$/.test(state.sliceDoc(fn.from, fn.to));
 }
 
-function cppBindingType(state: EditorState, binding: SyntaxNode, indices = 0, depth = 0, tupleIndex?: number): CppReceiver | undefined {
+function* cppFields(state: EditorState, node: SyntaxNode, owner: string) {
+  const text = (part: SyntaxNode) => state.sliceDoc(part.from, part.to);
+  for (let scope: SyntaxNode | null = node; scope; scope = scope.parent) {
+    if (scope.name !== "Program" && scope.name !== "CompoundStatement" && scope.name !== "FieldDeclarationList") continue;
+    for (let part = scope.childBefore(node.from); part; part = part.prevSibling) {
+      if (part.name !== "StructSpecifier" && part.name !== "ClassSpecifier") continue;
+      const id = part.getChild("TypeIdentifier");
+      const body = part.getChild("FieldDeclarationList");
+      if (!id || text(id) !== owner || !body) continue;
+      const inside = body.from <= node.from && node.to <= body.to;
+      let visible = part.name === "StructSpecifier";
+      for (const field of children(body)) {
+        if (field.name === "AccessSpecifier") visible = text(field).startsWith("public");
+        if (field.name !== "FieldDeclaration" || (!visible && !inside)) continue;
+        for (const declarator of children(field)) {
+          let name = declarator;
+          while (name.name === "ArrayDeclarator" && name.firstChild) name = name.firstChild;
+          if (name.name === "FieldIdentifier") yield { binding: name, label: text(name) };
+        }
+      }
+      return;
+    }
+  }
+}
+
+function cppBindingType(state: EditorState, binding: SyntaxNode, indices = 0, depth = 0, tupleIndex?: number, ownerReadonly = false): CppReceiver | undefined {
   let declaration = binding.parent;
   let dimensions = 0;
   let init: SyntaxNode | null = null;
@@ -195,8 +237,8 @@ function cppBindingType(state: EditorState, binding: SyntaxNode, indices = 0, de
     else if (declaration.name !== "ParenthesizedDeclarator") return;
     declaration = declaration.parent;
   }
-  if (!declaration || (!cppDeclarationNodes.has(declaration.name) && declaration.name !== "ForRangeLoop")) return;
-  let readonly = declaration.getChild("const") !== null;
+  if (!declaration || (!cppDeclarationNodes.has(declaration.name) && declaration.name !== "ForRangeLoop" && declaration.name !== "FieldDeclaration")) return;
+  let readonly = ownerReadonly || declaration.getChild("const") !== null;
   if (indices < dimensions) return;
   indices -= dimensions;
   let type = declaredType(declaration);
@@ -210,6 +252,10 @@ function cppBindingType(state: EditorState, binding: SyntaxNode, indices = 0, de
       return { ...inferred, readonly, detail: (readonly ? "const " : "") + inferred.detail.replace(/^const /, "") };
     }
   }
+  return cppDeclaredType(state, type, readonly, indices, tupleIndex);
+}
+
+function cppDeclaredType(state: EditorState, type: SyntaxNode | undefined, readonly: boolean, indices: number, tupleIndex?: number): CppReceiver | undefined {
   while (type) {
     const qualifier = type.getChild("TemplateArgumentList") ? type.firstChild : type;
     if (!qualifier) return;
@@ -217,7 +263,7 @@ function cppBindingType(state: EditorState, binding: SyntaxNode, indices = 0, de
     if (tupleIndex !== undefined) {
       const base = name.replace(/^std::/, "");
       if (!["tuple", "pair", "array"].includes(base) ||
-          (!name.startsWith("std::") && !cppStdVisible(state, binding.from, base))) return;
+          (!name.startsWith("std::") && !cppStdVisible(state, type.from, base))) return;
       const item = type.getChild("TemplateArgumentList")?.getChildren("TypeDescriptor")[base === "array" ? 0 : tupleIndex];
       if (!item || item.getChild("AbstractPointerDeclarator")) return;
       readonly ||= !!item.getChild("const");
@@ -225,8 +271,11 @@ function cppBindingType(state: EditorState, binding: SyntaxNode, indices = 0, de
       tupleIndex = undefined;
       continue;
     }
-    if (!indices) return { name, readonly, detail: (readonly ? "const " : "") + state.sliceDoc(type.from, type.to) };
-    const standard = cppStandardType(state, binding, name);
+    const standard = cppStandardType(state, type, name);
+    if (!indices) return {
+      name, standard, readonly, detail: (readonly ? "const " : "") + state.sliceDoc(type.from, type.to),
+      pair: standard === "pair" ? type.getChild("TemplateArgumentList")?.getChildren("TypeDescriptor") : undefined,
+    };
     const map = standard === "map" || standard === "unordered_map";
     if (map && readonly) return;
     if (!map && standard !== "vector" && standard !== "array" && standard !== "deque") return;
@@ -240,7 +289,7 @@ function cppBindingType(state: EditorState, binding: SyntaxNode, indices = 0, de
 
 function cppStandardType(state: EditorState, binding: SyntaxNode, name: string) {
   if (name.startsWith("std::")) return name.slice(5);
-  return cppMethods.has(name) && cppStdVisible(state, binding.from, name) ? name : undefined;
+  return (name === "pair" || cppMethods.has(name)) && cppStdVisible(state, binding.from, name) ? name : undefined;
 }
 
 function isLambda(binding: SyntaxNode) {
@@ -254,7 +303,22 @@ export function cppNameIsVariable(state: EditorState, node: SyntaxNode, from: nu
   return false;
 }
 
-interface CppReceiver { name: string; standard?: string; readonly: boolean; detail: string }
+interface CppReceiver { name: string; standard?: string; readonly: boolean; detail: string; pair?: SyntaxNode[] }
+
+const pairFields = ["first", "second"];
+
+function cppFieldType(state: EditorState, node: SyntaxNode, owner: CppReceiver, name: string,
+  indices: number, depth: number, tupleIndex?: number) {
+  if (owner.pair) {
+    const item = owner.pair[pairFields.indexOf(name)];
+    if (!item || item.getChild("AbstractPointerDeclarator")) return;
+    return cppDeclaredType(state, declaredType(item), owner.readonly || !!item.getChild("const"), indices, tupleIndex);
+  }
+  if (owner.standard) return;
+  for (const { binding, label } of cppFields(state, node, owner.name)) {
+    if (label === name) return cppBindingType(state, binding, indices, depth, tupleIndex, owner.readonly);
+  }
+}
 
 export function cppReceiverType(state: EditorState, node: SyntaxNode, receiver: SyntaxNode, indices = 0, depth = 0, tupleIndex?: number): CppReceiver | undefined {
   const text = (part: SyntaxNode) => state.sliceDoc(part.from, part.to);
@@ -263,6 +327,16 @@ export function cppReceiverType(state: EditorState, node: SyntaxNode, receiver: 
     if (receiver.name === "SubscriptExpression") {
       indices++;
       receiver = inner;
+    } else if (receiver.name === "FieldExpression" && receiver.lastChild?.name === "FieldIdentifier") {
+      const field = receiver.lastChild;
+      const separator = state.sliceDoc(inner.to, field.from);
+      if (depth >= 12 || separator.trim() !== ".") return;
+      const owner = cppReceiverType(state, node, inner, 0, depth + 1);
+      const type = owner && cppFieldType(state, node, owner, text(field), indices, depth, tupleIndex);
+      if (type || !/\.\s*\n/.test(separator)) return type;
+      // A dangling dot can make the parser consume the next line's variable as a field.
+      receiver = field;
+      break;
     } else if (receiver.name === "CallExpression" && inner.name === "FieldExpression" &&
         inner.firstChild && inner.lastChild && ["front", "back", "at"].includes(text(inner.lastChild))) {
       indices++;
@@ -276,13 +350,11 @@ export function cppReceiverType(state: EditorState, node: SyntaxNode, receiver: 
       receiver = arg;
     } else return;
   }
-  if (receiver.name !== "Identifier") return;
+  if (receiver.name !== "Identifier" && receiver.name !== "FieldIdentifier") return;
   const name = state.sliceDoc(receiver.from, receiver.to);
   for (const { binding, label } of cppVisibleBindings(state, node, receiver.from)) {
     if (label !== name) continue;
-    const type = cppBindingType(state, binding, indices, depth, tupleIndex);
-    if (type) return { ...type, standard: cppStandardType(state, binding, type.name) };
-    return;
+    return cppBindingType(state, binding, indices, depth, tupleIndex);
   }
 }
 
@@ -307,13 +379,22 @@ export const cppVariableCompletions: CompletionSource = (context) => {
   const node = tree.resolveInner(pos, -1);
   const { word, from, to, before } = identifierRange(context);
   if (/\.\s*$/.test(before)) {
-    const receiver = memberReceiver(state, node, from);
-    if (!receiver) return null;
-    const type = cppReceiverType(state, node, receiver);
+    const type = cppMemberType(state, node, from, before);
     if (!type) return null;
+    if (type.pair) {
+      const options = pairFields.map((label, index) => {
+        const item = type.pair?.[index];
+        return { label, type: "property", detail: item && state.sliceDoc(item.from, item.to), boost: priority.rankedBonus - index };
+      });
+      return { from, to, options, validFor: validIdentifier };
+    }
     const methods = type.standard && cppMethods.get(type.standard);
-    if (methods) return methodCompletions(from, to, type.detail, type.readonly ? methods.read : [...methods.read, ...methods.write]);
+    if (methods) return methodCompletions(from, to, type.detail, type.readonly ? methods.read : methods.all);
     const options = functionOptions(state, node, from, type.name);
+    for (const { binding, label } of cppFields(state, node, type.name)) {
+      const detail = cppBindingType(state, binding)?.detail;
+      options.set(label, { label, type: "property", detail, boost: priority.nearestBinding });
+    }
     return options.size ? { from, to, options: [...options.values()], validFor: validIdentifier } : null;
   }
   const owner = /\b(\w+)\s*::\s*$/.exec(before)?.[1];

@@ -1,4 +1,4 @@
-//! A serialized LSP client for single-file, pull and push diagnostics.
+//! Serialized LSP requests for one shared, versioned scratch document.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -8,7 +8,7 @@ use std::{
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout},
-    sync::{mpsc, oneshot, Mutex},
+    sync::{mpsc, Mutex},
 };
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -43,6 +43,7 @@ pub(super) struct Client {
     uri: String,
     pull: bool,
     version: u64,
+    draft: String,
 }
 
 // Bound both the headers and the payload, even for a broken server on PATH.
@@ -94,6 +95,7 @@ impl Client {
             uri: uri.to_owned(),
             pull: false,
             version: 0,
+            draft: String::new(),
         };
         let result = client
             .request(
@@ -104,7 +106,11 @@ impl Client {
                     "locale": locale,
                     "capabilities": {
                         "general": { "positionEncodings": ["utf-16"] },
-                        "textDocument": { "diagnostic": {}, "publishDiagnostics": {"versionSupport": true} }
+                        "textDocument": {
+                            "diagnostic": {}, "publishDiagnostics": {"versionSupport": true},
+                            "completion": {"completionItem": {"snippetSupport": false}},
+                            "signatureHelp": {"signatureInformation": {"parameterInformation": {"labelOffsetSupport": true}}}
+                        }
                     },
                     "initializationOptions": if language == "python" { Value::Null } else { options.clone() }
                 }),
@@ -173,7 +179,7 @@ impl Client {
 
     // Each request owns the scratch document until its response arrives. No paths or
     // buffers from other tabs are exposed to the server, even for unsaved drafts.
-    pub async fn diagnostics(&mut self, source: &str) -> io::Result<Vec<Diagnostic>> {
+    async fn sync(&mut self, source: &str) -> io::Result<()> {
         self.version += 1;
         let version = self.version;
         let uri = self.uri.clone();
@@ -195,6 +201,36 @@ impl Client {
             )
             .await?;
         }
+        if self.language == "cpp" {
+            self.draft.clear();
+            self.draft.push_str(source);
+        }
+        Ok(())
+    }
+
+    pub async fn at_position(
+        &mut self,
+        source: &str,
+        method: &str,
+        position: Position,
+    ) -> io::Result<Value> {
+        if self.version == 0 || self.draft != source {
+            self.sync(source).await?;
+        }
+        self.request(
+            method,
+            json!({
+                "textDocument": {"uri": self.uri}, "position": position
+            }),
+        )
+        .await
+    }
+
+    pub async fn diagnostics(&mut self, source: &str) -> io::Result<Vec<Diagnostic>> {
+        // A previous request can have consumed the notification for this text.
+        self.sync(source).await?;
+        let version = self.version;
+        let uri = self.uri.clone();
         if !self.pull {
             return self.published(version).await;
         }
@@ -254,34 +290,29 @@ impl Client {
 }
 
 pub(super) type Reply = Option<Vec<Diagnostic>>;
-pub(super) type Request = (String, &'static str, oneshot::Sender<Reply>);
 
-#[derive(Default)]
-pub(super) struct DiagnosticsWorker(Mutex<Option<mpsc::Sender<Request>>>);
+pub(super) struct Worker<T>(Mutex<Option<mpsc::Sender<T>>>);
 
-impl DiagnosticsWorker {
+impl<T> Default for Worker<T> {
+    fn default() -> Self {
+        Self(Mutex::new(None))
+    }
+}
+
+impl<T: Send + 'static> Worker<T> {
     pub async fn restart(&self) {
         self.0.lock().await.take();
     }
 
-    pub async fn check<F>(
+    pub async fn send<F>(
         &self,
-        source: String,
-        locale: &'static str,
-        worker: fn(mpsc::Receiver<Request>) -> F,
-    ) -> Result<Reply, String>
+        request: T,
+        worker: fn(mpsc::Receiver<T>) -> F,
+    ) -> Result<(), String>
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        if source.len() > super::MAX_SOURCE_BYTES {
-            return Ok(None);
-        }
-        if source.trim().is_empty() {
-            return Ok(Some(Vec::new()));
-        }
-        let (reply, response) = oneshot::channel();
         let mut worker_tx = self.0.lock().await;
-        let request = (source, locale, reply);
         let pending = match worker_tx.as_ref() {
             Some(tx) => tx.send(request).await.err().map(|err| err.0),
             None => Some(request),
@@ -292,7 +323,6 @@ impl DiagnosticsWorker {
             *worker_tx = Some(tx);
             tauri::async_runtime::spawn(worker(rx));
         }
-        drop(worker_tx);
-        response.await.map_err(|err| err.to_string())
+        Ok(())
     }
 }

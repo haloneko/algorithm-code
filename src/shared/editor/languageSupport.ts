@@ -9,7 +9,8 @@ import type { EditorState, Extension } from "@codemirror/state";
 
 import type { CodeLanguage } from "../codeLanguages";
 import { pythonAnalysis } from "./analysis/python";
-import { cppCallAt } from "./analysis/cpp/calls";
+import { cppCallAnchor, cppCallAt } from "./analysis/cpp/calls";
+import { canUseClangd, clangdCompletions, clangdSignature } from "./analysis/cpp/clangd";
 import { pythonCallAt } from "./analysis/python/calls";
 import { signatureHelp } from "./analysis/signatureHelp";
 import { templateOptions } from "./templates";
@@ -43,7 +44,11 @@ const cppWithSnippets = completeFromList([
 ]);
 const cppCompletions = ifNotIn(
   ["LineComment", "BlockComment", "String", "RawString", "CharLiteral", "PreprocDirective", "ScopedIdentifier", "ScopedTypeIdentifier", "FieldExpression"],
-  (context) => context.state.selection.ranges.length > 1 ? cppWords(context) : cppWithSnippets(context),
+  (context) => {
+    // In incomplete code the parser may not have built a FieldExpression yet.
+    if (context.matchBefore(/(?:\.|->)[\t ]*\p{ID_Continue}*$/u)) return null;
+    return context.state.selection.ranges.length > 1 ? cppWords(context) : cppWithSnippets(context);
+  },
 );
 
 const pythonCompletions: CompletionSource = async (context) => {
@@ -118,8 +123,10 @@ function completionSources(contextual: CompletionSource, ...sources: CompletionS
 }
 
 const languageExtensions: Record<CodeLanguage, Extension> = {
-  cpp: [cppLanguage, variableTools("cpp"), signatureHelp(cppCallAt), completionSources((context) => templateCompletion(context, "cpp") ?? cppDirectiveCompletions(context),
-    cppCompletions, cppImportCompletions, cppVariableCompletions)
+  cpp: [cppLanguage, variableTools("cpp"), signatureHelp(cppCallAt, {
+    enabled: canUseClangd, anchor: cppCallAnchor, request: clangdSignature,
+  }), completionSources((context) => templateCompletion(context, "cpp") ?? cppDirectiveCompletions(context),
+    clangdCompletions(cppCompletions, cppImportCompletions, cppVariableCompletions))
     .map((autocomplete) => cppLanguage.data.of({ autocomplete }))],
   python: [pythonLanguage, variableTools("python"), signatureHelp(pythonCallAt), completionSources((context) =>
     templateCompletion(context, "python") ?? pythonFunctionNameCompletion(context) ?? pythonForCompletion(context)

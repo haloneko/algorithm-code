@@ -399,6 +399,7 @@
   "runDebugLoadFailed": "Could not check the run and debug environment.",
   "runDebugDesktop": "Diagnostics are available in the desktop app.",
   "runDebugCompiler": "C++ compiler",
+  "runDebugDownloadGcc": "Download GCC ↗",
   "runDebugPython": "Python 3",
   "runDebugGdb": "GDB",
   "runDebugClangd": "clangd (C++ diagnostics, optional)",

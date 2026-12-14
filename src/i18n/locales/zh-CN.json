@@ -399,6 +399,7 @@
   "runDebugLoadFailed": "无法检查运行与调试环境。",
   "runDebugDesktop": "请在桌面应用中检查运行与调试环境。",
   "runDebugCompiler": "C++ 编译器",
+  "runDebugDownloadGcc": "下载 GCC ↗",
   "runDebugPython": "Python 3",
   "runDebugGdb": "GDB",
   "runDebugClangd": "clangd（C++ 实时检查，可选）",

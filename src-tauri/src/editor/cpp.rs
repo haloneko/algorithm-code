@@ -1,23 +1,77 @@
 use super::{
     clangd,
-    lsp::{Client, Diagnostic, DiagnosticsWorker, Position, Range, Reply, Request},
+    lsp::{Client, Diagnostic, Position, Range, Reply, Worker},
     process::hidden_command,
     toolchain::find_cpp,
 };
 use crate::editor_run::{check_cpp_syntax, probe_editor_tool};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{path::PathBuf, time::Duration};
-use tokio::{sync::mpsc, time::timeout};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::timeout,
+};
 
 #[derive(Default)]
-pub(crate) struct CppDiagnostics(DiagnosticsWorker);
+pub(crate) struct CppDiagnostics(Worker<Request>);
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Assistance {
+    Completion,
+    SignatureHelp,
+}
+
+enum Request {
+    Check(String, oneshot::Sender<Reply>),
+    Assist(String, Assistance, Position, oneshot::Sender<Option<Value>>),
+}
+
+impl CppDiagnostics {
+    async fn check(&self, source: String) -> Result<Reply, String> {
+        if source.len() > super::MAX_SOURCE_BYTES {
+            return Ok(None);
+        }
+        if source.trim().is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let (tx, rx) = oneshot::channel();
+        self.0.send(Request::Check(source, tx), worker).await?;
+        rx.await.map_err(|err| err.to_string())
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn cpp_assist(
+    source: String,
+    kind: Assistance,
+    position: Position,
+    state: tauri::State<'_, CppDiagnostics>,
+) -> Result<Option<Value>, String> {
+    if source.len() > super::MAX_SOURCE_BYTES {
+        return Ok(None);
+    }
+    // Bound UI latency even if the compiler fallback or cold startup is still busy.
+    Ok(timeout(Duration::from_millis(1200), async {
+        let (tx, rx) = oneshot::channel();
+        state
+            .0
+            .send(Request::Assist(source, kind, position, tx), worker)
+            .await
+            .ok()?;
+        rx.await.ok().flatten()
+    })
+    .await
+    .ok()
+    .flatten())
+}
 
 #[tauri::command]
 pub(crate) async fn cpp_diagnostics(
     source: String,
     state: tauri::State<'_, CppDiagnostics>,
 ) -> Result<Reply, String> {
-    state.0.check(source, "en", worker).await
+    state.check(source).await
 }
 
 // Keep the scratch buffer outside the user's project. Only the toolchain selected
@@ -175,8 +229,38 @@ async fn worker(mut requests: mpsc::Receiver<Request>) {
         .ok()
         .flatten();
     let mut compiler = None;
-    while let Ok(Some((source, _, reply))) = timeout(Duration::from_secs(60), requests.recv()).await
-    {
+    while let Ok(Some(request)) = timeout(Duration::from_secs(60), requests.recv()).await {
+        let (source, reply) = match request {
+            Request::Check(source, reply) => (source, reply),
+            Request::Assist(source, kind, position, reply) => {
+                if reply.is_closed() {
+                    continue;
+                }
+                let Some(service) = server.as_mut() else {
+                    let _ = reply.send(None);
+                    continue;
+                };
+                let method = match kind {
+                    Assistance::Completion => "textDocument/completion",
+                    Assistance::SignatureHelp => "textDocument/signatureHelp",
+                };
+                let result = timeout(
+                    Duration::from_secs(5),
+                    service.client.at_position(&source, method, position),
+                )
+                .await;
+                let response = match result {
+                    // Distinguish a successful LSP null (no matches) from a failed request.
+                    Ok(Ok(value)) => Some(json!({"result": value})),
+                    Ok(Err(_)) | Err(_) => {
+                        server = None;
+                        None
+                    }
+                };
+                let _ = reply.send(response);
+                continue;
+            }
+        };
         if let Some(service) = server.as_mut() {
             if let Ok(Ok(mut items)) =
                 timeout(Duration::from_secs(8), service.client.diagnostics(&source)).await
@@ -250,16 +334,10 @@ mod tests {
                 "#else\n#include <vector>\n#endif\nusing namespace std;\n",
                 "int solve(){vector<int> a; return a.size();}"
             );
-            let items = state
-                .0
-                .check(source.into(), "en", worker)
-                .await
-                .unwrap()
-                .unwrap();
+            let items = state.check(source.into()).await.unwrap().unwrap();
             assert!(items.is_empty(), "{items:?}");
             let items = state
-                .0
-                .check(source.replace("a.size()", "typo"), "en", worker)
+                .check(source.replace("a.size()", "typo"))
                 .await
                 .unwrap()
                 .unwrap();
@@ -272,6 +350,134 @@ mod tests {
         });
     }
 
+    #[test]
+    fn clangd_completion_and_signatures_share_the_diagnostic_document() {
+        if clangd::candidates().is_empty() {
+            return;
+        }
+        tauri::async_runtime::block_on(async {
+            let state = CppDiagnostics::default();
+            let pre = "struct Edge { int weight; void add(int to, int w); }; using E = Edge; void f(){ E e; ";
+            assert!(state
+                .check(format!("{pre}}}"))
+                .await
+                .unwrap()
+                .unwrap()
+                .is_empty());
+            for (kind, tail) in [
+                (Assistance::Completion, "e."),
+                (Assistance::SignatureHelp, "e.add(1, "),
+            ] {
+                let source = format!("{pre}{tail}");
+                let pos = Position {
+                    line: 0,
+                    character: source.encode_utf16().count(),
+                };
+                let (tx, rx) = oneshot::channel();
+                state
+                    .0
+                    .send(Request::Assist(source, kind, pos, tx), worker)
+                    .await
+                    .unwrap();
+                let response = rx.await.unwrap().unwrap();
+                let result = &response["result"];
+                if tail == "e." {
+                    assert!(result.to_string().contains("weight"));
+                } else {
+                    assert_eq!(result["activeParameter"], 1);
+                    assert!(result["signatures"][0]["label"]
+                        .as_str()
+                        .unwrap()
+                        .contains("add"));
+                }
+            }
+            assert!(state
+                .check(format!("{pre}e.weight = 1;}}"))
+                .await
+                .unwrap()
+                .unwrap()
+                .is_empty());
+        });
+    }
+
+    #[test]
+    #[ignore = "requires clangd and a compatible C++17 standard library"]
+    fn clangd_advanced_receivers() {
+        tauri::async_runtime::block_on(async {
+            let mut server = Clangd::start().await.unwrap();
+            let pre = r#"#include <bits/stdc++.h>
+using namespace std;
+
+struct Edge {
+    int to;
+    int weight;
+};
+
+template<typename T>
+T identity(T value) {
+    return value;
+}
+
+void solve() {
+    using Graph = vector<vector<Edge>>;
+    using PII = pair<int, int>;
+
+    Graph g(10);
+    g[0].push_back({1, 100});
+
+    auto edge = g[0][0];
+    auto& row = g[0];
+
+    auto p = make_pair(1, string("abc"));
+    auto [id, name] = p;
+
+    auto result = identity(vector<int>{1, 2, 3});
+
+    vector<string> words = {"abc", "def"};
+    auto it = words.begin();
+
+    auto func = [](int x) {
+        return vector<int>(x);
+    };
+
+    auto data = func(5);
+
+"#;
+            let diagnostics = server
+                .client
+                .diagnostics(&format!("{pre}}}"))
+                .await
+                .unwrap();
+            assert!(
+                diagnostics.iter().all(|d| d.severity != 1),
+                "{diagnostics:?}"
+            );
+            let mut missing = vec![];
+            for (expr, expected) in [
+                ("edge.", "weight"),
+                ("row.", "push_back"),
+                ("name.", "substr"),
+                ("result.", "push_back"),
+                ("it->", "length"),
+                ("data.", "push_back"),
+            ] {
+                let pos = Position {
+                    line: pre.lines().count(),
+                    character: expr.len(),
+                };
+                let result = server
+                    .client
+                    .at_position(&format!("{pre}{expr};}}"), "textDocument/completion", pos)
+                    .await
+                    .unwrap();
+                let items = result["items"].as_array().unwrap();
+                if !items.iter().any(|i| i["filterText"] == expected) {
+                    missing.push(expr);
+                }
+            }
+            assert!(missing.is_empty(), "{missing:?}");
+        });
+    }
     #[test]
     fn clangd_updates_unsaved_buffers() {
         if clangd::candidates().is_empty() {

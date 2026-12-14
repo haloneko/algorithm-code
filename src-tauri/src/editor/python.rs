@@ -1,5 +1,5 @@
 use super::{
-    lsp::{Client, Diagnostic, DiagnosticsWorker, Reply, Request},
+    lsp::{Client, Diagnostic, Reply, Worker},
     process::hidden_command,
     toolchain::{find_pyright, find_python},
 };
@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 use std::{process::Command, time::Duration};
 use tauri::State;
 use tokio::{sync::mpsc, time::timeout};
+
+type Request = (String, &'static str, tokio::sync::oneshot::Sender<Reply>);
 
 const URI: &str = "untitled:algorithm-code.py";
 const SERVER: &str = concat!(
@@ -94,7 +96,7 @@ impl Session {
 }
 
 #[derive(Default)]
-pub(crate) struct PythonDiagnostics(DiagnosticsWorker);
+pub(crate) struct PythonDiagnostics(Worker<Request>);
 impl PythonDiagnostics {
     pub(crate) async fn restart(&self) {
         self.0.restart().await;
@@ -127,7 +129,15 @@ pub(crate) async fn python_diagnostics(
         Some("zh-Hant") => "zh-tw",
         _ => "en",
     };
-    state.0.check(source, language, worker).await
+    if source.len() > super::MAX_SOURCE_BYTES {
+        return Ok(None);
+    }
+    if source.trim().is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let (reply, response) = tokio::sync::oneshot::channel();
+    state.0.send((source, language, reply), worker).await?;
+    response.await.map_err(|err| err.to_string())
 }
 
 #[cfg(test)]

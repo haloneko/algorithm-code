@@ -35,6 +35,78 @@ function complete(source, label = "vector", cppPrefix = "") {
   return view.state.doc.toString();
 }
 
+test("C++ member completion prioritizes common container operations and respects const", () => {
+  for (const [type, expected] of [
+    ["vector<Node>", ["push_back", "size", "back", "pop_back"]],
+    ["const vector<Node>", ["size", "back", "empty"]],
+    ["queue<int>", ["push", "front", "pop"]],
+    ["stack<int>", ["push", "top", "pop"]],
+    ["set<int>", ["insert", "find", "erase"]],
+    ["string", ["size", "substr", "find"]],
+  ]) {
+    const context = editor(`using namespace std; struct Node {}; void f(){ ${type} a; a.| }`);
+    const { options } = cppVariableCompletions(context);
+    const top = options.slice(0, expected.length);
+    assert.deepEqual(top.map(o => o.label), expected);
+    assert.ok(top.every((o, i) => !i || o.boost < top[i - 1].boost));
+  }
+});
+
+test("C++ fields on indexed objects supply member types through chained access", () => {
+  const source = `using namespace std;
+    struct Node { int id; string name; vector<int> edges; void visit(){} private: int hidden; };
+    struct Graph { std::vector<Node> nodes; };
+    void solve(){ vector<Node> nodes(5); Graph graph; `;
+  const options = body => cppVariableCompletions(editor(source + body + "; }"))?.options ?? [];
+  const has = (body, label) => options(body).some(o => o.label === label);
+  const fields = options("nodes[0].|");
+  assert.equal(fields.find(o => o.label === "edges")?.detail, "vector<int>");
+  assert.ok(fields.some(o => o.label === "visit"));
+  assert.ok(!fields.some(o => o.label === "hidden"));
+  assert.ok(has("nodes[0].edges.pu|", "push_back"));
+  assert.ok(has("nodes[0].name.|", "substr"));
+  assert.ok(has("graph.nodes[0].edges.|", "push_back"));
+  assert.ok(has("auto& e = nodes[0].edges; e.|", "push_back"));
+  assert.ok(has("const vector<Node> a; a[0].edges.|", "size"));
+  assert.ok(!has("const vector<Node> a; a[0].edges.|", "push_back"));
+  assert.ok(!has("nodes[0].edges[0].|", "push_back"));
+});
+
+test("Consecutive unfinished member expressions resolve pair fields and nested map values independently", () => {
+  const prefix = `using namespace std; void f() {
+    vector<vector<string>> a;
+    map<int, vector<int>> b;
+    vector<pair<int, string>> c;
+    vector<map<int, string>> d;
+  `;
+  const lines = ["c[0].", "c[0].second.", "d[0].", "d[0][1].", "a[0][1].", "b[0]."];
+  const options = lines.map((_, i) => cppVariableCompletions(editor(prefix +
+    lines.map((line, j) => line + (i === j ? "|" : "")).join("\n    ") + "\n}"))?.options ?? []);
+  assert.deepEqual(options[0].map(o => [o.label, o.detail]), [["first", "int"], ["second", "string"]]);
+  for (const [i, label] of ["second", "substr", "find", "substr", "substr", "push_back"].entries()) {
+    assert.ok(options[i].some(o => o.label === label), lines[i]);
+  }
+});
+
+test("Nested map values only offer string members across all registered completion sources", async () => {
+  const prefix = "using namespace std; void f(){ vector<map<int,string>> d;\n";
+  for (const previous of ["d[0].find", "d[0].find(1)", "d[0].", "d[0]. // unfinished", ""]) {
+    const { state, pos } = editor(prefix + previous + "\n    |\n}");
+    let draft = state, cursor = pos;
+    for (const ch of "d[0][1].su") {
+      draft = draft.update({ changes: { from: cursor, insert: ch }, selection: { anchor: ++cursor }, userEvent: "input.type" }).state;
+      if (ch !== "." && ch !== "u") continue;
+      for (const explicit of [false, true]) {
+        const context = new CompletionContext(draft, cursor, explicit);
+        const sources = draft.languageDataAt("autocomplete", cursor);
+        const options = (await Promise.all(sources.map(source => source(context)))).flatMap(r => r?.options ?? []);
+        assert.ok(options.some(o => o.label === "substr"), previous);
+        assert.ok(options.every(o => o.type === "method" && o.detail === "string"), previous);
+      }
+    }
+  }
+});
+
 test("Indexed C++ expressions use the inner type and preserve const references", () => {
   for (const [body, method, absent] of [
     ["vector<vector<int>> a; a[0].|", "push_back"],
@@ -46,6 +118,12 @@ test("Indexed C++ expressions use the inner type and preserve const references",
     ["vector<vector<int>> a; auto& row = a[i]; row.|", "push_back"],
     ["auto a=std::vector<std::vector<int>>(3); a[1].|", "push_back"],
     ["vector<Node> a; a[i].|", "visit"],
+    ["std::vector<std::pair<int, std::string>> c; c[0].se|", "second"],
+    ["vector<pair<int,string>> c; c[0].\nsecond.su|", "substr"],
+    ["pair<vector<string>,int> p; p.first[0].|", "substr"],
+    ["vector<pair<int,string>> c; auto& s=c[0].second; s.|", "append"],
+    ["const pair<int,string> p; p.second.|", "size", "append"],
+    ["vector<map<int,string>> d; d[0][1].su|", "substr"],
     ["const vector<vector<int>> a; a[i].|", "size", "push_back"],
     ["vector<int> a; a[0].|", undefined, "push_back"],
   ]) {

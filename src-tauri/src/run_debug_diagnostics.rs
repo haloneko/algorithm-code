@@ -306,6 +306,34 @@ fn collect_report(
     }
 }
 
+// Keep the destination fixed in the desktop process. The UI never supplies a URL.
+#[tauri::command]
+pub(crate) async fn open_cpp_download() -> Result<(), String> {
+    let (program, url) = if cfg!(windows) {
+        ("explorer.exe", "https://github.com/brechtsanders/winlibs_mingw/releases/tag/11.5.0posix-12.0.0-ucrt-r1")
+    } else {
+        (
+            if cfg!(target_os = "macos") {
+                "open"
+            } else {
+                "xdg-open"
+            },
+            "https://gcc.gnu.org/install/binaries.html",
+        )
+    };
+    let status = tokio::process::Command::from(hidden_command(Path::new(program)))
+        .arg(url)
+        .status()
+        .await
+        .map_err(|_| url.to_owned())?;
+    // Explorer may return a nonzero status after handing off to the browser.
+    if cfg!(windows) || status.success() {
+        Ok(())
+    } else {
+        Err(url.to_owned())
+    }
+}
+
 fn probe_version(id: ToolId, path: Option<&Path>) -> ToolReport {
     let Some(path) = path else {
         return ToolReport {

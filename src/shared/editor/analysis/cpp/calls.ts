@@ -28,8 +28,7 @@ const members = new Map(Object.entries({
 function memberSignature(type: string, name: string) {
   const catalog = cppCompletionCatalog.methods;
   if (!Object.hasOwn(catalog, type)) return;
-  const { read, write } = catalog[type as keyof typeof catalog];
-  if (![...read, ...write].includes(name)) return;
+  if (!catalog[type as keyof typeof catalog].all.includes(name)) return;
   if (name === "insert" && (type === "vector" || type === "deque")) return "pos, value";
   if (name === "find" && type === "string") return "str, pos = 0";
   if (name === "at" && type.endsWith("map")) return "key";
@@ -55,6 +54,11 @@ function selectOverload(functions: Iterable<CppFunction>, count: number) {
       : fn.params.length >= count && fn.params.length < best.params.length)) best = fn;
   }
   return best;
+}
+
+export function cppCallAnchor(state: EditorState, pos: number) {
+  const args = argumentList(syntaxTree(state).resolveInner(pos, -1), pos);
+  if (args) return Math.max(args.from, state.doc.lineAt(pos).from);
 }
 
 export function cppCallAt(state: EditorState, pos: number) {

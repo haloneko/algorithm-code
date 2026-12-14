@@ -2,8 +2,20 @@ type SymbolKind = "constant" | "function" | "method" | "property" | "type" | "va
 type SymbolTable = Record<string, readonly (readonly [label: string, kind: SymbolKind])[]>;
 
 const umbrellaHeader = "bits/stdc++.h";
-const associativeMethods = ["find", "count", "size", "empty", "begin", "end"];
-const associativeMutations = ["insert", "emplace", "erase", "clear"];
+// Rank by common contest usage. Const receivers keep the same relative order.
+const constMethods = new Set([
+  "size", "empty", "back", "front", "begin", "end", "at", "data", "capacity", "top",
+  "length", "substr", "find", "c_str", "count", "lower_bound", "upper_bound",
+]);
+
+function rankedMethods(...all: string[]) {
+  return { all, read: all.filter(name => constMethods.has(name)) };
+}
+
+const stackMethods = rankedMethods("push", "top", "pop", "empty", "size", "emplace");
+const mapMethods = ["find", "count", "insert", "erase", "size", "empty"];
+const setMethods = ["insert", "find", "erase", "count", "size", "empty"];
+const associativeTail = ["begin", "end", "clear", "emplace"];
 
 export const cppCompletionCatalog = {
   keywords: [
@@ -60,21 +72,21 @@ export const cppCompletionCatalog = {
     "deque", "string", "accumulate", "iota", "unordered_map", "unordered_set", "reverse", "max", "min",
   ],
   methods: {
-    vector: { read: ["size", "empty", "front", "back", "begin", "end", "at", "data", "capacity"],
-      write: ["push_back", "pop_back", "emplace_back", "resize", "reserve", "clear", "insert", "erase"] },
-    deque: { read: ["size", "empty", "front", "back", "begin", "end", "at"],
-      write: ["push_back", "push_front", "pop_back", "pop_front", "clear", "insert", "erase"] },
-    string: { read: ["size", "length", "empty", "substr", "find", "begin", "end", "c_str"],
-      write: ["push_back", "pop_back", "append", "replace", "erase", "clear"] },
-    array: { read: ["size", "empty", "front", "back", "begin", "end", "at", "data"], write: ["fill", "swap"] },
-    map: { read: [...associativeMethods, "lower_bound", "upper_bound", "at"], write: associativeMutations },
-    set: { read: [...associativeMethods, "lower_bound", "upper_bound"], write: associativeMutations },
-    unordered_map: { read: [...associativeMethods, "at"], write: associativeMutations },
-    unordered_set: { read: associativeMethods, write: associativeMutations },
-    queue: { read: ["front", "back", "empty", "size"], write: ["push", "pop", "emplace"] },
-    stack: { read: ["top", "empty", "size"], write: ["push", "pop", "emplace"] },
-    priority_queue: { read: ["top", "empty", "size"], write: ["push", "pop", "emplace"] },
-  } satisfies Record<string, { read: readonly string[]; write: readonly string[] }>,
+    vector: rankedMethods("push_back", "size", "back", "pop_back", "empty", "emplace_back", "begin", "end",
+      "clear", "resize", "front", "insert", "erase", "reserve", "at", "data", "capacity"),
+    deque: rankedMethods("push_back", "pop_front", "front", "back", "pop_back", "push_front", "empty", "size",
+      "clear", "begin", "end", "insert", "erase", "at"),
+    string: rankedMethods("size", "substr", "find", "length", "push_back", "append", "empty", "pop_back",
+      "erase", "begin", "end", "clear", "replace", "c_str"),
+    array: rankedMethods("size", "fill", "begin", "end", "front", "back", "at", "empty", "data", "swap"),
+    map: rankedMethods(...mapMethods, "lower_bound", "upper_bound", ...associativeTail, "at"),
+    set: rankedMethods(...setMethods, "lower_bound", "upper_bound", ...associativeTail),
+    unordered_map: rankedMethods(...mapMethods, ...associativeTail, "at"),
+    unordered_set: rankedMethods(...setMethods, ...associativeTail),
+    queue: rankedMethods("push", "front", "pop", "empty", "size", "back", "emplace"),
+    stack: stackMethods,
+    priority_queue: stackMethods,
+  },
 };
 
 export const pythonCompletionCatalog = {

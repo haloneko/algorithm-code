@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { t, type MessageKey } from "../../../i18n";
 import { debugTimeoutMessages } from "../../../shared/debugDiagnostics";
 import { Icon, type IconName } from "../../../shared/Icon";
-import { checkRunDebugEnvironment, installPyright, type RunDebugProgress, type RunDebugReport } from "./runDebugDiagnostics";
+import { checkRunDebugEnvironment, installPyright, openCppDownload, type RunDebugProgress, type RunDebugReport } from "./runDebugDiagnostics";
 import "./run-debug-settings.css";
 
 const toolLabels = {
@@ -65,6 +65,15 @@ function DiagnosticDetail({ detail }: { detail?: string }) {
       <p className="run-debug-settings__detail" data-selectable>{detail}</p>
     </details>
   );
+}
+
+function CompilerDownload() {
+  const [fallback, setFallback] = useState<string>();
+  return fallback
+    ? <code className="run-debug-settings__path" data-selectable role="alert">{fallback}</code>
+    : <button type="button" onClick={() => void openCppDownload().catch(error => setFallback(String(error)))}>
+        {t("runDebugDownloadGcc")}
+      </button>;
 }
 
 function DiagnosticStatus({ status, checked }: { status: Status; checked?: boolean }) {
@@ -161,6 +170,7 @@ export default function RunDebugSection() {
                 <div className="run-debug-settings__row-heading">
                   <h3>{t(toolLabels[id])}</h3>
                   <div className="run-debug-settings__actions">
+                    {id === "cpp" && tool?.status === "missing" && <CompilerDownload />}
                     {offerInstall && pythonReady && (
                       <button type="button" aria-disabled={unavailable || undefined} aria-busy={installing || undefined}
                         onClick={() => void install()}>
