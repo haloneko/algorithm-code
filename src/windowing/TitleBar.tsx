@@ -9,6 +9,7 @@ import { workspaceView as aboutView } from "../features/settings/about/view";
 import { editorClipboardTarget, menuEditor, runEditorMenuCommand, type EditorMenuCommand } from "../features/files/editorMenu";
 import { clipboardCommands, focusedClipboardTarget, type ClipboardTarget } from "../shared/ClipboardMenu";
 import { Icon } from "../shared/Icon";
+import { canFormat } from "../shared/editor/formatDocument";
 import { commands, type CommandHandlers } from "../shared/commands";
 import { canRenameVariable } from "../shared/editor/variableTools";
 import { registerWindowShortcuts } from "../shared/keybindings";
@@ -74,6 +75,7 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
         || command === "undo" && undoDepth(activeEditor.state) === 0
         || command === "redo" && redoDepth(activeEditor.state) === 0
         || command === "rename" && !canRenameVariable(activeEditor.state)
+        || command === "formatDocument" && !canFormat(activeEditor)
         || command === "cursorsAtLineEnds" && activeEditor.state.selection.ranges.every((range) => range.empty);
       return { command: `editor.${command}`, separated: ["find", "cursorAbove", "selectNextOccurrence"].includes(command),
         run: disabled ? undefined : () => runEditorMenuCommand(files.activeId, command) };
@@ -98,7 +100,7 @@ export function TitleBar({ sidebar, feedback }: TitleBarProps) {
       case "menu.edit": return [
         ...editorMenuItems(["undo", "redo"]),
         ...commandEntries(clipboardCommands(openMenu?.clipboard ?? editorClipboardTarget(files.activeId)), "editor.cut"),
-        ...editorMenuItems(["find", "replace", "rename"]),
+        ...editorMenuItems(["find", "replace", "rename", "formatDocument"]),
       ];
       case "menu.selection": return editorMenuItems(selectionItems);
       case "menu.help": return [

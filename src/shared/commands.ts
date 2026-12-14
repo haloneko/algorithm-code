@@ -89,6 +89,7 @@ export const commands = {
   "editor.find": { scope: "editor", titleKey: "editorFind", configurable: true, defaultKey: "Ctrl+F" },
   "editor.replace": { scope: "editor", titleKey: "editorReplace", configurable: true, defaultKey: "Ctrl+H" },
   "editor.rename": { scope: "editor", titleKey: "editorRename", configurable: true, defaultKey: "F2" },
+  "editor.formatDocument": { scope: "editor", titleKey: "editorFormatDocument", configurable: true, defaultKey: "Alt+Shift+F" },
   "editor.toggleBreakpoint": { scope: "editor", titleKey: "problemDebugToggleBreakpoint", configurable: true, defaultKey: "F9" },
   "editor.runToCursor": { scope: "editor", titleKey: "problemDebugRunToCursor", configurable: true, defaultKey: "Ctrl+F10" },
   "workbench.toggleSidebar": { scope: "workspace", titleKey: "sidebarToggle", configurable: true, defaultKey: "Mod+B" },

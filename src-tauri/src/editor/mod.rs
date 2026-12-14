@@ -1,5 +1,6 @@
 pub(crate) mod clangd;
 pub(crate) mod cpp;
+pub(crate) mod format;
 mod lsp;
 pub(crate) mod process;
 pub(crate) mod python;

@@ -96,6 +96,7 @@ pub fn run() {
             editor::python::python_diagnostics,
             editor::cpp::cpp_diagnostics,
             editor::cpp::cpp_assist,
+            editor::format::format_document,
             editor::templates::load_code_templates,
             editor::templates::template_directory,
             editor::templates::open_code_template,

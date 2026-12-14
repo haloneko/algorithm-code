@@ -9,6 +9,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState }
 import { locale, t } from "../../i18n";
 import { useClipboardMenu } from "../../shared/ClipboardMenu";
 import { editorKeymap, shortcutFor } from "../../shared/commands";
+import { canFormat, formatDocument } from "../../shared/editor/formatDocument";
 import { useSettings } from "../../shared/settings";
 import { overtype, overtypeExtension } from "../../shared/editor/overtype";
 import { codeDiagnostics, setDiagnosticOptions } from "../../shared/editor/diagnostics";
@@ -87,6 +88,8 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     if (target && debugging) {
       const pos = event && view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
       target.menuCommands = { "editor.runToCursor": runToCursor(pos) };
+    } else if (target && (files.language || files.templateLanguage)) {
+      target.menuCommands = { "editor.formatDocument": canFormat(view) ? () => void formatDocument(view) : undefined };
     }
     return target;
   });
