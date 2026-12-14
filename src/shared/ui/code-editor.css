@@ -217,9 +217,27 @@
 }
 
 .debug-hover__value { white-space: pre-wrap; }
-.debug-hover__value[data-kind="number"] { color: var(--debug-variable-number); }
-.debug-hover__value[data-kind="string"] { color: var(--debug-variable-string); }
-.debug-hover__value[data-kind="literal"] { color: var(--debug-variable-literal); }
+.debug-inline {
+  display: inline-flex;
+  vertical-align: baseline;
+  gap: 1em;
+  margin-inline-start: 2em;
+  font-size: .88em;
+  color: var(--muted-color);
+  white-space: pre;
+  user-select: none;
+  pointer-events: none;
+}
+
+.debug-inline__changed {
+  color: var(--debug-variable-changed);
+  background: var(--debug-variable-changed-background);
+  border-radius: 3px;
+}
+
+:is(.debug-hover__value, .debug-inline span)[data-kind="number"] { color: var(--debug-variable-number); }
+:is(.debug-hover__value, .debug-inline span)[data-kind="string"] { color: var(--debug-variable-string); }
+:is(.debug-hover__value, .debug-inline span)[data-kind="literal"] { color: var(--debug-variable-literal); }
 
 .code-editor__surface .cm-tooltip.cm-call-signature {
   max-inline-size: min(76ch, 92vw);
