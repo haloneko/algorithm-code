@@ -42,19 +42,29 @@ impl Backend {
         }
     }
 
-    async fn start(self) -> Option<Client> {
+    async fn start(self, locale: &str) -> Option<Client> {
         let (command, options) = self.command()?;
-        Client::start(command, options, "python", URI).await.ok()
+        Client::start(command, options, "python", URI, locale)
+            .await
+            .ok()
     }
 }
 
 #[derive(Default)]
 struct Session {
     server: Option<(Backend, Client)>,
+    locale: &'static str,
 }
 
 impl Session {
-    async fn check(&mut self, source: &str) -> Option<Vec<Diagnostic>> {
+    async fn check(&mut self, source: &str, locale: &'static str) -> Option<Vec<Diagnostic>> {
+        // Pyright reads the diagnostic language only during LSP initialization.
+        if self.locale != locale {
+            self.locale = locale;
+            if let Some((Backend::Pyright, _)) = &self.server {
+                self.server = None;
+            }
+        }
         let candidates: &[Backend] = match self.server {
             Some((Backend::Python, _)) => &[Backend::Python],
             _ => &[Backend::Pyright, Backend::Python],
@@ -65,7 +75,7 @@ impl Session {
             let result = timeout(Duration::from_secs(8), async {
                 let mut client = match self.server.take() {
                     Some((_, client)) => client,
-                    None => backend.start().await?,
+                    None => backend.start(locale).await?,
                 };
                 let mut items = client.diagnostics(source).await.ok()?;
                 items.retain(|item| matches!(item.severity, 1 | 2));
@@ -95,8 +105,10 @@ impl PythonDiagnostics {
 // and releases its memory after a minute without requests.
 async fn worker(mut requests: mpsc::Receiver<Request>) {
     let mut session = Session::default();
-    while let Ok(Some((source, reply))) = timeout(Duration::from_secs(60), requests.recv()).await {
-        let _ = reply.send(session.check(&source).await);
+    while let Ok(Some((source, locale, reply))) =
+        timeout(Duration::from_secs(60), requests.recv()).await
+    {
+        let _ = reply.send(session.check(&source, locale).await);
     }
     drop(requests);
     if let Some((_, client)) = session.server {
@@ -107,9 +119,15 @@ async fn worker(mut requests: mpsc::Receiver<Request>) {
 #[tauri::command]
 pub(crate) async fn python_diagnostics(
     source: String,
+    locale: Option<String>,
     state: State<'_, PythonDiagnostics>,
 ) -> Result<Reply, String> {
-    state.0.check(source, worker).await
+    let language = match locale.as_deref() {
+        Some("zh-CN") => "zh-cn",
+        Some("zh-Hant") => "zh-tw",
+        _ => "en",
+    };
+    state.0.check(source, language, worker).await
 }
 
 #[cfg(test)]
@@ -123,7 +141,7 @@ mod tests {
                 let Some((command, options)) = backend.command() else {
                     return;
                 };
-                let mut client = Client::start(command, options, "python", URI)
+                let mut client = Client::start(command, options, "python", URI, "en")
                     .await
                     .unwrap();
                 let draft = "import os\nprint('😀', 未声明)";
@@ -167,6 +185,25 @@ mod tests {
     }
 
     #[test]
+    fn pyright_changes_language_for_the_same_draft() {
+        if find_pyright().is_none() {
+            return;
+        }
+        tauri::async_runtime::block_on(async {
+            let mut session = Session::default();
+            for (locale, expected) in [
+                ("zh-cn", "未定义"),
+                ("zh-tw", "未定義"),
+                ("en", "not defined"),
+            ] {
+                let errors = session.check("print(typo)", locale).await.unwrap();
+                assert_eq!(errors[0].code, "reportUndefinedVariable");
+                assert!(errors[0].message.contains(expected), "{errors:?}");
+            }
+        });
+    }
+
+    #[test]
     fn shared_worker_keeps_replies_separate_across_tabs() {
         if find_python().is_none() && find_pyright().is_none() {
             return;
@@ -175,8 +212,10 @@ mod tests {
             let (tx, rx) = mpsc::channel(2);
             let (a, first) = oneshot::channel();
             let (b, second) = oneshot::channel();
-            tx.send(("x = 1\nprint(x)".to_owned(), a)).await.unwrap();
-            tx.send(("print(x)".to_owned(), b)).await.unwrap();
+            tx.send(("x = 1\nprint(x)".to_owned(), "en", a))
+                .await
+                .unwrap();
+            tx.send(("print(x)".to_owned(), "en", b)).await.unwrap();
             drop(tx);
             worker(rx).await;
             assert!(first.await.unwrap().unwrap().is_empty());

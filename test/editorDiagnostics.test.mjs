@@ -27,9 +27,9 @@ function item(line, start, end, code = "F821", message = "Undefined name `typo`"
 
 function bridge(t, check, expected = "python_diagnostics") {
   globalThis.isTauri = true;
-  globalThis.window = { __TAURI_INTERNALS__: { invoke: (command, { source }) => {
+  globalThis.window = { __TAURI_INTERNALS__: { invoke: (command, { source, locale }) => {
     assert.equal(command, expected);
-    return check(source);
+    return check(source, locale);
   } } };
   t.after(() => {
     delete globalThis.window;
@@ -226,6 +226,52 @@ test("Full-width punctuation and spaces keep their own source range with C++ pre
   assert.equal(comma.message, "请将「，」换成半角符号「,」。");
   assert.equal(cppDiagnostics(doc, items, prefix, "zh-Hant")[1].message, "請將「，」換成半形符號「,」。");
   assert.deepEqual(cppDiagnostics(doc, items, prefix).map(d => d.message), items.map(d => d.message));
+});
+
+test("Inferred Python lists accept mixed values without hiding other Pyright errors", async (t) => {
+  const lines = [
+    "a = [1, 2, 3]", "", 'a.append("hello")', 'a.insert("bad", "hello")',
+    'a.append(f("bad"))', 'f("bad")', "b: list[int] = [1]", 'b.append("hello")',
+    "c: list[int]", "c = [1]", 'c.append("hello")', "d = a", 'd.append("hello")',
+    "a.aa()", "a.append()",
+  ];
+  const view = editor(lines.join("\n"));
+  function error(line, value, code = "reportArgumentType") {
+    const start = lines[line].indexOf(value);
+    return { ...item(line, start, start + value.length, code, "类型错误"), source: "Pyright" };
+  }
+  bridge(t, () => [
+    error(2, '"hello"'), error(3, '"bad"'), error(3, '"hello"'), error(4, '"bad"'), error(5, '"bad"'),
+    error(7, '"hello"'), error(10, '"hello"'), error(12, '"hello"'),
+    error(13, "aa", "reportAttributeAccessIssue"), error(14, "append", "reportCallIssue"),
+  ]);
+  const results = await pythonLintSource()(view);
+  assert.deepEqual(results.map(d => view.state.doc.lineAt(d.from).number - 1), [3, 4, 5, 7, 10, 13, 14]);
+  assert.equal(view.state.sliceDoc(results[0].from, results[0].to), '"bad"');
+});
+
+test("Pyright switches language on an unchanged document and preserves multiline details", async (t) => {
+  const view = editor("solve()");
+  const lint = pythonLintSource();
+  const calls = [];
+  const messages = {
+    en: 'Argument missing for parameter "n"',
+    "zh-CN": '参数 "n" 缺少参数',
+    "zh-Hant": '參數 "n" 遺漏引數',
+  };
+  bridge(t, (_, locale) => {
+    calls.push(locale);
+    return [{ ...item(0, 0, 5, "reportCallIssue", messages[locale] + "\n  solve(n: int)"), source: "Pyright" }];
+  });
+  for (const [locale, expected] of [
+    [undefined, messages.en], ["zh-CN", '调用时未传入必需的参数 "n"。'],
+    ["zh-Hant", '呼叫時未傳入必要的引數 "n"。'], [undefined, messages.en],
+  ]) {
+    view.state = view.state.update({ effects: setDiagnosticOptions.of({ locale }) }).state;
+    assert.equal((await lint(view))[0].message, expected + "\n  solve(n: int)");
+    await lint(view);
+  }
+  assert.deepEqual(calls, ["en", "zh-CN", "zh-Hant", "en"]);
 });
 
 test("Pyright reports a missing attribute once and keeps core-mode names implicit", async (t) => {

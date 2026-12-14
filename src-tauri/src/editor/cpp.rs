@@ -17,7 +17,7 @@ pub(crate) async fn cpp_diagnostics(
     source: String,
     state: tauri::State<'_, CppDiagnostics>,
 ) -> Result<Reply, String> {
-    state.0.check(source, worker).await
+    state.0.check(source, "en", worker).await
 }
 
 // Keep the scratch buffer outside the user's project. Only the toolchain selected
@@ -63,7 +63,7 @@ impl Clangd {
             std::fs::write(root.join("compile_commands.json"), db.to_string()).ok()?;
         }
         let options = json!({"fallbackFlags":["-std=gnu++17"]});
-        let client = Client::start(command, options, "cpp", uri.as_str())
+        let client = Client::start(command, options, "cpp", uri.as_str(), "en")
             .await
             .ok()?;
         Some(Self {
@@ -175,7 +175,8 @@ async fn worker(mut requests: mpsc::Receiver<Request>) {
         .ok()
         .flatten();
     let mut compiler = None;
-    while let Ok(Some((source, reply))) = timeout(Duration::from_secs(60), requests.recv()).await {
+    while let Ok(Some((source, _, reply))) = timeout(Duration::from_secs(60), requests.recv()).await
+    {
         if let Some(service) = server.as_mut() {
             if let Ok(Ok(mut items)) =
                 timeout(Duration::from_secs(8), service.client.diagnostics(&source)).await
@@ -249,11 +250,16 @@ mod tests {
                 "#else\n#include <vector>\n#endif\nusing namespace std;\n",
                 "int solve(){vector<int> a; return a.size();}"
             );
-            let items = state.0.check(source.into(), worker).await.unwrap().unwrap();
+            let items = state
+                .0
+                .check(source.into(), "en", worker)
+                .await
+                .unwrap()
+                .unwrap();
             assert!(items.is_empty(), "{items:?}");
             let items = state
                 .0
-                .check(source.replace("a.size()", "typo"), worker)
+                .check(source.replace("a.size()", "typo"), "en", worker)
                 .await
                 .unwrap()
                 .unwrap();

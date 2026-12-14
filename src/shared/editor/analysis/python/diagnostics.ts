@@ -5,17 +5,19 @@ import type { Locale } from "../../../../i18n";
 import { replaceDiagnosticMessage } from "../../diagnosticReplacements";
 import { visibleRange, type LspDiagnostic } from "../../lsp";
 
-export async function checkPython(doc: Text): Promise<LspDiagnostic[] | null> {
+export async function checkPython(doc: Text, locale?: Locale): Promise<LspDiagnostic[] | null> {
   if (!isTauri() || doc.length > 256 * 1024) return null;
   const source = doc.toString();
   if (!source.trim()) return [];
-  return invoke<LspDiagnostic[] | null>("python_diagnostics", { source }).catch(() => null);
+  return invoke<LspDiagnostic[] | null>("python_diagnostics", { source, locale: locale ?? "en" }).catch(() => null);
 }
 
-export function pythonDiagnostics(doc: Text, items: LspDiagnostic[], builtins?: ReadonlySet<string>, locale?: Locale): Diagnostic[] {
+export function pythonDiagnostics(doc: Text, items: LspDiagnostic[], builtins?: ReadonlySet<string>, locale?: Locale,
+  listValues?: ReadonlyMap<number, number>): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   for (const item of items) {
     const { from, to } = visibleRange(doc, item.range);
+    if (item.code === "reportArgumentType" && listValues?.get(from) === to) continue;
     const name = doc.sliceString(from, to);
     if ((item.code === "F821" || item.code === "reportUndefinedVariable") && builtins?.has(name)) continue;
     diagnostics.push({

@@ -77,6 +77,7 @@ impl Client {
         options: Value,
         language: &'static str,
         uri: &str,
+        locale: &str,
     ) -> io::Result<Self> {
         let mut child = tokio::process::Command::from(command)
             .stdin(Stdio::piped())
@@ -100,6 +101,7 @@ impl Client {
                 json!({
                     "processId": std::process::id(),
                     "rootUri": null,
+                    "locale": locale,
                     "capabilities": {
                         "general": { "positionEncodings": ["utf-16"] },
                         "textDocument": { "diagnostic": {}, "publishDiagnostics": {"versionSupport": true} }
@@ -252,7 +254,7 @@ impl Client {
 }
 
 pub(super) type Reply = Option<Vec<Diagnostic>>;
-pub(super) type Request = (String, oneshot::Sender<Reply>);
+pub(super) type Request = (String, &'static str, oneshot::Sender<Reply>);
 
 #[derive(Default)]
 pub(super) struct DiagnosticsWorker(Mutex<Option<mpsc::Sender<Request>>>);
@@ -265,6 +267,7 @@ impl DiagnosticsWorker {
     pub async fn check<F>(
         &self,
         source: String,
+        locale: &'static str,
         worker: fn(mpsc::Receiver<Request>) -> F,
     ) -> Result<Reply, String>
     where
@@ -278,7 +281,7 @@ impl DiagnosticsWorker {
         }
         let (reply, response) = oneshot::channel();
         let mut worker_tx = self.0.lock().await;
-        let request = (source, reply);
+        let request = (source, locale, reply);
         let pending = match worker_tx.as_ref() {
             Some(tx) => tx.send(request).await.err().map(|err| err.0),
             None => Some(request),

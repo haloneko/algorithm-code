@@ -14,14 +14,21 @@ for (const name of ["list", "tuple", "dict", "set", "str"] as const) {
   methods.set(name, new Set(pythonCompletionCatalog.methods[name]));
 }
 
-export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fallbackLocale): Diagnostic[] {
+export function analyzePythonMethods(state: EditorState, locale: Locale = fallbackLocale) {
   const results: Diagnostic[] = [];
-  if (state.doc.length > 256 * 1024) return results;
+  const listValues = new Map<number, number>();
+  const analysis = { diagnostics: results, listValues };
+  if (state.doc.length > 256 * 1024) return analysis;
   const tree = ensureSyntaxTree(state, state.doc.length, 8);
-  if (!tree) return results;
+  if (!tree) return analysis;
 
   function checkBlock(block: SyntaxNode) {
     const bindings = new Map<string, PythonType>();
+    const annotated = new Set<string>();
+    const inferredLists = new Set<string>();
+    for (const param of block.parent?.getChild("ParamList")?.getChildren("VariableName") ?? []) {
+      if (param.nextSibling?.name === "TypeDef") annotated.add(textOf(state, param));
+    }
     function typeOf(value: SyntaxNode): PythonType | undefined {
       if (value.name === "VariableName") return bindings.get(textOf(state, value));
       if (value.name === "MemberExpression" && value.firstChild && value.lastChild?.name === "]") {
@@ -61,6 +68,16 @@ export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fal
         const available = type && methods.get(type);
         if (!available) return;
         const name = textOf(state, property);
+        // An unannotated list may grow heterogeneous. Only relax the value
+        // argument itself, never an insert index or an expression inside it.
+        if (type === "list" && (name === "append" || name === "insert") &&
+            member.firstChild.name === "VariableName" && inferredLists.has(textOf(state, member.firstChild))) {
+          const args = call.getChild("ArgList")?.getChildren("Expression");
+          if (args?.length === (name === "append" ? 1 : 2)) {
+            const value = args[args.length - 1];
+            listValues.set(value.from, value.to);
+          }
+        }
         if (name.startsWith("_") || available.has(name)) return;
         results.push({
           from: property.from, to: property.to, severity: "error", source: "Python · AttributeError",
@@ -86,6 +103,12 @@ export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fal
       }
       const op = statement.getChild("AssignOp");
       const value = op?.nextSibling;
+      if (target?.name === "VariableName" && target.nextSibling?.name === "TypeDef") {
+        const name = textOf(state, target);
+        annotated.add(name);
+        inferredLists.delete(name);
+        if (!op) continue;
+      }
       if (target?.name === "MemberExpression" && target.nextSibling?.name === "AssignOp" && !value?.nextSibling) continue;
       if (target?.name !== "VariableName" || !value || value.nextSibling || statement.getChild(",")) {
         bindings.clear();
@@ -93,6 +116,12 @@ export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fal
       }
       const type = updated ?? typeOf(value);
       const name = textOf(state, target);
+      if (!annotated.has(name) && (value.name === "ArrayExpression" || value.name === "ArrayComprehensionExpression" ||
+          (value.name === "VariableName" && inferredLists.has(textOf(state, value))))) {
+        inferredLists.add(name);
+      } else {
+        inferredLists.delete(name);
+      }
       if (type?.typeName) bindings.set(name, type);
       else bindings.delete(name);
     }
@@ -102,5 +131,5 @@ export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fal
     if (results.length >= 64) return false;
     if (node.type.isTop || node.name === "Body") checkBlock(node.node);
   } });
-  return results;
+  return analysis;
 }

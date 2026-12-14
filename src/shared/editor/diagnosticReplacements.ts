@@ -19,7 +19,7 @@ const python: Rule[] = [
   [/^expected `in`, found name$/i, "pyIn"],
   [/^expected an indented block after (?:function|class) definition$/i, "pyDefinition"],
   [/^expected `([^`]+)`, found end of file$/i, "pyEndToken"],
-  [/^expected [`'"]:['`"](?:, found newline)?$/i, "pyColon"],
+  [/^(?:expected|应为|預期為) [`'"]:['`"](?:, found newline)?$/i, "pyColon"],
   [/^expected an indented block after [`'](.+?)[`'](?: statement| clause| definition)?(?: on line \d+)?$/i, "pyIndentAfter"],
   [/^expected an indented block$/i, "pyIndent"],
   [/^unexpected indent(?:ation)?$/i, "pyIndentExtra"],
@@ -187,6 +187,12 @@ function render(language: Locale, key: Key, ...args: string[]) {
 // also emits F821 and F823 and uses the same source range for the identifier.
 function pythonRule(language: Locale, code: string, message: string, name: string) {
   switch (code) {
+    case "reportCallIssue": {
+      const missing = message.match(/^(?:参数|參數) (".+") (?:缺少参数|遺漏引數|的引數遺失)$/)
+        ?? message.match(/^Arguments? missing for parameters? (".+")$/);
+      if (missing) return render(language, "pyMissingArguments", missing[1]);
+      break;
+    }
     case "F621": return render(language, "pyStarCount");
     case "F622": return render(language, "pyStars");
     case "F631": return render(language, "pyAssert");
