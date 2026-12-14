@@ -1,7 +1,7 @@
 import { StateEffect, StateField, type EditorState } from "@codemirror/state";
-import { EditorView, keymap, showTooltip, type Tooltip } from "@codemirror/view";
+import { EditorView, keymap, showTooltip, ViewPlugin, type ViewUpdate, type Tooltip } from "@codemirror/view";
 
-interface CallSignature {
+export interface CallSignature {
   anchor: number;
   name: string;
   params: { text: string }[];
@@ -13,15 +13,28 @@ const show = StateEffect.define<null>();
 const dismiss = StateEffect.define<null>();
 type SignatureTooltip = Tooltip & { call: CallSignature };
 
-export function signatureHelp(callAt: (state: EditorState, pos: number) => CallSignature | undefined) {
+interface NativeSignatures {
+  enabled(state: EditorState): boolean;
+  anchor(state: EditorState, pos: number): number | undefined;
+  request(state: EditorState, pos: number): Promise<CallSignature | null | undefined>;
+}
+
+export function signatureHelp(callAt: (state: EditorState, pos: number) => CallSignature | undefined, native?: NativeSignatures) {
+  const resolved = StateEffect.define<CallSignature | null>();
   const signature = StateField.define<SignatureTooltip | null>({
     create: () => null,
     update(previous, transaction) {
       if (transaction.effects.some((effect) => effect.is(dismiss))) return null;
-      if (!transaction.docChanged && !transaction.selection && !transaction.effects.some((effect) => effect.is(show))) return previous;
+      const reply = transaction.effects.find(effect => effect.is(resolved));
+      if (!reply && !transaction.docChanged && !transaction.selection && !transaction.effects.some((effect) => effect.is(show))) return previous;
       const { state } = transaction;
       if (!state.selection.main.empty || state.selection.ranges.length > 1) return null;
-      const call = callAt(state, state.selection.main.head);
+      const pos = state.selection.main.head;
+      if (!reply && native?.enabled(state)) {
+        const anchor = native.anchor(state, pos);
+        return previous && anchor === previous.pos ? previous : null;
+      }
+      const call = reply ? reply.value : callAt(state, pos);
       if (!call) return null;
       const last = previous?.call;
       if (last && call.anchor === last.anchor && call.name === last.name && call.result === last.result &&
@@ -52,14 +65,42 @@ export function signatureHelp(callAt: (state: EditorState, pos: number) => CallS
     provide: (field) => showTooltip.from(field),
   });
 
+  const queries = native && ViewPlugin.fromClass(class {
+    generation = 0;
+    timer?: ReturnType<typeof setTimeout>;
+    destroy() {
+      clearTimeout(this.timer);
+      this.generation++;
+    }
+    update({ view, state, transactions, docChanged, selectionSet }: ViewUpdate) {
+      const effects = transactions.flatMap(t => t.effects);
+      if (effects.some(e => e.is(dismiss))) { this.destroy(); return; }
+      const explicit = effects.some(e => e.is(show));
+      if (!docChanged && !selectionSet && !explicit) return;
+      this.destroy();
+      const pos = state.selection.main.head;
+      if (!native.enabled(state) || !state.selection.main.empty || state.selection.ranges.length > 1 ||
+          native.anchor(state, pos) === undefined) return;
+      const id = this.generation;
+      this.timer = setTimeout(async () => {
+        const call = await native.request(state, pos);
+        if (this.generation !== id || view.state.doc !== state.doc) return;
+        const result = call === undefined ? callAt(state, pos) : call;
+        view.dispatch({ effects: resolved.of(result ?? null) });
+      }, explicit ? 0 : 65);
+    }
+  });
+
   return [
     signature,
+    queries ?? [],
     EditorView.focusChangeEffect.of((_, focused) => focused ? null : dismiss.of(null)),
     keymap.of([{ key: "Ctrl-Shift-Space", run(view) {
       view.dispatch({ effects: show.of(null) });
-      return !!view.state.field(signature);
+      return !!view.state.field(signature) || !!native?.enabled(view.state);
     } }, { key: "Escape", run(view) {
-      if (!view.state.field(signature)) return false;
+      if (!view.state.field(signature) && !(native?.enabled(view.state) &&
+          native.anchor(view.state, view.state.selection.main.head) !== undefined)) return false;
       view.dispatch({ effects: dismiss.of(null) });
       return true;
     } }]),

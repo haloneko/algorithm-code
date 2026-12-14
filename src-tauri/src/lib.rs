@@ -51,10 +51,7 @@ pub fn run() {
             }
             storage::setup(app)?;
             if let Ok(root) = app.path().app_local_data_dir() {
-                let _ = editor::toolchain::LOCAL_RUFF.set(
-                    root.join("tools")
-                        .join(format!("ruff{}", std::env::consts::EXE_SUFFIX)),
-                );
+                let _ = editor::toolchain::LOCAL_PYRIGHT.set(root.join("tools").join("pyright"));
             }
             let log_limit = settings::startup_log_limit(app);
             if let Err(error) = logging::setup(
@@ -98,6 +95,7 @@ pub fn run() {
             settings::update_settings,
             editor::python::python_diagnostics,
             editor::cpp::cpp_diagnostics,
+            editor::cpp::cpp_assist,
             editor::templates::load_code_templates,
             editor::templates::template_directory,
             editor::templates::open_code_template,
@@ -118,7 +116,8 @@ pub fn run() {
             editor_debug::debug_variables,
             editor_debug::debug_stop,
             run_debug_diagnostics::check_run_debug_environment,
-            run_debug_diagnostics::install_ruff,
+            run_debug_diagnostics::open_cpp_download,
+            run_debug_diagnostics::install_pyright,
             windowing::open_window,
             windowing::configure_main_window
         ])

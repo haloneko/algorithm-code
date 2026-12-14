@@ -1,15 +1,12 @@
 import { useContext, useId } from "react";
 import { t, type MessageKey } from "../../i18n";
 import { debugTimeoutMessages } from "../../shared/debugDiagnostics";
-import { Icon, type IconName } from "../../shared/Icon";
+import { Icon } from "../../shared/Icon";
 import { canLoadDebugVariables, isDebugActive, ProblemDebugContext,
-  type DebugAction, type ProblemDebugLaunch } from "./localDebug";
-import { actionLabels } from "./debugLabels";
+  type ProblemDebugLaunch } from "./localDebug";
 import { ProblemDebugVariables } from "./ProblemDebugVariables";
 import { useDebugFeedback } from "./useDebugFeedback";
 import "./problem-debug.css";
-
-const pauseActions = Object.keys(actionLabels) as DebugAction[];
 
 const errorLabels: Partial<Record<string, MessageKey>> = {
   tool_unavailable: "problemDebugToolUnavailable",
@@ -20,13 +17,6 @@ const errorLabels: Partial<Record<string, MessageKey>> = {
   invalid_request: "problemDebugInvalidRequest",
   output_limit: "problemRunOutputLimit",
 };
-
-const actionIcons = {
-  continue: "run",
-  stepOver: "stepOver",
-  stepInto: "stepInto",
-  stepOut: "stepOut",
-} as const satisfies Record<DebugAction, IconName>;
 
 function DebugLaunch({ launch }: { launch?: ProblemDebugLaunch }) {
   const description = useId();
@@ -55,7 +45,7 @@ export function ProblemDebugPanel() {
     </section>
   );
 
-  const { status, frames, selectedFrame, inspecting, readingVariables, stopping,
+  const { status, frames, selectedFrame, inspecting, readingVariables,
     error, errorDetail, errorPhase } = state;
   const active = isDebugActive(state);
   const canInspect = canLoadDebugVariables(state) && !readingVariables;
@@ -68,22 +58,7 @@ export function ProblemDebugPanel() {
       data-refreshing={transient || undefined}>
       <header className="problem-debug__header">
         <h2 id={titleId}>{t("problemDebugSidebar")}</h2>
-        {active ? (
-          <div className="problem-debug__actions" role="group" aria-label={t("problemDebugControls")}>
-            {pauseActions.map((action) => (
-              <button key={action} type="button" className="problem-debug__action"
-                aria-label={t(actionLabels[action])} title={t(actionLabels[action])}
-                aria-disabled={!canInspect || undefined} onClick={() => { if (canInspect) state.action(action); }}>
-                <Icon name={actionIcons[action]} size={14} />
-              </button>
-            ))}
-            <button type="button" className="problem-debug__action problem-debug__action--stop"
-              aria-label={t("problemDebugStop")} title={t("problemDebugStop")}
-              aria-disabled={stopping || undefined} onClick={() => { if (!stopping) state.action("stop"); }}>
-              <Icon name="stop" size={14} />
-            </button>
-          </div>
-        ) : (
+        {!active && (
           <button type="button" className="problem-debug__action" aria-label={t("problemDebugDismiss")} title={t("problemDebugDismiss")}
             onClick={() => state.action("stop")}><Icon name="close" size={14} /></button>
         )}

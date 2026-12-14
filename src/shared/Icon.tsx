@@ -7,6 +7,8 @@ import close from "./icons/close.svg?no-inline";
 import collapseAll from "./icons/collapse-all.svg?no-inline";
 import copy from "./icons/copy.svg?no-inline";
 import debug from "./icons/debug.svg?no-inline";
+import debugContinue from "./icons/debug-continue.svg?no-inline";
+import debugRestart from "./icons/debug-restart.svg?no-inline";
 import editor from "./icons/editor.svg?no-inline";
 import fileCpp from "./icons/file-cpp.svg?no-inline";
 import fileGeneric from "./icons/file-generic.svg?no-inline";
@@ -45,6 +47,8 @@ const sources = {
   collapseAll,
   copy,
   debug,
+  debugContinue,
+  debugRestart,
   editor,
   fileCpp,
   fileGeneric,

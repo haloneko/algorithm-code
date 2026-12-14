@@ -31,6 +31,13 @@ async function complete(source, label) {
 
 const dfs = "int dfs(int u, int parent = -1) { return u; }\n";
 
+test("Indexed receivers supply method signatures", () => {
+  assert.ok(call("using namespace std; void f(){ vector<pair<int,string>> c; c[0].second.substr(|); }")?.active);
+  assert.equal(call("struct Node { std::vector<int> edges; }; void f(){ std::vector<Node> nodes(5); nodes[0].edges.push_back(|); }")?.active.text, "value");
+  assert.equal(call("void f(){ std::vector<std::vector<int>> a; a[0].push_back(|); }")?.active.text, "value");
+  assert.ok(call("a=[[],{}]\na[0].append(|)", "python")?.active);
+});
+
 test("C++ completion shows user function parameters, defaults and return type", async () => {
   const options = await complete(dfs + "int main(){ df| }", "dfs");
   assert.equal(options.length, 1);

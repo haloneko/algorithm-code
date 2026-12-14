@@ -19,7 +19,7 @@ const python: Rule[] = [
   [/^expected `in`, found name$/i, "pyIn"],
   [/^expected an indented block after (?:function|class) definition$/i, "pyDefinition"],
   [/^expected `([^`]+)`, found end of file$/i, "pyEndToken"],
-  [/^expected [`']:['`](?:, found newline)?$/i, "pyColon"],
+  [/^(?:expected|应为|預期為) [`'"]:['`"](?:, found newline)?$/i, "pyColon"],
   [/^expected an indented block after [`'](.+?)[`'](?: statement| clause| definition)?(?: on line \d+)?$/i, "pyIndentAfter"],
   [/^expected an indented block$/i, "pyIndent"],
   [/^unexpected indent(?:ation)?$/i, "pyIndentExtra"],
@@ -183,10 +183,16 @@ function render(language: Locale, key: Key, ...args: string[]) {
   return t(key, values, language);
 }
 
-// Ruff codes are stable across changes to the wording. Python's built-in checker
+// Diagnostic codes are stable across changes to the wording. Python's built-in checker
 // also emits F821 and F823 and uses the same source range for the identifier.
-function ruff(language: Locale, code: string, message: string, name: string) {
+function pythonRule(language: Locale, code: string, message: string, name: string) {
   switch (code) {
+    case "reportCallIssue": {
+      const missing = message.match(/^(?:参数|參數) (".+") (?:缺少参数|遺漏引數|的引數遺失)$/)
+        ?? message.match(/^Arguments? missing for parameters? (".+")$/);
+      if (missing) return render(language, "pyMissingArguments", missing[1]);
+      break;
+    }
     case "F621": return render(language, "pyStarCount");
     case "F622": return render(language, "pyStars");
     case "F631": return render(language, "pyAssert");
@@ -201,7 +207,9 @@ function ruff(language: Locale, code: string, message: string, name: string) {
       : render(language, "pyFunction", message.includes("yield from") ? "yield from" : "yield");
     case "F706": return render(language, "pyFunction", "return");
     case "F707": return render(language, "pyExcept");
+    case "reportUndefinedVariable":
     case "F821": return render(language, "pyUndefined", name);
+    case "reportUnboundVariable":
     case "F823": return render(language, "pyLocal", name);
   }
 }
@@ -241,10 +249,14 @@ export function replaceDiagnosticMessage(
   language: "python" | "cpp", { code, message }: LspDiagnostic, locale: Locale, sourceText = "",
 ) {
   const rules = language === "python" ? python : cpp;
+  if (language === "python" && code === "reportAttributeAccessIssue") {
+    const unknown = /^Cannot access attribute "([^"]+)" for class "([^"]+)"\r?\n\s*Attribute "[^"]+" is unknown$/.exec(message);
+    if (unknown) return render(locale, "pyMissingAttribute", unknown[2], unknown[1]);
+  }
   // Keep compiler flags, line endings and secondary notes intact.
   return message.replace(/[^\r\n]+/g, (line, offset) => {
     if (language === "python" && offset === 0) {
-      const translated = ruff(locale, code, line, sourceText);
+      const translated = pythonRule(locale, code, line, sourceText);
       if (translated) return translated;
     }
     const location = language === "cpp" && line.match(/^(.+?:\d+:\d+: )(note|warning|error): /);

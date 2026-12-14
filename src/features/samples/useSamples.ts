@@ -98,9 +98,9 @@ export function useSamples() {
   const session = debug?.state;
   useEffect(() => {
     const pending = pendingDebug.current;
-    if (!pending || (session?.sessionId === pending.sessionId && isDebugActive(session))) return;
+    if (!pending || (session?.launchId === pending.sessionId && isDebugActive(session))) return;
     pendingDebug.current = undefined;
-    if (session?.sessionId !== pending.sessionId) {
+    if (session?.launchId !== pending.sessionId) {
       pending.finish({ status: "stopped" });
     } else if (session.status === "failed") {
       pending.finish({ status: "failed", stderr: session.errorDetail ?? session.error });

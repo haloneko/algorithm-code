@@ -2,7 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { DebugTimeoutPhase } from "../../../shared/debugDiagnostics";
 
 export interface RunDebugTool {
-  id: "cpp" | "python" | "gdb" | "ruff" | "clangd";
+  id: "cpp" | "python" | "gdb" | "pyright" | "clangd";
   status: "ready" | "missing" | "failed";
   path?: string;
   version?: string;
@@ -24,8 +24,12 @@ export interface RunDebugReport {
 
 export type RunDebugProgress = RunDebugCheck;
 
-export function installRuff() {
-  return invoke<RunDebugTool>("install_ruff");
+export function openCppDownload() {
+  return invoke<void>("open_cpp_download");
+}
+
+export function installPyright() {
+  return invoke<RunDebugTool>("install_pyright");
 }
 
 export function checkRunDebugEnvironment(runSelfTests: boolean, onProgress?: (progress: RunDebugProgress) => void) {

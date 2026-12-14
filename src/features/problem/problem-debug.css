@@ -56,12 +56,6 @@
   overflow-wrap: anywhere;
 }
 
-.problem-debug__actions {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 2px;
-}
-
 .problem-debug button.problem-debug__action {
   display: inline-grid;
   place-items: center;
@@ -75,17 +69,6 @@
 .problem-debug button.problem-debug__action:not([aria-disabled="true"]):hover,
 .problem-debug[data-refreshing] button.problem-debug__action:hover {
   color: var(--text-color);
-}
-
-.problem-debug button.problem-debug__action--stop:not([aria-disabled="true"]) {
-  color: var(--error-color);
-}
-
-.problem-debug:not([data-refreshing]) button.problem-debug__action[aria-disabled="true"] {
-  background: transparent;
-  color: var(--muted-color);
-  cursor: default;
-  opacity: 0.45;
 }
 
 .problem-debug__status {

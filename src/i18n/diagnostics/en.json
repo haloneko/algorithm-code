@@ -1,4 +1,6 @@
 {
+  "pyMissingArguments": "Missing required arguments for {{arg1}}.",
+  "pyMissingAttribute": "Type “{{arg1}}” has no attribute “{{arg2}}”.",
   "pyMissingMethod": "'{{arg1}}' object has no attribute '{{arg2}}'",
   "cppAddress": "Cannot take the address of an rvalue of type “{{arg1}}”.",
   "cppAlways": "Comparing {{arg1}} with an expression of type “{{arg2}}” always yields {{arg3}}.",
