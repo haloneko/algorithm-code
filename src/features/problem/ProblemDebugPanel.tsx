@@ -5,6 +5,7 @@ import { Icon } from "../../shared/Icon";
 import { canLoadDebugVariables, isDebugActive, ProblemDebugContext,
   type ProblemDebugLaunch } from "./localDebug";
 import { ProblemDebugVariables } from "./ProblemDebugVariables";
+import { DebugWatch } from "./DebugWatch";
 import { useDebugFeedback } from "./useDebugFeedback";
 import "./problem-debug.css";
 
@@ -80,6 +81,7 @@ export function ProblemDebugPanel() {
       {/* Keep the last snapshot visible while the debugger fetches new values. */}
       {active && (
         <>
+          <DebugWatch key={state.watchPath || state.problemId} state={state} holdPause={holdPause} />
           <section className="problem-debug__section" aria-busy={snapshotPending || inspecting || undefined}>
             <ProblemDebugVariables state={state} />
           </section>

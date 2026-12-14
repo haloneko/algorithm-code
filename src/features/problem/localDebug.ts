@@ -53,6 +53,7 @@ interface DebugSession {
   launchId: number;
   sessionId: number;
   problemId: string;
+  watchPath?: string;
   language: CodeLanguage;
   status: "starting" | "running" | "paused" | "finished" | "failed";
   revealKey: number;
@@ -78,7 +79,7 @@ interface DebugSession {
   stopping?: boolean;
 }
 
-type VariableRequestKey = number | `frame:${number}`;
+type VariableRequestKey = number | `frame:${number}` | `watch:${string}`;
 
 interface VariableRequests {
   sessionId: number;
@@ -100,9 +101,10 @@ export interface LocalDebug extends DebugSession {
   reveal(): void;
   loadVariableChildren(reference: number): Promise<readonly DebugVariable[]>;
   loadFrameVariables(frameId: number): Promise<readonly DebugVariable[]>;
+  watchExpressions(frameId: number, expressions: readonly string[]): Promise<readonly DebugVariable[]>;
 }
 
-type DebugSource = { language: CodeLanguage; source: string; breakpoints: readonly number[]; readBreakpoints(): readonly number[] };
+type DebugSource = { language: CodeLanguage; source: string; watchPath?: string; breakpoints: readonly number[]; readBreakpoints(): readonly number[] };
 
 export interface DebugSample {
   stdin: string;
@@ -247,7 +249,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     const breakpoints = sample?.entryLine && !userBreakpoints.length ? [sample.entryLine] : userBreakpoints;
     launch.current = { draft, sample };
     replace({
-      sessionId, launchId: previous?.launchId ?? sessionId, problemId, language, status: "starting",
+      sessionId, launchId: previous?.launchId ?? sessionId, problemId, language, watchPath: draft.watchPath, status: "starting",
       revealKey: previous?.revealKey ?? 0, variableRevision: previous?.variableRevision ?? 0,
       resultMarker: sample?.marker, sourceLines: lines?.length,
     });
@@ -365,7 +367,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     }
   }
 
-  const loadVariables = useCallback((target: { reference: number } | { frameId: number }) => {
+  const loadVariables = useCallback((target: { reference: number } | { frameId: number; expressions?: readonly string[] }) => {
     const current = active.current;
     if (!current || !canLoadDebugVariables(current)) {
       return Promise.reject(new Error("Variable data is unavailable at this stop."));
@@ -378,7 +380,8 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     }
     // The variable tree and graph inspect the same immutable snapshot.
     const { pending, resolved } = queue;
-    const key: VariableRequestKey = "frameId" in target ? `frame:${target.frameId}` : target.reference;
+    const key: VariableRequestKey = "reference" in target ? target.reference :
+      target.expressions ? `watch:${JSON.stringify(target)}` : `frame:${target.frameId}`;
     const cached = resolved.get(key);
     if (cached) return Promise.resolve(cached);
     const existing = pending.get(key);
@@ -393,10 +396,14 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
           latest.status !== "paused" || latest.stopping) {
         throw new Error("Variable data is unavailable at this stop.");
       }
-      const request = "frameId" in target
-        ? invoke<DebugFrameVariables>("debug_inspect", { request: { sessionId, ...target, background: true } })
-          .then((scope) => scope.variables)
-        : invoke<DebugVariable[]>("debug_variables", { request: { sessionId, ...target } });
+      const request = "reference" in target
+        ? invoke<DebugVariable[]>("debug_variables", { request: { sessionId, ...target } })
+        : target.expressions
+          ? invoke<(string | null)[]>("debug_watch", { request: { sessionId, ...target } })
+            .then(values => values.flatMap((value, index) => value === null ? [] :
+              [{ name: target.expressions![index], value, type: "" }]))
+          : invoke<DebugFrameVariables>("debug_inspect", { request: { sessionId, ...target, background: true } })
+            .then((scope) => scope.variables);
       return request.catch((error) => {
         const failure = debugError(error);
         if (failure.error !== "invalid_request" && failure.error !== "debug_busy") fail(sessionId, error);
@@ -431,6 +438,8 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
 
   const loadVariableChildren = useCallback((reference: number) => loadVariables({ reference }), [loadVariables]);
   const loadFrameVariables = useCallback((frameId: number) => loadVariables({ frameId }), [loadVariables]);
+  const watchExpressions = useCallback((frameId: number, expressions: readonly string[]) =>
+    loadVariables({ frameId, expressions }), [loadVariables]);
 
-  return { state: session && { ...session, action, sendInput, selectFrame, reveal, loadVariableChildren, loadFrameVariables }, start, release };
+  return { state: session && { ...session, action, sendInput, selectFrame, reveal, loadVariableChildren, loadFrameVariables, watchExpressions }, start, release };
 }

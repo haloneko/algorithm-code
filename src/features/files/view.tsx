@@ -181,7 +181,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     const current = filesRef.current;
     const source = editor.current?.state.doc.toString() ?? current.text;
     if (!workspace || !current.language || !source.trim()) return;
-    return workspace.start(debugId, { language: current.language, source,
+    return workspace.start(debugId, { language: current.language, source, watchPath: current.path ?? undefined,
       breakpoints: breakpoints.current, readBreakpoints: () => breakpoints.current }, sample);
   }, [debugId]);
   const registerLaunch = debuggerWorkspace?.registerLaunch;

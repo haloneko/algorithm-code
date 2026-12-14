@@ -142,6 +142,14 @@ pub(crate) struct DebugInspectRequest {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct DebugWatchRequest {
+    session_id: u64,
+    frame_id: u32,
+    expressions: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct DebugVariablesRequest {
     session_id: u64,
     reference: u32,
@@ -534,6 +542,26 @@ pub(crate) async fn debug_inspect(
 }
 
 #[tauri::command]
+pub(crate) async fn debug_watch(
+    state: tauri::State<'_, EditorDebugState>,
+    request: DebugWatchRequest,
+) -> Result<Vec<Option<String>>> {
+    if request.expressions.len() > 32
+        || request.expressions.iter().any(|expr| {
+            expr.trim().is_empty()
+                || expr.chars().count() > 256
+                || expr.chars().any(char::is_control)
+        })
+    {
+        return Err(DebugError::invalid("Invalid watch expressions."));
+    }
+    load_variables(&state, request.session_id, move |session, active| {
+        session.watch(request.frame_id, &request.expressions, active)
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn debug_variables(
     state: tauri::State<'_, EditorDebugState>,
     request: DebugVariablesRequest,
@@ -705,6 +733,24 @@ impl DebugSession {
         };
         active.check_cancelled()?;
         Ok(self.snapshot(request.session_id, location))
+    }
+
+    fn watch(
+        &mut self,
+        frame: u32,
+        expressions: &[String],
+        active: &ActiveDebug,
+    ) -> Result<Vec<Option<String>>> {
+        active.check_cancelled()?;
+        if !self.frames.iter().any(|candidate| candidate.id == frame) {
+            return Err(DebugError::invalid(
+                "The requested stack frame is unavailable.",
+            ));
+        }
+        match &mut self.engine {
+            Engine::Cpp(engine) => engine.watch(frame, expressions, active),
+            Engine::Python(engine) => engine.watch(frame, expressions, active),
+        }
     }
 
     fn inspect(
@@ -1293,6 +1339,93 @@ mod tests {
         assert!(matches!(done.location.status, DebugStatus::Finished));
         assert!(matches!(done.location.reason, DebugReason::Exited));
         assert_eq!(done.stdout.trim(), "36");
+    }
+
+    fn check_watch(request: DebugStartRequest) {
+        let active = active();
+        let (mut session, paused) = start_session(request, &active).unwrap();
+        let frames = paused.location.frames;
+        let expressions =
+            ["a[i] + 2", "missing", "i = 8", "i", "a[i] > 5", "i++", "i"].map(String::from);
+        let values = session.watch(frames[0].id, &expressions, &active).unwrap();
+        assert_eq!(values[0].as_deref(), Some("9"));
+        assert_eq!(values[1], None);
+        assert_eq!(values[2], None);
+        assert_eq!(values[3].as_deref(), Some("1"));
+        assert!(matches!(values[4].as_deref(), Some("true" | "True" | "1")));
+        assert_eq!(values[5], None);
+        assert_eq!(values[6].as_deref(), Some("1"));
+        let caller = session.watch(frames[1].id, &["i".into()], &active).unwrap();
+        assert_eq!(caller[0].as_deref(), Some("9"));
+        let next = session
+            .step(
+                &DebugStepRequest {
+                    session_id: 1,
+                    action: DebugAction::StepOver,
+                    breakpoints: vec![],
+                },
+                &active,
+            )
+            .unwrap();
+        let values = session
+            .watch(next.location.frames[0].id, &["a[i]".into()], &active)
+            .unwrap();
+        assert_eq!(values[0].as_deref(), Some("3"));
+    }
+
+    #[test]
+    fn python_watch_expressions() {
+        if find_python().is_some() {
+            let active = active();
+            let source = "a = [1, 2, 3]\nd = {'n': 4}\nprint(a)\n";
+            let (mut session, paused) =
+                start_session(request(EditorLanguage::Python, source, &[3]), &active).unwrap();
+            let expressions = [
+                "len(a)", "a[-1]", "d['n']", "a.pop()", "len(a)", "a[9]", "1 / 0",
+            ]
+            .map(String::from);
+            let values = session
+                .watch(paused.location.frames[0].id, &expressions, &active)
+                .unwrap();
+            assert_eq!(
+                values.iter().map(Option::as_deref).collect::<Vec<_>>(),
+                [Some("3"), Some("3"), Some("4"), None, Some("3"), None, None]
+            );
+            drop(session);
+            let source = "def f(i):\n    a = [3, 7]\n    i = 0\n    return a[i]\ni = 9\nf(1)\n";
+            check_watch(request(EditorLanguage::Python, source, &[3]));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an installed GDB and OS permission to debug a child process"]
+    fn cpp_watch_expressions() {
+        let _gdb = GDB_TEST.lock().unwrap();
+        let active = active();
+        let source = concat!(
+            "#include <vector>\nint f(){\n    std::vector<int> a{1, 2, 3};\n",
+            "    int i = 1;\n    return a[i];\n}\n",
+            "int main(){\n    std::vector<bool> a{true, false};\n    return f();\n}\n"
+        );
+        let (mut session, paused) =
+            start_session(request(EditorLanguage::Cpp, source, &[5]), &active).unwrap();
+        let expressions = ["a[i]", "a.size()", "a.clear()", "i", "a[i] + 3"].map(String::from);
+        let values = session
+            .watch(paused.location.frames[0].id, &expressions, &active)
+            .unwrap();
+        assert_eq!(
+            values.iter().map(Option::as_deref).collect::<Vec<_>>(),
+            [Some("2"), Some("3"), None, Some("1"), Some("5")]
+        );
+        let caller = paused.location.frames[1].id;
+        session.inspect(caller, false, &active).unwrap();
+        let sizes = session
+            .watch(caller, &["a.size()".into()], &active)
+            .unwrap();
+        assert_eq!(sizes[0].as_deref(), Some("2"));
+        drop(session);
+        let source = "int f(int i) {\n    int a[] = {3, 7};\n    i = 0;\n    return a[i];\n}\nint main() {\n    int i = 9;\n    return f(1);\n}\n";
+        check_watch(request(EditorLanguage::Cpp, source, &[3]));
     }
 
     fn check_run_to_cursor(request: DebugStartRequest) {

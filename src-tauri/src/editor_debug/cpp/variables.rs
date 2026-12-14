@@ -337,6 +337,68 @@ impl Debugger {
             .and_then(|value| value.parse().ok()))
     }
 
+    // GDB without libstdc++ xmethods cannot call operator[] or size() with inferior
+    // calls disabled. Use the same bounded storage view as the variable tree.
+    pub(super) fn vector_watch(
+        &mut self,
+        frame: u32,
+        expression: &str,
+        deadline: Instant,
+        active: &ActiveDebug,
+    ) -> Result<Option<String>> {
+        let Some(split) = expression.find(['[', '.']) else {
+            return Ok(None);
+        };
+        let name = expression[..split].trim();
+        if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return Ok(None);
+        }
+        let suffix = &expression[split..];
+        if !suffix.starts_with('[') && !suffix.starts_with(".size()") {
+            return Ok(None);
+        }
+        let kind = self
+            .variables
+            .targets
+            .values()
+            .find_map(|target| match target {
+                VariableTarget::Expression {
+                    expression,
+                    vector,
+                    frame: owner,
+                } if *owner == frame && expression == name => *vector,
+                _ => None,
+            })
+            .unwrap_or(VectorKind::Elements);
+        let Some(ChildSource::Vector(page)) = self.vector_source(name, kind, deadline, active)?
+        else {
+            return Ok(None);
+        };
+        if let Some(rest) = suffix.strip_prefix(".size()") {
+            return Ok(Some(format!("{}{rest}", page.length)));
+        }
+        let Some((index, rest)) = suffix[1..].split_once(']') else {
+            return Ok(None);
+        };
+        let Some(i) = self.evaluate_size(index, deadline, active)? else {
+            return Ok(None);
+        };
+        if i >= page.length {
+            return Ok(None);
+        }
+        let width = page.items_per_word;
+        let start = page.start;
+        Ok(Some(if width == 1 {
+            format!("{start}[{i}]{rest}")
+        } else {
+            format!(
+                "(bool)(({start}[{}] >> {}) & 1){rest}",
+                i / width,
+                i % width
+            )
+        }))
+    }
+
     fn vector_source(
         &mut self,
         expression: &str,
