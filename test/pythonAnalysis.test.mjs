@@ -81,6 +81,30 @@ test("Python infers list elements in loops and subscripts and keeps the list typ
   assert.ok(slice.some(({ label }) => label === "append"));
 });
 
+test("Python indexes mixed literals by position and preserves nested types", async () => {
+  for (const [source, method, absent] of [
+    ["a=[[],{}]\na[0].", "append", "keys"],
+    ["a=[[],{}]\na[1].", "keys", "append"],
+    ["a: list = [[],{}]\na[1].", "keys", "append"],
+    ["a=[[],{}]\na[0]={}\na[0].", "keys", "append"],
+    ["a=[]\na.append([])\na[0].", "append"],
+    ["a=[[],{}]\na.reverse()\na[0].", undefined, "append"],
+    ["a=[[],{}]\nb=a[-1]\nb.", "get", "append"],
+    ["a=[[],{}]\na[i].", undefined, "append"],
+    ["a=[[],[]]\na[i].", "append"],
+    ["a=[[],{}]\na[2].", undefined, "keys"],
+    ["a=([{'key': []}], {})\na[0][0][\"key\"].", "append"],
+    ["def f(a: list[dict[str, list[int]]]):\n    a[i][k].", "append"],
+    ["def f(a: tuple[list[int],dict[str,int]]):\n    a[1].", "keys"],
+    ["def f(): return [[],{}]\nf()[0].", "append"],
+    ["a = [[{}] for _ in range(10)]\na[i][0].", "keys"],
+  ]) {
+    const labels = (await complete(source)).map(option => option.label);
+    if (method) assert.ok(labels.includes(method), source);
+    if (absent) assert.ok(!labels.includes(absent), source);
+  }
+});
+
 test("Python infers simple returns but does not guess between branches", async () => {
   const direct = await complete(model + "def make():\n    return Box('x')\nmake().");
   assert.ok(direct.some(({ label }) => label === "put"));

@@ -3,7 +3,9 @@ import type { SyntaxNode } from "@lezer/common";
 
 export interface PythonType {
   typeName?: string;
-  elementType?: string;
+  elementType?: PythonType;
+  items?: (PythonType | undefined)[];
+  values?: Map<string, PythonType | undefined>;
   detail?: string;
 }
 
@@ -75,15 +77,26 @@ export function annotation(state: EditorState, node: SyntaxNode | null): PythonT
   if (node?.name !== "TypeDef") return;
   const expression = node.getChild(":")?.nextSibling ?? node.firstChild;
   if (!expression || expression.type.isError) return;
+  return annotationType(state, expression);
+}
+
+function annotationType(state: EditorState, expression: SyntaxNode): PythonType {
   const detail = textOf(state, expression);
   const base = expression.name === "MemberExpression" && expression.lastChild?.name === "]"
     ? expression.firstChild : expression;
   const typeName = base?.name === "VariableName" ? textOf(state, base)
     : base?.name === "String" ? textOf(state, base).slice(1, -1) : undefined;
+  const result: PythonType = { typeName, detail };
   const item = expression.getChild("[")?.nextSibling;
-  const elementType = (typeName === "list" || typeName === "set") && item?.name === "VariableName"
-    ? textOf(state, item) : undefined;
-  return { typeName, elementType, detail };
+  if (!item || item.name === "]") return result;
+  if (typeName === "list" || typeName === "set") result.elementType = annotationType(state, item);
+  if (typeName === "dict" && item.nextSibling?.nextSibling) {
+    result.elementType = annotationType(state, item.nextSibling.nextSibling);
+  }
+  if (typeName === "tuple") {
+    result.items = expression.getChildren("Expression").slice(1).map(part => annotationType(state, part));
+  }
+  return result;
 }
 
 export function* parameters(fn: SyntaxNode) {

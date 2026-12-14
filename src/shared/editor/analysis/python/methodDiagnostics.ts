@@ -4,7 +4,8 @@ import type { EditorState } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import { fallbackLocale, t, type Locale } from "../../../../i18n";
 import { pythonCompletionCatalog } from "../../completion/catalog";
-import { literalType, pythonStatements, textOf } from "./symbols";
+import { pythonStatements, textOf, type PythonType } from "./symbols";
+import { indexedValue, literalValue, updateContainer } from "./containers";
 
 // Only use types whose completion list covers all public methods. A partial
 // completion list (e.g. bytes) cannot prove that a method is missing.
@@ -20,9 +21,14 @@ export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fal
   if (!tree) return results;
 
   function checkBlock(block: SyntaxNode) {
-    const bindings = new Map<string, string>();
-    function typeOf(value: SyntaxNode) {
-      return value.name === "VariableName" ? bindings.get(textOf(state, value)) : literalType(state, value);
+    const bindings = new Map<string, PythonType>();
+    function typeOf(value: SyntaxNode): PythonType | undefined {
+      if (value.name === "VariableName") return bindings.get(textOf(state, value));
+      if (value.name === "MemberExpression" && value.firstChild && value.lastChild?.name === "]") {
+        const receiver = typeOf(value.firstChild);
+        return receiver && indexedValue(state, value, receiver);
+      }
+      return literalValue(state, value, typeOf);
     }
 
     for (const statement of pythonStatements(block)) {
@@ -48,7 +54,7 @@ export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fal
         if (member?.name !== "MemberExpression" || !call.getChild("ArgList")?.getChild(")")) return;
         const property = member.getChild("PropertyName");
         if (!property || !member.firstChild) return;
-        const type = typeOf(member.firstChild);
+        const type = typeOf(member.firstChild)?.typeName;
         const available = type && methods.get(type);
         if (!available) return;
         const name = textOf(state, property);
@@ -59,6 +65,7 @@ export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fal
         });
       });
 
+      updateContainer(state, statement, typeOf);
       if (statement.name !== "AssignStatement") continue;
       const target = statement.firstChild;
       const op = statement.getChild("AssignOp");
@@ -70,7 +77,7 @@ export function pythonMethodDiagnostics(state: EditorState, locale: Locale = fal
       }
       const type = typeOf(value);
       const name = textOf(state, target);
-      if (type && methods.has(type)) bindings.set(name, type);
+      if (type?.typeName && methods.has(type.typeName)) bindings.set(name, type);
       else bindings.delete(name);
     }
   }

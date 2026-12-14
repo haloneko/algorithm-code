@@ -7,6 +7,7 @@ import {
   annotation, definition, functionSymbol, hasDecorator, literalType, parameters, pythonImportBindings,
   pythonStatements, textOf, type PythonSymbol,
 } from "./symbols";
+import { indexedValue, literalValue, updateContainer } from "./containers";
 
 type Bindings = Map<string, PythonSymbol>;
 
@@ -42,10 +43,11 @@ class PythonAnalysis {
       if (owner?.name === "FunctionDefinition") this.bindParameters(owner, this.bindings);
       if (owner?.name === "ForStatement") {
         const iterable = owner.getChild("in")?.nextSibling;
-        const element = iterable && !owner.getChild(",") && this.resolve(iterable)?.elementType;
+        const sequence = iterable && !owner.getChild(",") ? this.resolve(iterable) : undefined;
+        const element = sequence?.typeName === "dict" ? undefined : sequence?.elementType;
         for (let target = owner.firstChild; target && target.name !== "in"; target = target.nextSibling) {
           if (target.name === "VariableName") {
-            this.bindings.set(textOf(state, target), element ? instance(element) : { kind: "variable" });
+            this.bindings.set(textOf(state, target), { ...element, kind: "variable" });
           }
         }
       }
@@ -100,12 +102,13 @@ class PythonAnalysis {
     }
     const value = this.resolve(expression, locals);
     if (!value?.typeName || value.kind === "class") return symbol;
-    const { typeName, elementType, detail } = value;
-    const returns = { typeName, elementType, detail };
+    const { typeName, elementType, detail, items, values } = value;
+    const returns = { typeName, elementType, detail, items, values };
     return symbol.kind === "property" ? { ...symbol, ...returns } : { ...symbol, returns };
   }
 
   private bindStatement(item: SyntaxNode) {
+    updateContainer(this.state, item, node => this.resolve(node));
     const target = item.firstChild;
     if (item.name === "AssignStatement" && target?.name === "VariableName") {
       this.bindings.set(textOf(this.state, target), this.assignedValue(target));
@@ -125,7 +128,14 @@ class PythonAnalysis {
   private assignedValue(target: SyntaxNode, locals?: Bindings): PythonSymbol {
     const next = target.nextSibling;
     const hint = annotation(this.state, next);
-    if (hint) return { kind: "variable", ...hint };
+    if (hint) {
+      const rhs = next?.nextSibling?.nextSibling;
+      if (hint.typeName && !hint.elementType && !hint.items && rhs && literalType(this.state, rhs) === hint.typeName) {
+        const value = this.resolve(rhs, locals);
+        if (value) return value;
+      }
+      return { kind: "variable", ...hint };
+    }
     const value = next?.name === "AssignOp" ? next.nextSibling : null;
     if (value && !value.nextSibling) {
       const symbol = this.resolve(value, locals);
@@ -152,24 +162,18 @@ class PythonAnalysis {
     if (node.name === "MemberExpression" && first) {
       const receiver = this.resolve(first, locals);
       if (!receiver) return;
-      if (node.lastChild?.name === "]" && receiver.typeName === "list" && receiver.elementType) {
-        return node.getChild(":") ? receiver : instance(receiver.elementType);
+      if (node.lastChild?.name === "]") {
+        const item = indexedValue(this.state, node, receiver);
+        if (item && "kind" in item && item.kind === "variable") return item as PythonSymbol;
+        return item && { ...item, kind: "variable" };
       }
       if (node.lastChild?.name !== "PropertyName") return;
       const property = textOf(this.state, node.lastChild);
       if (receiver.importPath) return { kind: "variable", importPath: receiver.importPath + "." + property };
       return this.membersOf(receiver)?.get(property);
     }
-    const type = literalType(this.state, node);
-    if (!type) return;
-    const result = instance(type);
-    if (type === "list" && node.firstChild?.nextSibling) {
-      const firstItem = node.firstChild.nextSibling;
-      if (node.name === "ArrayComprehensionExpression" || firstItem.nextSibling?.name === "]") {
-        result.elementType = this.resolve(firstItem, locals)?.typeName;
-      }
-    }
-    return result;
+    const type = literalValue(this.state, node, item => this.resolve(item, locals));
+    return type && { kind: "variable", ...type };
   }
 
   membersOf(receiver: PythonSymbol): Bindings | undefined {

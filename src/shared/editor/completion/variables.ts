@@ -61,11 +61,11 @@ function identifierRange(context: CompletionContext) {
   return { word, from, to: context.pos + tail.length, before: context.state.sliceDoc(line.from, from) };
 }
 
-function memberReceiver(state: EditorState, node: SyntaxNode, from: number, expression: string, identifier: string) {
+function memberReceiver(state: EditorState, node: SyntaxNode, from: number) {
   for (let current: SyntaxNode | null = node; current; current = current.parent) {
-    if (current.name !== expression) continue;
+    if (current.name !== "FieldExpression") continue;
     const receiver = current.firstChild;
-    return receiver?.name === identifier && receiver.to < from && /^\s*\.\s*$/.test(state.sliceDoc(receiver.to, from))
+    return receiver && receiver.to < from && /^\s*\.\s*$/.test(state.sliceDoc(receiver.to, from))
       ? receiver : null;
   }
   return null;
@@ -173,18 +173,52 @@ function* cppVisibleBindings(state: EditorState, node: SyntaxNode, from: number)
   }
 }
 
-function cppBindingType(state: EditorState, binding: SyntaxNode) {
+function declaredType(node: SyntaxNode) {
+  return [...children(node)].find(child => child.name.endsWith("Type") || child.name.endsWith("TypeIdentifier"));
+}
+
+function cppBindingType(state: EditorState, binding: SyntaxNode, indices = 0, depth = 0): CppReceiver | undefined {
   let declaration = binding.parent;
-  while (declaration && ["InitDeclarator", "ReferenceDeclarator", "ParenthesizedDeclarator"].includes(declaration.name)) {
+  let dimensions = 0;
+  let init: SyntaxNode | null = null;
+  let reference = false;
+  while (declaration && cppDeclarators.has(declaration.name)) {
+    if (declaration.name === "ArrayDeclarator") dimensions++;
+    else if (declaration.name === "ReferenceDeclarator") reference = true;
+    else if (declaration.name === "InitDeclarator") init = declaration.lastChild;
+    else if (declaration.name !== "ParenthesizedDeclarator") return;
     declaration = declaration.parent;
   }
-  if (!declaration || (!cppDeclarationNodes.has(declaration.name) && declaration.name !== "ForRangeLoop")) return null;
-  const type = [...children(declaration)].find((child) => child.name.endsWith("Type") || child.name.endsWith("TypeIdentifier"));
-  if (!type) return null;
-  const qualifier = type.name === "TemplateType" ? type.firstChild : type;
-  const name = qualifier && state.sliceDoc(qualifier.from, qualifier.to).replace(/\s+/g, "");
-  const readonly = declaration.getChild("const") !== null;
-  return { name, readonly, detail: (readonly ? "const " : "") + state.sliceDoc(type.from, type.to) };
+  if (!declaration || (!cppDeclarationNodes.has(declaration.name) && declaration.name !== "ForRangeLoop")) return;
+  let readonly = declaration.getChild("const") !== null;
+  if (indices < dimensions) return;
+  indices -= dimensions;
+  let type = declaredType(declaration);
+  if (!type && init && declaration.getChild("auto") && depth < 12) {
+    type = init.name === "CallExpression" ? init.getChild("TemplateFunction") ?? undefined
+      : init.name === "CompoundLiteralExpression" ? declaredType(init) : undefined;
+    if (!type) {
+      const inferred = cppReceiverType(state, binding, init, indices, depth + 1);
+      if (!inferred) return;
+      readonly ||= reference && inferred.readonly;
+      return { ...inferred, readonly, detail: (readonly ? "const " : "") + inferred.detail.replace(/^const /, "") };
+    }
+  }
+  while (type) {
+    const qualifier = type.getChild("TemplateArgumentList") ? type.firstChild : type;
+    if (!qualifier) return;
+    const name = state.sliceDoc(qualifier.from, qualifier.to).replace(/\s+/g, "");
+    if (!indices) return { name, readonly, detail: (readonly ? "const " : "") + state.sliceDoc(type.from, type.to) };
+    const standard = cppStandardType(state, binding, name);
+    const map = standard === "map" || standard === "unordered_map";
+    if (map && readonly) return;
+    if (!map && standard !== "vector" && standard !== "array" && standard !== "deque") return;
+    const item = type.getChild("TemplateArgumentList")?.getChildren("TypeDescriptor")[map ? 1 : 0];
+    if (!item || item.getChild("AbstractPointerDeclarator")) return;
+    readonly ||= !!item.getChild("const");
+    type = declaredType(item);
+    indices--;
+  }
 }
 
 function cppStandardType(state: EditorState, binding: SyntaxNode, name: string) {
@@ -203,13 +237,20 @@ export function cppNameIsVariable(state: EditorState, node: SyntaxNode, from: nu
   return false;
 }
 
-export function cppReceiverType(state: EditorState, node: SyntaxNode, receiver: SyntaxNode) {
+interface CppReceiver { name: string; standard?: string; readonly: boolean; detail: string }
+
+export function cppReceiverType(state: EditorState, node: SyntaxNode, receiver: SyntaxNode, indices = 0, depth = 0): CppReceiver | undefined {
+  while (receiver.name === "SubscriptExpression" && receiver.firstChild) {
+    indices++;
+    receiver = receiver.firstChild;
+  }
+  if (receiver.name !== "Identifier") return;
   const name = state.sliceDoc(receiver.from, receiver.to);
   for (const { binding, label } of cppVisibleBindings(state, node, receiver.from)) {
     if (label !== name) continue;
-    const type = cppBindingType(state, binding);
-    if (type?.name) return { ...type, name: type.name, standard: cppStandardType(state, binding, type.name) };
-    break;
+    const type = cppBindingType(state, binding, indices, depth);
+    if (type) return { ...type, standard: cppStandardType(state, binding, type.name) };
+    return;
   }
 }
 
@@ -234,7 +275,7 @@ export const cppVariableCompletions: CompletionSource = (context) => {
   const node = tree.resolveInner(pos, -1);
   const { word, from, to, before } = identifierRange(context);
   if (/\.\s*$/.test(before)) {
-    const receiver = memberReceiver(state, node, from, "FieldExpression", "Identifier");
+    const receiver = memberReceiver(state, node, from);
     if (!receiver) return null;
     const type = cppReceiverType(state, node, receiver);
     if (!type) return null;

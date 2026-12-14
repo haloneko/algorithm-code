@@ -257,6 +257,23 @@ test("Missing builtin methods are checked without native tools, including nested
   assert.deepEqual(errors.map(d => view.state.sliceDoc(d.from, d.to)), ["pus", "append", "push", "pop", "bad"]);
 });
 
+test("Python checks indexed methods only when the element type is known", async () => {
+  const view = editor(`a = [[], {}]
+a[0].append(1)
+a[1].get(2)
+a[0].keys()
+a[-1].append(1)
+a[i].keys()
+a[0] = {}
+a[0].keys()
+a[i] = unknown
+a[1].append(1)`);
+  const errors = await pythonLintSource()(view);
+  assert.deepEqual(errors.map(d => d.message), [
+    "'list' object has no attribute 'keys'", "'dict' object has no attribute 'append'",
+  ]);
+});
+
 test("Python skips valid methods, dynamic types, shadowed names and uncertain control flow", async (t) => {
   bridge(t, () => []);
   const view = editor(`a = []

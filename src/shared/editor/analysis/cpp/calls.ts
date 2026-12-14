@@ -69,7 +69,7 @@ export function cppCallAt(state: EditorState, pos: number) {
   let label = callee;
   if (callee.name === "FieldExpression") {
     const receiver = callee.firstChild;
-    if (receiver?.name !== "Identifier" || callee.lastChild?.name !== "FieldIdentifier") return;
+    if (!receiver || callee.lastChild?.name !== "FieldIdentifier") return;
     const type = cppReceiverType(state, node, receiver);
     if (!type) return;
     label = callee.lastChild;

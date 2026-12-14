@@ -35,6 +35,27 @@ function complete(source, label = "vector", cppPrefix = "") {
   return view.state.doc.toString();
 }
 
+test("Indexed C++ expressions use the inner type and preserve const references", () => {
+  for (const [body, method, absent] of [
+    ["vector<vector<int>> a; a[0].|", "push_back"],
+    ["std::vector<std::vector<std::string>> a; a[i][j].su|", "substr"],
+    ["map<int, deque<int>> a; a[i].|", "push_front"],
+    ["array<vector<int>, 2> a; a[i].|", "push_back"],
+    ["vector<int> a[10]; a[i].|", "push_back"],
+    ["string a[2][4]; a[i][j].|", "substr"],
+    ["vector<vector<int>> a; auto& row = a[i]; row.|", "push_back"],
+    ["auto a=std::vector<std::vector<int>>(3); a[1].|", "push_back"],
+    ["vector<Node> a; a[i].|", "visit"],
+    ["const vector<vector<int>> a; a[i].|", "size", "push_back"],
+    ["vector<int> a; a[0].|", undefined, "push_back"],
+  ]) {
+    const context = editor("using namespace std; struct Node { void visit(){} }; void f(){ " + body + "; }");
+    const labels = cppVariableCompletions(context)?.options.map(o => o.label) ?? [];
+    if (method) assert.ok(labels.includes(method), body);
+    if (absent) assert.ok(!labels.includes(absent), body);
+  }
+});
+
 test("C++ uses short names for imported std symbols and still inserts missing headers", () => {
   assert.equal(complete("using namespace std;\nvec|"), "#include <vector>\nusing namespace std;\nvector");
   const head = "#include <bits/stdc++.h>\nusing namespace std;\n";
