@@ -45,7 +45,7 @@ test("GCC preserves warning flags, names, types and suggestions", () => {
   ]) assert.equal(localize("cpp", raw), expected, raw);
 });
 
-test("All enabled Ruff codes have translations, including operator and control-flow variants", () => {
+test("Python diagnostic codes have translations, including operator and control-flow variants", () => {
   for (const [code, message, expected] of [
     ["F621", "", /目标变量过多/], ["F622", "", /星号/], ["F631", "", /assert/],
     ["F632", "Use `!=` to compare constant literals", /!=/], ["F634", "", /if/],
@@ -55,7 +55,7 @@ test("All enabled Ruff codes have translations, including operator and control-f
   ]) assert.match(localize("python", message || "diagnostic", code, "计数"), expected, code);
 });
 
-test("Ruff and CPython syntax errors preserve unexpected tokens and quoted parameters", () => {
+test("Python and CPython syntax errors preserve unexpected tokens and quoted parameters", () => {
   for (const [raw, expected] of [
     ["Expected `)`, found `]`", "此处需要「)」，实际为「]」。"],
     ["Expected an indented block after function definition", "定义后需要缩进的代码块。"],
@@ -73,7 +73,7 @@ test("Unrecognized lines are byte-for-byte preserved, including flags and typogr
   assert.equal(localize("python", "Expected unqualified-id"), "Expected unqualified-id");
 });
 
-test("Ruff, CPython and clangd suggest the same ASCII punctuation", () => {
+test("Python, CPython and clangd suggest the same ASCII punctuation", () => {
   const symbols = [
     ["，", ","], ["。", "."], ["；", ";"], ["：", ":"], ["（", "("], ["）", ")"],
     ["【", "["], ["】", "]"], ["｛", "{"], ["｝", "}"], ["“", '"'], ["”", '"'],

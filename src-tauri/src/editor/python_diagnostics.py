@@ -1,4 +1,4 @@
-"""Static diagnostics for installations without Ruff. Never run the draft."""
+"""Static diagnostics for installations without Pyright. Never run the draft."""
 
 import builtins
 import dis

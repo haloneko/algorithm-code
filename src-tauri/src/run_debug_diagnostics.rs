@@ -8,7 +8,7 @@ use crate::{
         clangd,
         process::hidden_command,
         python::PythonDiagnostics,
-        toolchain::{find_cpp, find_program, find_python, find_ruff, LOCAL_RUFF},
+        toolchain::{find_cpp, find_program, find_pyright, find_python, Pyright, LOCAL_PYRIGHT},
         EditorLanguage,
     },
     editor_debug::{verify_debug_fixture, DebugError, DebugPhase, EditorDebugState},
@@ -56,7 +56,7 @@ enum ToolId {
     Cpp,
     Python,
     Gdb,
-    Ruff,
+    Pyright,
     Clangd,
 }
 
@@ -65,7 +65,7 @@ impl ToolId {
         match self {
             Self::Cpp => "Install g++ or clang++ and add its executable directory to PATH.",
             Self::Python => "Install Python 3 and add its executable directory to PATH.",
-            Self::Ruff => "Ruff is optional for Python diagnostics.",
+            Self::Pyright => "Pyright is optional for Python diagnostics.",
             Self::Clangd => "Install clangd and add it to PATH for C++ diagnostics.",
             Self::Gdb => {
                 "Install GNU GDB for your C++ toolchain and add its executable directory to PATH."
@@ -167,7 +167,7 @@ fn collect_report(
                 ToolId::Cpp,
                 ToolId::Python,
                 ToolId::Gdb,
-                ToolId::Ruff,
+                ToolId::Pyright,
                 ToolId::Clangd,
             ]
             .map(|id| ToolReport {
@@ -200,9 +200,9 @@ fn collect_report(
     let compiler = find_cpp().map(|(_, path)| path);
     let interpreter = find_python();
     let debugger = find_program("gdb");
-    let (cpp, python, gdb, ruff, clangd, python_bdb) = thread::scope(|scope| {
+    let (cpp, python, gdb, pyright, clangd, python_bdb) = thread::scope(|scope| {
         let clangd = scope.spawn(probe_clangd);
-        let ruff = scope.spawn(|| probe_ruff(find_ruff().as_deref()));
+        let pyright = scope.spawn(|| probe_pyright(find_pyright()));
         let cpp = scope.spawn(|| probe_version(ToolId::Cpp, compiler.as_deref()));
         let gdb = scope.spawn(|| probe_version(ToolId::Gdb, debugger.as_deref()));
         let python = probe_version(ToolId::Python, interpreter.as_deref());
@@ -220,7 +220,7 @@ fn collect_report(
             cpp.join().expect("C++ tool probe"),
             python,
             gdb.join().expect("GDB tool probe"),
-            ruff.join().expect("Ruff tool probe"),
+            pyright.join().expect("Pyright tool probe"),
             clangd.join().expect("clangd tool probe"),
             python_bdb,
         )
@@ -301,7 +301,7 @@ fn collect_report(
         [cpp_run, python_run, cpp_debug, python_debug]
     });
     RunDebugReport {
-        tools: [cpp, python, gdb, ruff, clangd],
+        tools: [cpp, python, gdb, pyright, clangd],
         checks,
     }
 }
@@ -357,18 +357,24 @@ fn probe_clangd() -> ToolReport {
     first_error.unwrap_or_else(|| probe_version(ToolId::Clangd, None))
 }
 
-fn probe_ruff(path: Option<&Path>) -> ToolReport {
-    let mut report = probe_version(ToolId::Ruff, path);
-    if let Some(path) = path.filter(|_| report.status == Status::Ready) {
-        if let Err(error) = probe_editor_tool(path, &["server", "--isolated", "--help"]) {
-            report.status = Status::Failed;
-            report.detail = Some(limited_detail(&error));
+fn probe_pyright(tool: Option<Pyright>) -> ToolReport {
+    let mut report = probe_version(ToolId::Pyright, None);
+    let Some(tool) = tool else { return report };
+    report.path = Some(tool.path.to_string_lossy().into_owned());
+    report.status = Status::Failed;
+    match run_editor_tool(&mut tool.version(), Duration::from_secs(8)) {
+        Ok(output) if !output.trim().is_empty() => {
+            report.status = Status::Ready;
+            report.version = Some(limited_detail(output.lines().next().unwrap_or_default()));
+            report.detail = None;
         }
+        Ok(_) => report.detail = Some("Pyright did not report its version.".into()),
+        Err(error) => report.detail = Some(limited_detail(&error)),
     }
     report
 }
 
-fn install_ruff_binary(python: &Path, destination: &Path) -> Result<ToolReport, String> {
+fn install_pyright_package(python: &Path, destination: &Path) -> Result<ToolReport, String> {
     let tools = destination.parent().ok_or("Invalid tools directory")?;
     fs::create_dir_all(tools).map_err(|e| e.to_string())?;
     let staging = tempfile::tempdir_in(tools).map_err(|e| e.to_string())?;
@@ -384,7 +390,6 @@ fn install_ruff_binary(python: &Path, destination: &Path) -> Result<ToolReport, 
         "--no-input",
         "install",
         "--only-binary=:all:",
-        "--no-deps",
         "--retries",
         "2",
         "--index-url",
@@ -392,47 +397,75 @@ fn install_ruff_binary(python: &Path, destination: &Path) -> Result<ToolReport, 
         "--target",
     ])
     .arg(staging.path())
-    .arg("ruff>=0.9")
+    .arg("pyright[nodejs]")
     .env(
         "PIP_CONFIG_FILE",
         if cfg!(windows) { "nul" } else { "/dev/null" },
     );
-    run_editor_tool(&mut pip, Duration::from_secs(120)).map_err(|e| limited_detail(&e))?;
+    run_editor_tool(&mut pip, Duration::from_secs(240))
+        .map_err(|e| format!("pip: {}", limited_detail(&e)))?;
 
-    // Only publish the verified executable. Never overwrite a tool from PATH.
-    let name = destination.file_name().ok_or("Invalid Ruff filename")?;
-    let binary = ["bin", "Scripts"]
-        .iter()
-        .map(|dir| staging.path().join(dir).join(name))
-        .find(|path| path.is_file())
-        .ok_or("The wheel did not contain the Ruff executable.")?;
-    let mut report = probe_ruff(Some(&binary));
+    // Verify the isolated installation before replacing an existing app-local copy.
+    let tool =
+        Pyright::local(staging.path()).ok_or("Missing Pyright scripts or Node.js runtime.")?;
+    let entry = tool
+        .path
+        .strip_prefix(staging.path())
+        .map_err(|e| e.to_string())?
+        .to_owned();
+    let mut report = probe_pyright(Some(tool));
     if report.status != Status::Ready {
-        return Err(report.detail.unwrap_or_default());
+        return Err(format!(
+            "Pyright --version: {}",
+            report.detail.unwrap_or_default()
+        ));
     }
-    fs::rename(binary, destination).map_err(|e| e.to_string())?;
-    report.path = Some(destination.to_string_lossy().into_owned());
+    let backup = tempfile::tempdir_in(tools).map_err(|e| e.to_string())?;
+    let previous = backup.path().join("previous");
+    if destination.exists() {
+        fs::rename(destination, &previous).map_err(|e| e.to_string())?;
+    }
+    // Windows can briefly keep the newly verified Node executable locked after exit.
+    let mut publish = fs::rename(staging.path(), destination);
+    #[cfg(windows)]
+    for _ in 0..20 {
+        if !matches!(&publish, Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(150));
+        publish = fs::rename(staging.path(), destination);
+    }
+    if let Err(error) = publish {
+        if previous.exists() && fs::rename(&previous, destination).is_err() {
+            return Err(format!(
+                "{error}. Previous installation retained in {}",
+                backup.keep().display()
+            ));
+        }
+        return Err(format!("Publishing Pyright: {error}"));
+    }
+    report.path = Some(destination.join(entry).to_string_lossy().into_owned());
     Ok(report)
 }
 
 #[tauri::command]
-pub(crate) async fn install_ruff(
+pub(crate) async fn install_pyright(
     state: tauri::State<'_, PythonDiagnostics>,
 ) -> Result<ToolReport, String> {
     static INSTALL: Mutex<()> = Mutex::new(());
     let report = tauri::async_runtime::spawn_blocking(|| {
         let _guard = INSTALL
             .try_lock()
-            .map_err(|_| "Ruff installation already in progress.")?;
-        let current = probe_ruff(find_ruff().as_deref());
+            .map_err(|_| "Pyright installation already in progress.")?;
+        let current = probe_pyright(find_pyright());
         if current.status == Status::Ready {
             return Ok(current);
         }
         let python = find_python().ok_or("Python 3 is required.")?;
-        let destination = LOCAL_RUFF
+        let destination = LOCAL_PYRIGHT
             .get()
             .ok_or("Application tools directory unavailable.")?;
-        install_ruff_binary(&python, destination)
+        install_pyright_package(&python, destination)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -563,19 +596,30 @@ mod tests {
     }
 
     #[test]
-    fn missing_ruff_has_its_own_tool_status() {
-        let report = serde_json::to_value(probe_ruff(None)).unwrap();
-        assert_eq!(report["id"], "ruff");
+    fn missing_pyright_has_its_own_tool_status() {
+        let report = serde_json::to_value(probe_pyright(None)).unwrap();
+        assert_eq!(report["id"], "pyright");
         assert_eq!(report["status"], "missing");
         assert!(report.get("path").is_none());
     }
 
     #[test]
+    #[ignore = "downloads Pyright and Node.js from the Tsinghua mirror"]
+    fn installs_isolated_pyright() {
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("pyright");
+        let report = install_pyright_package(&find_python().unwrap(), &destination).unwrap();
+        assert!(report.status == Status::Ready);
+        let tool = Pyright::local(&destination).unwrap();
+        assert!(probe_pyright(Some(tool)).status == Status::Ready);
+    }
+
+    #[test]
     fn failed_install_preserves_existing_executable_and_cleans_staging() {
         let root = tempfile::tempdir().unwrap();
-        let destination = root.path().join("ruff");
+        let destination = root.path().join("pyright");
         fs::write(&destination, b"previous").unwrap();
-        let result = install_ruff_binary(&root.path().join("missing-python"), &destination);
+        let result = install_pyright_package(&root.path().join("missing-python"), &destination);
         assert!(result.is_err());
         assert_eq!(fs::read(destination).unwrap(), b"previous");
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
@@ -656,7 +700,7 @@ mod tests {
         let report = collect_report(&EditorDebugState::default(), true, None);
         let report = serde_json::to_value(report).unwrap();
         for tool in report["tools"].as_array().unwrap() {
-            if (tool["id"] == "ruff" || tool["id"] == "clangd") && tool["status"] == "missing" {
+            if (tool["id"] == "pyright" || tool["id"] == "clangd") && tool["status"] == "missing" {
                 continue;
             }
             assert_eq!(tool["status"], "ready", "{tool}");

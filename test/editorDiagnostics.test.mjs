@@ -20,7 +20,7 @@ function editor(doc) {
 
 function item(line, start, end, code = "F821", message = "Undefined name `typo`") {
   return {
-    code, message, severity: 1, source: "Ruff",
+    code, message, severity: 1, source: "Python",
     range: { start: { line, character: start }, end: { line, character: end } },
   };
 }
@@ -228,7 +228,27 @@ test("Full-width punctuation and spaces keep their own source range with C++ pre
   assert.deepEqual(cppDiagnostics(doc, items, prefix).map(d => d.message), items.map(d => d.message));
 });
 
-test("Python reports only the missing list method and localizes it without rerunning Ruff", async (t) => {
+test("Pyright reports a missing attribute once and keeps core-mode names implicit", async (t) => {
+  const view = editor("a=[]\na.aa()\ndeque()");
+  const raw = 'Cannot access attribute "aa" for class "list[Unknown]"\n\u00a0\u00a0Attribute "aa" is unknown';
+  bridge(t, () => [
+    { ...item(1, 2, 4, "reportAttributeAccessIssue", raw), source: "Pyright" },
+    item(2, 0, 5, "reportUndefinedVariable", '"deque" is not defined'),
+  ]);
+  const lint = pythonLintSource();
+  const original = await lint(view);
+  assert.equal(original.length, 2);
+  assert.equal(original[0].message, raw);
+  view.state = view.state.update({ effects: setDiagnosticOptions.of({
+    locale: "zh-CN", environment: { pythonBuiltins, cppPrefix: "" },
+  }) }).state;
+  const errors = await lint(view);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].message, "「list[Unknown]」类型没有「aa」属性。");
+  assert.match(errors[0].source, /Pyright/);
+});
+
+test("Python reports only the missing list method and localizes it without rerunning Python", async (t) => {
   const view = editor("a=[]\na.append(123)\na.aa()");
   let calls = 0;
   bridge(t, () => { calls++; return []; });

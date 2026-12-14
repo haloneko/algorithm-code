@@ -1,4 +1,5 @@
 {
+  "pyMissingAttribute": "「{{arg1}}」类型没有「{{arg2}}」属性。",
   "pyMissingMethod": "「{{arg1}}」类型没有「{{arg2}}」方法。",
   "cppAddress": "不能对「{{arg1}}」类型的右值取地址。",
   "cppAlways": "常量 {{arg1}} 与「{{arg2}}」类型的表达式比较，结果始终为 {{arg3}}。",

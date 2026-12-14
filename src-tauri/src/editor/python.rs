@@ -1,7 +1,7 @@
 use super::{
     lsp::{Client, Diagnostic, DiagnosticsWorker, Reply, Request},
     process::hidden_command,
-    toolchain::{find_python, find_ruff},
+    toolchain::{find_pyright, find_python},
 };
 use serde_json::{json, Value};
 use std::{process::Command, time::Duration};
@@ -16,52 +16,23 @@ const SERVER: &str = concat!(
     "\nserve(diagnostics)\n"
 );
 
-// Skip style and unused-name warnings while a solution is still being written.
-const RULES: &[&str] = &[
-    "F621", "F622", "F631", "F632", "F634", "F701", "F702", "F704", "F706", "F707", "F821", "F823",
-];
-
 #[derive(Clone, Copy)]
 enum Backend {
-    Ruff,
+    Pyright,
     Python,
 }
 
-// Ruff's default target can predate builtins present in the runner, e.g. ExceptionGroup.
-async fn python_target() -> Option<String> {
-    let mut command = tokio::process::Command::from(hidden_command(&find_python()?));
-    let probe = command
-        .args(["-I", "-S", "--version"])
-        .kill_on_drop(true)
-        .output();
-    let version = timeout(Duration::from_millis(800), probe)
-        .await
-        .ok()?
-        .ok()?;
-    let output = std::str::from_utf8(&version.stdout).ok()?.trim();
-    let minor: u8 = output
-        .strip_prefix("Python 3.")?
-        .split('.')
-        .next()?
-        .parse()
-        .ok()?;
-    Some(format!("py3{minor}"))
-}
-
 impl Backend {
-    async fn command(self) -> Option<(Command, Value)> {
+    fn command(self) -> Option<(Command, Value)> {
         match self {
-            Self::Ruff => {
-                let mut cmd = hidden_command(&find_ruff()?);
-                cmd.args(["server", "--isolated"])
-                    .current_dir(std::env::temp_dir());
-                let mut settings = json!({
-                    "fixAll": false, "organizeImports": false, "lint": {"select": RULES}
-                });
-                if let Some(target) = python_target().await {
-                    settings["configuration"] = json!({"target-version": target});
-                }
-                Some((cmd, json!({ "settings": settings })))
+            Self::Pyright => {
+                let mut cmd = find_pyright()?.server();
+                cmd.arg("--stdio").current_dir(std::env::temp_dir());
+                let settings = json!({"python": {
+                    "pythonPath": find_python(),
+                    "analysis": {"typeCheckingMode": "basic", "diagnosticMode": "openFilesOnly"}
+                }});
+                Some((cmd, settings))
             }
             Self::Python => {
                 let mut cmd = hidden_command(&find_python()?);
@@ -72,7 +43,7 @@ impl Backend {
     }
 
     async fn start(self) -> Option<Client> {
-        let (command, options) = self.command().await?;
+        let (command, options) = self.command()?;
         Client::start(command, options, "python", URI).await.ok()
     }
 }
@@ -86,20 +57,18 @@ impl Session {
     async fn check(&mut self, source: &str) -> Option<Vec<Diagnostic>> {
         let candidates: &[Backend] = match self.server {
             Some((Backend::Python, _)) => &[Backend::Python],
-            _ => &[Backend::Ruff, Backend::Python],
+            _ => &[Backend::Pyright, Backend::Python],
         };
         for &backend in candidates {
             // A failed or timed-out exchange invalidates the stream. Dropping the
             // client kills its child, so the next request gets a fresh connection.
-            let result = timeout(Duration::from_secs(3), async {
+            let result = timeout(Duration::from_secs(8), async {
                 let mut client = match self.server.take() {
                     Some((_, client)) => client,
                     None => backend.start().await?,
                 };
                 let mut items = client.diagnostics(source).await.ok()?;
-                items.retain(|item| {
-                    item.code == "invalid-syntax" || RULES.contains(&item.code.as_str())
-                });
+                items.retain(|item| matches!(item.severity, 1 | 2));
                 // Leave headroom for implicit core-mode names filtered by the editor.
                 items.truncate(512);
                 self.server = Some((backend, client));
@@ -151,34 +120,34 @@ mod tests {
     fn exercise(backend: Backend) {
         tauri::async_runtime::block_on(async {
             timeout(Duration::from_secs(10), async {
-                let Some((command, options)) = backend.command().await else {
+                let Some((command, options)) = backend.command() else {
                     return;
                 };
-                let supports_groups = options["settings"]["configuration"]["target-version"]
-                    .as_str()
-                    .and_then(|v| v.strip_prefix("py3")?.parse::<u8>().ok())
-                    .is_some_and(|minor| minor >= 11);
                 let mut client = Client::start(command, options, "python", URI)
                     .await
                     .unwrap();
                 let draft = "import os\nprint('😀', 未声明)";
                 let errors = client.diagnostics(draft).await.unwrap();
                 assert_eq!(errors.len(), 1, "{errors:?}");
-                assert_eq!(errors[0].code, "F821");
+                assert_eq!(
+                    errors[0].code,
+                    if matches!(backend, Backend::Pyright) {
+                        "reportUndefinedVariable"
+                    } else {
+                        "F821"
+                    }
+                );
                 assert_eq!(errors[0].range.start.line, 1);
                 assert_eq!(errors[0].range.start.character, 12);
                 assert_eq!(errors[0].range.end.character, 15);
 
                 let errors = client.diagnostics("if True\n    pass").await.unwrap();
-                assert_eq!(errors[0].code, "invalid-syntax");
+                assert_eq!(errors[0].severity, 1);
                 let valid = "def solve(a):\n    return [x for x in a if x]\nraise RuntimeError()";
                 assert!(client.diagnostics(valid).await.unwrap().is_empty());
-                if supports_groups {
-                    assert!(client
-                        .diagnostics("print(ExceptionGroup)")
-                        .await
-                        .unwrap()
-                        .is_empty());
+                if matches!(backend, Backend::Pyright) {
+                    let errors = client.diagnostics("a=[]\na.aa()").await.unwrap();
+                    assert_eq!(errors[0].code, "reportAttributeAccessIssue");
                 }
                 client.shutdown().await.unwrap();
             })
@@ -193,13 +162,13 @@ mod tests {
     }
 
     #[test]
-    fn ruff_server_updates_the_unsaved_document() {
-        exercise(Backend::Ruff);
+    fn pyright_server_updates_the_unsaved_document() {
+        exercise(Backend::Pyright);
     }
 
     #[test]
     fn shared_worker_keeps_replies_separate_across_tabs() {
-        if find_python().is_none() && find_ruff().is_none() {
+        if find_python().is_none() && find_pyright().is_none() {
             return;
         }
         tauri::async_runtime::block_on(async {
@@ -211,7 +180,10 @@ mod tests {
             drop(tx);
             worker(rx).await;
             assert!(first.await.unwrap().unwrap().is_empty());
-            assert_eq!(second.await.unwrap().unwrap()[0].code, "F821");
+            assert!(matches!(
+                second.await.unwrap().unwrap()[0].code.as_str(),
+                "F821" | "reportUndefinedVariable"
+            ));
         });
     }
 }

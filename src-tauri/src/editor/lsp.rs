@@ -104,20 +104,27 @@ impl Client {
                         "general": { "positionEncodings": ["utf-16"] },
                         "textDocument": { "diagnostic": {}, "publishDiagnostics": {"versionSupport": true} }
                     },
-                    "initializationOptions": options
+                    "initializationOptions": if language == "python" { Value::Null } else { options.clone() }
                 }),
             )
             .await?;
         let capabilities = &result["capabilities"];
         client.pull = !capabilities["diagnosticProvider"].is_null();
-        if (!client.pull && language == "python")
-            || capabilities["positionEncoding"]
-                .as_str()
-                .is_some_and(|s| s != "utf-16")
+        if capabilities["positionEncoding"]
+            .as_str()
+            .is_some_and(|s| s != "utf-16")
         {
             return Err(io::ErrorKind::Unsupported.into());
         }
         client.notify("initialized", json!({})).await?;
+        if language == "python" && !options.is_null() {
+            client
+                .notify(
+                    "workspace/didChangeConfiguration",
+                    json!({"settings": options}),
+                )
+                .await?;
+        }
         Ok(client)
     }
 
