@@ -42,6 +42,7 @@ interface SidebarSectionInfo {
 
 export type SidebarMenuSection = SidebarSectionInfo & {
   children: readonly SidebarMenuItem[];
+  splitGroups?: boolean;
   Panel?: never;
 };
 

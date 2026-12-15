@@ -8,6 +8,7 @@ import { Icon } from "../../shared/Icon";
 import { ScrollArea } from "../../shared/ui/ScrollArea";
 import "../../shared/ui/floating-surface.css";
 import { openWorkspaceTarget } from "../../workspace/navigation";
+import { SidebarPane } from "../../workspace/SidebarPane";
 import { debugVariableScope } from "./debugScopes";
 import { canLoadDebugVariables, debugSourceTarget, type DebugVariable, type LocalDebug } from "./localDebug";
 import { readVariablePages } from "./variablePages";
@@ -386,7 +387,7 @@ function VariableTooltip({ hover, close, hold, dismissSoon }: {
   );
 }
 
-export function ProblemDebugVariables({ state }: { state: LocalDebug }) {
+export function ProblemDebugVariables({ state, busy }: { state: LocalDebug; busy?: boolean }) {
   const { variables, globalsReference, variableRevision: revision, loadVariableChildren: loadChildren } = state;
   const canInspect = canLoadDebugVariables(state);
   const scope = debugVariableScope(state);
@@ -447,16 +448,14 @@ export function ProblemDebugVariables({ state }: { state: LocalDebug }) {
   }
 
   return (
-    <div className="problem-debug__variables" onPointerOver={startHover} onPointerOut={endHover}>
-      <div className="problem-debug-variable__heading">
-        <h3><Disclosure label={t("problemDebugVariables")} expanded={expanded} controls={controls}
-          toggle={() => { close(); setExpanded(!expanded); }} /></h3>
+    <SidebarPane className="problem-debug__variables" label={t("problemDebugVariables")} aria-busy={busy || undefined}
+      expanded={expanded} onExpandedChange={open => { close(); setExpanded(open); }} actions={
         <button type="button" className="problem-debug-variable__collapse" title={t("problemDebugVariableCollapseAll")}
           aria-label={t("problemDebugVariableCollapseAll")} onClick={collapseAll}>
           <Icon name="collapseAll" size={14} />
         </button>
-      </div>
-      <div id={controls} className="problem-debug-variable__scopes" hidden={!expanded}>
+      }>
+      <div className="problem-debug-variable__scopes" onPointerOver={startHover} onPointerOut={endHover}>
         <ScopeGroup label={t("problemDebugVariableLocals")} expanded={localsOpen} id={`${controls}-locals`}
           toggle={() => { close(); setLocalsOpen(!localsOpen); }}>
           {variables && <PagedVariableList key={scope} grouped variables={variables} context={{ ...context, canInspect: context.canInspect && localsOpen }} />}
@@ -480,6 +479,6 @@ export function ProblemDebugVariables({ state }: { state: LocalDebug }) {
             debugSourceTarget(state.problemId)),
         }))}
         onDismiss={(restore) => { if (restore) menu.anchor.focus(); setMenu(undefined); }} />}
-    </div>
+    </SidebarPane>
   );
 }

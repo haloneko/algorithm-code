@@ -1,5 +1,7 @@
 .problem-debug {
-  padding-block: var(--space-sm);
+  display: flex;
+  flex-direction: column;
+  padding-block-start: var(--space-sm);
   color: var(--text-color);
   font-size: var(--ui-font-size-small);
 }
@@ -14,8 +16,7 @@
   padding-inline: var(--space-sm);
 }
 
-.problem-debug__header h2,
-.problem-debug__section h3 {
+.problem-debug__header h2 {
   font: inherit;
   font-weight: 600;
 }
@@ -99,15 +100,15 @@
   color: var(--error-color);
 }
 
-.problem-debug__section {
+.problem-debug > .sidebar-panes {
+  flex: 1;
   border-block-start: 1px solid var(--workbench-border, var(--control-border));
 }
 
-.problem-debug__section h3 {
-  padding: 6px var(--space-sm) 4px;
+.problem-debug__details:has(+ .sidebar-panes) {
+  max-block-size: 25%;
 }
 
-.debug-watch__header,
 .debug-watch__row {
   display: flex;
   align-items: center;
@@ -116,9 +117,7 @@
   gap: 4px;
 }
 
-.debug-watch__header h3 { flex: 1; padding: 0; }
-.debug-watch__header h3 button { gap: 4px; padding-inline: 0; font-weight: inherit; }
-.debug-watch > .ui-input {
+.debug-watch .ui-input {
   display: flex;
   inline-size: auto;
   block-size: auto;

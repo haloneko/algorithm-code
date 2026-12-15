@@ -1,9 +1,25 @@
 .samples {
   --menu-indent: 0px;
   --control-width: 100%;
+  display: grid;
+  grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
   container-type: inline-size;
   overflow-wrap: anywhere;
   font-size: var(--ui-font-size-small);
+}
+
+.samples > [role="tabpanel"] {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.samples__errors {
+  max-block-size: 25%;
+}
+
+.samples__cases {
+  flex: 1;
 }
 
 .samples__header,

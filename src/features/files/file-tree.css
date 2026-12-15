@@ -1,3 +1,18 @@
+.scroll-area__viewport:has(> .workbench-sidebar__items > .file-tree__root) {
+  scroll-padding-block-start: var(--sidebar-row-height);
+}
+
+.file-tree__root > .file-tree__folder-toggle,
+.file-tree__root > .file-tree__edit {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+}
+
+.workbench-sidebar .file-tree__root > :where(.file-tree__folder-toggle, .file-tree__edit) {
+  background: var(--sidebar-background);
+}
+
 .file-tree__row {
   display: flex;
   align-items: center;

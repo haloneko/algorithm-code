@@ -2,6 +2,7 @@ import { useId, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { Icon } from "../../shared/Icon";
 import { Select } from "../../shared/ui/Fields";
+import { ScrollArea } from "../../shared/ui/ScrollArea";
 import { SidebarDisclosure } from "../../workspace/SidebarDisclosure";
 import { runStatus } from "../problem/localRun";
 import { SampleModes } from "./SampleModes";
@@ -158,9 +159,11 @@ function SampleList({ suite }: { suite: Suite }) {
           </span>}
         </div>
       )}
-      {samples.map((sample, index) => (
-        <SampleCase key={sample.id} sample={sample} verdict={verdicts[index]} suite={suite} number={index + 1} autoFocus={added === sample.id} />
-      ))}
+      <ScrollArea className="samples__cases" orientation="vertical">
+        {samples.map((sample, index) => (
+          <SampleCase key={sample.id} sample={sample} verdict={verdicts[index]} suite={suite} number={index + 1} autoFocus={added === sample.id} />
+        ))}
+      </ScrollArea>
       <button type="button" className="samples__add" onClick={addSample}>
         <Icon name="plus" size={15} />
         {t("sampleAdd")}
@@ -187,9 +190,13 @@ export function SamplePanel({ active }: { active?: boolean }) {
         </button>
       </header>
       <SampleModes mode={mode} onChange={setMode}>
-        {suite.loadError && <p role="alert">{t("sampleLoadError", { error: suite.loadError })}</p>}
-        {suite.saveError && <p role="alert">{t("sampleSaveError", { error: suite.saveError })}</p>}
-        {suite.stopError && <p role="alert">{suite.stopError}</p>}
+        {(suite.loadError || suite.saveError || suite.stopError) && (
+          <ScrollArea className="samples__errors" orientation="vertical">
+            {suite.loadError && <p role="alert">{t("sampleLoadError", { error: suite.loadError })}</p>}
+            {suite.saveError && <p role="alert">{t("sampleSaveError", { error: suite.saveError })}</p>}
+            {suite.stopError && <p role="alert">{suite.stopError}</p>}
+          </ScrollArea>
+        )}
         {entry && (
           <label className="samples__entry" title={t("sampleEntryHint")}>
             {t("sampleEntry")}

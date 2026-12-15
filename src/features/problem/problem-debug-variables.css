@@ -1,25 +1,12 @@
 .problem-debug__variables {
-  padding-block-end: 4px;
+  --pane-weight: 300;
 }
 
-.problem-debug-variable__heading,
 .problem-debug-variable__row {
   display: flex;
   align-items: center;
   min-inline-size: 0;
   min-block-size: 22px;
-}
-
-.problem-debug-variable__heading {
-  justify-content: space-between;
-  gap: 4px;
-  min-block-size: 26px;
-  padding-inline: var(--space-sm);
-}
-
-.problem-debug__variables .problem-debug-variable__heading h3 {
-  min-inline-size: 0;
-  padding: 0;
 }
 
 .problem-debug__variables button.problem-debug-variable__collapse {
@@ -48,10 +35,6 @@
   gap: 4px;
   padding-inline: 0 2px;
   border-radius: 3px;
-}
-
-.problem-debug-variable__heading .problem-debug-variable__disclosure {
-  font-weight: 600;
 }
 
 .problem-debug-variable__disclosure > span:last-child {

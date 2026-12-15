@@ -161,7 +161,6 @@ function TreeNode({ entry, depth, revision, selection, root = false }: {
     }
   }
 
-  // The empty space below the tree belongs to the sidebar's scroll viewport.
   const openBackgroundMenu = useEffectEvent((event: MouseEvent) => {
     if (event.target !== event.currentTarget || anchor.current?.closest("[inert]")) return;
     event.preventDefault();
@@ -182,7 +181,7 @@ function TreeNode({ entry, depth, revision, selection, root = false }: {
   }, [root, editing]);
 
   const creating = editing === "create" || editing === "createFolder";
-  return <li style={indent(depth)}>
+  return <li className={root ? "file-tree__root" : undefined} style={indent(depth)}>
     {editing === "rename" ?
       <NameField directory={isDirectory} initial={name} onCancel={() => setEditing(undefined)}
         onSave={name => files.editFolderFile(entry, { action: "rename", name })} /> :

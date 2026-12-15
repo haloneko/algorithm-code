@@ -6,6 +6,7 @@ import { type TemplateDefinition, openTemplateFolder } from "../../shared/editor
 import { useFileSession } from "../../shared/fileSession";
 import { Icon } from "../../shared/Icon";
 import { Input, Select, Switch } from "../../shared/ui/Fields";
+import { ScrollArea } from "../../shared/ui/ScrollArea";
 import { SidebarDisclosure } from "../../workspace/SidebarDisclosure";
 import "./templates.css";
 
@@ -161,36 +162,40 @@ export function TemplatePanel({ active = true }: { active?: boolean }) {
       <button className="templates-tool" title={t("templateRefresh")} aria-label={t("templateRefresh")}
         onClick={() => refresh(n => n + 1)}><Icon name="refresh" /></button>
     </header>
-    {draft && <form onSubmit={event => { event.preventDefault(); void save(); }}>
-      <strong>{form.previous ? t("templateEdit") : t("templateNew")}</strong>
-      <Select value={draft.language} options={codeLanguageOptions} aria-label={t("templateLang")}
-        onValueChange={language => patch({ language })} />
-      <label>{t("templateTrigger")}
-        <Input autoFocus required pattern="![\p{L}\p{N}_\-]+" value={draft.trigger}
-          onChange={e => patch({ trigger: "!" + e.target.value.replace(/^!+/, "") })} />
-      </label>
-      <label>{t("templateFile")}
-        <Input disabled={!!form.previous} placeholder={defaultName} value={draft.file}
-          onChange={e => patch({ file: e.target.value })} />
-      </label>
-      <Input aria-label={t("templateDescription")} placeholder={t("templateDescription")}
-        value={draft.description} onChange={e => patch({ description: e.target.value })} />
-      <label className="templates-row">{t("templateSnippet")}
-        <Switch checked={draft.snippet} onChange={e => patch({ snippet: e.target.checked })} />
-      </label>
-      <div className="templates-row">
-        <button disabled={busy} type="submit">{t("save")}</button>
-        <button disabled={busy} type="button" onClick={() => { setForm(undefined); setError(""); }}>{t("cancel")}</button>
-      </div>
-      {form.previous && <button type="button" disabled={busy} title={t("templateKeep")}
-        onClick={() => save(true)}>{t("templateDisable")}</button>}
-    </form>}
-    {error && <p role="alert">{error}</p>}
-    {directory?.errors.map((message, i) => <p key={i} role="alert">{message}</p>)}
-    {renderTree(tree)}
-    <button className="templates-config" disabled={busy} aria-current={selected(manifest)} onClick={() => open(manifest)}>
-      <Icon name="editor" />{manifest}
-    </button>
-    <button onClick={() => openTemplateFolder().catch(showError)}>{t("templateOpen")}</button>
+    {(draft || error || !!directory?.errors.length) && <ScrollArea className="templates-details" orientation="vertical">
+      {draft && <form onSubmit={event => { event.preventDefault(); void save(); }}>
+        <strong>{form.previous ? t("templateEdit") : t("templateNew")}</strong>
+        <Select value={draft.language} options={codeLanguageOptions} aria-label={t("templateLang")}
+          onValueChange={language => patch({ language })} />
+        <label>{t("templateTrigger")}
+          <Input autoFocus required pattern="![\p{L}\p{N}_\-]+" value={draft.trigger}
+            onChange={e => patch({ trigger: "!" + e.target.value.replace(/^!+/, "") })} />
+        </label>
+        <label>{t("templateFile")}
+          <Input disabled={!!form.previous} placeholder={defaultName} value={draft.file}
+            onChange={e => patch({ file: e.target.value })} />
+        </label>
+        <Input aria-label={t("templateDescription")} placeholder={t("templateDescription")}
+          value={draft.description} onChange={e => patch({ description: e.target.value })} />
+        <label className="templates-row">{t("templateSnippet")}
+          <Switch checked={draft.snippet} onChange={e => patch({ snippet: e.target.checked })} />
+        </label>
+        <div className="templates-row">
+          <button disabled={busy} type="submit">{t("save")}</button>
+          <button disabled={busy} type="button" onClick={() => { setForm(undefined); setError(""); }}>{t("cancel")}</button>
+        </div>
+        {form.previous && <button type="button" disabled={busy} title={t("templateKeep")}
+          onClick={() => save(true)}>{t("templateDisable")}</button>}
+      </form>}
+      {error && <p role="alert">{error}</p>}
+      {directory?.errors.map((message, i) => <p key={i} role="alert">{message}</p>)}
+    </ScrollArea>}
+    <ScrollArea className="templates-tree" orientation="vertical">
+      {renderTree(tree)}
+      <button className="templates-config" disabled={busy} aria-current={selected(manifest)} onClick={() => open(manifest)}>
+        <Icon name="editor" />{manifest}
+      </button>
+      <button onClick={() => openTemplateFolder().catch(showError)}>{t("templateOpen")}</button>
+    </ScrollArea>
   </nav>;
 }
