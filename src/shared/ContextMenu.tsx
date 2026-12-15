@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import { commands, shortcutFor, type TitledCommandId } from "./commands";
 import { formatShortcut } from "./keybindings";
 import { useSettings } from "./settings";
 import { ScrollArea } from "./ui/ScrollArea";
+import { useMenuMotion } from "./ui/useMenuMotion";
 import "./ui/floating-surface.css";
 import "./context-menu.css";
 
@@ -32,6 +33,8 @@ interface ContextMenuProps {
 
 export function ContextMenu({ x, y, label, entries, anchor, onDismiss }: ContextMenuProps) {
   const menu = useRef<HTMLDivElement>(null);
+  const menuRef = useMenuMotion(menu);
+  const [keyboardNavigation, setKeyboardNavigation] = useState(false);
   const { settings } = useSettings();
 
   useLayoutEffect(() => {
@@ -44,9 +47,9 @@ export function ContextMenu({ x, y, label, entries, anchor, onDismiss }: Context
     const top = Math.max(gap, Math.min(y, window.innerHeight - height - gap));
     element.style.left = `${left}px`;
     element.style.top = `${top}px`;
-    const originX = Math.max(0, Math.min(width, x - left));
-    const originY = Math.max(0, Math.min(height, y - top));
-    element.style.transformOrigin = `${originX}px ${originY}px`;
+    const originX = x - left > width / 2 ? "right" : "left";
+    const originY = y - top > height / 2 ? "bottom" : "top";
+    element.style.transformOrigin = `${originX} ${originY}`;
     const active = document.activeElement;
     if (!element.contains(active) || active?.matches("button:disabled")) {
       const first = element.querySelector<HTMLButtonElement>("button:enabled") ?? element;
@@ -94,11 +97,14 @@ export function ContextMenu({ x, y, label, entries, anchor, onDismiss }: Context
     }
 
     event.preventDefault();
+    setKeyboardNavigation(true);
     items[next]?.focus();
   }
 
   return createPortal(
-    <ScrollArea ref={menu} className="floating-surface context-menu" role="menu" aria-label={label} tabIndex={-1}
+    <ScrollArea ref={menuRef} className="floating-surface menu-surface context-menu" role="menu" aria-label={label} tabIndex={-1}
+      data-keyboard={keyboardNavigation || undefined}
+      onPointerMove={keyboardNavigation ? () => setKeyboardNavigation(false) : undefined}
       orientation="vertical" focusScrollbar={false} onKeyDown={handleKeyDown}>
       {entries.map((entry) => {
         const { run, separated } = entry;

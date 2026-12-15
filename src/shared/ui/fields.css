@@ -192,6 +192,10 @@
   font-size: var(--ui-font-size-control);
 }
 
+.ui-select-popup > .scroll-area__viewport {
+  position: relative;
+}
+
 .ui-select__option {
   display: flex;
   align-items: center;
@@ -221,15 +225,6 @@
   .ui-select__chevron {
     transition: transform 120ms ease-out;
   }
-
-  .ui-select-popup {
-    animation: ui-select-open 110ms ease-out;
-  }
-}
-
-@keyframes ui-select-open {
-  from { opacity: 0.55; }
-  to { opacity: 1; }
 }
 
 .ui-switch {

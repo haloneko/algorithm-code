@@ -9,9 +9,29 @@
   .floating-surface {
     animation: floating-surface-open 125ms cubic-bezier(0.2, 0.75, 0.25, 1);
   }
+
+  .menu-surface {
+    animation: menu-open 230ms cubic-bezier(0.18, 1, 0.34, 1) backwards;
+  }
+
+  .menu-surface[inert] {
+    pointer-events: none;
+    animation: menu-close 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
 }
 
 @keyframes floating-surface-open {
   from { transform: scale(0.96); }
   to { transform: none; }
+}
+
+@keyframes menu-open {
+  from { opacity: 0.2; transform: scale(0.9); }
+  /* Finish the fade in about 80ms while the scale continues to settle. */
+  35% { opacity: 1; }
+  to { transform: scale(1); }
+}
+
+@keyframes menu-close {
+  to { opacity: 0; transform: scale(0.99); }
 }
