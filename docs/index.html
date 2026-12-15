@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f9fc">
+  <title>Algorithm Code — C++ / Python 算法编辑器与可视化调试</title>
+  <meta name="description" content="Algorithm Code 是面向算法练习与编程竞赛的开源 C++ / Python 编辑器，支持批量运行样例、断点调试、逐行变量值、图算法可视化和动态规划表。下载 Windows 版，查看实际功能演示与源码开发说明。">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="canonical" href="https://haloneko.github.io/algorithm-code/">
+  <meta property="og:site_name" content="Algorithm Code">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:url" content="https://haloneko.github.io/algorithm-code/">
+  <meta property="og:title" content="Algorithm Code — C++ / Python 算法编辑器与可视化调试">
+  <meta property="og:description" content="批量运行样例、断点调试、逐行查看变量，用图算法可视化与动态规划表看清执行过程。开源桌面编辑器，提供 Windows 版下载。">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/graph-walk.webp">
+  <meta property="og:image:type" content="image/webp">
+  <meta property="og:image:width" content="1261">
+  <meta property="og:image:height" content="714">
+  <meta property="og:image:alt" content="Algorithm Code 图算法调试界面：代码、变量和邻接表图并排显示">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Algorithm Code — C++ / Python 算法编辑器与可视化调试">
+  <meta name="twitter:description" content="批量运行样例、断点调试、逐行查看变量，用图算法可视化与动态规划表看清执行过程。提供 Windows 版下载。">
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/graph-walk.webp">
+  <meta name="twitter:image:alt" content="Algorithm Code 图算法调试界面：代码、变量和邻接表图并排显示">
+  <link rel="preconnect" href="https://raw.githubusercontent.com">
+  <link rel="icon" href="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/app-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./site.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://haloneko.github.io/algorithm-code/#website",
+        "url": "https://haloneko.github.io/algorithm-code/",
+        "name": "Algorithm Code",
+        "inLanguage": "zh-CN"
+      },
+      {
+        "@type": "WebPage",
+        "@id": "https://haloneko.github.io/algorithm-code/#webpage",
+        "url": "https://haloneko.github.io/algorithm-code/",
+        "name": "Algorithm Code — C++ / Python 算法编辑器与可视化调试",
+        "description": "面向算法练习与编程竞赛的开源 C++ / Python 编辑器，支持批量运行样例、断点调试、逐行变量值、图算法可视化和动态规划表。",
+        "inLanguage": "zh-CN",
+        "isPartOf": { "@id": "https://haloneko.github.io/algorithm-code/#website" },
+        "mainEntity": { "@id": "https://haloneko.github.io/algorithm-code/#app" }
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://haloneko.github.io/algorithm-code/#app",
+        "name": "Algorithm Code",
+        "url": "https://haloneko.github.io/algorithm-code/",
+        "description": "支持 C++ 和 Python 的算法桌面编辑器，提供批量样例运行、单步调试、图与二维数组可视化。",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Windows",
+        "license": "https://github.com/haloneko/algorithm-code/blob/main/LICENSE",
+        "downloadUrl": "https://github.com/haloneko/algorithm-code/releases/latest",
+        "releaseNotes": "https://github.com/haloneko/algorithm-code/releases",
+        "sameAs": "https://github.com/haloneko/algorithm-code",
+        "screenshot": "https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/graph-walk.webp",
+        "featureList": ["C++ 与 Python 代码编辑", "ACM 与核心模式批量运行样例", "断点与单步调试", "逐行变量值", "图算法可视化", "动态规划二维表", "代码模板", "变量重命名"]
+      }
+    ]
+  }
+  </script>
+  <script src="./site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="header">
+    <div class="header-inner wrap">
+      <a class="brand" href="#" aria-label="Algorithm Code 首页">
+        <img src="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/app-icon.svg" width="31" height="31" alt="">
+        <span>Algorithm Code</span>
+      </a>
+      <nav aria-label="主导航">
+        <a href="#features">特色功能</a>
+        <a href="#workflow">日常写题</a>
+        <a href="#getting-started">下载与安装</a>
+      </nav>
+      <a class="repo-link" href="https://github.com/haloneko/algorithm-code">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .8a11.2 11.2 0 0 0-3.54 21.83c.56.1.77-.24.77-.54v-2.1c-3.13.68-3.8-1.33-3.8-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.72 1.16 1.72 1.16 1 1.72 2.63 1.22 3.27.94.1-.73.4-1.22.71-1.5-2.5-.28-5.12-1.25-5.12-5.54 0-1.23.44-2.23 1.15-3.02-.11-.28-.5-1.43.11-2.98 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.6 0c2.14-1.45 3.08-1.15 3.08-1.15.61 1.55.22 2.7.11 2.98.72.79 1.15 1.79 1.15 3.02 0 4.3-2.63 5.25-5.13 5.53.4.35.76 1.04.76 2.1v3.08c0 .3.2.65.77.54A11.2 11.2 0 0 0 12 .8Z"/></svg>
+        <span>GitHub</span><span aria-hidden="true">↗</span>
+      </a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap">
+      <div class="eyebrow"><span class="status-dot"></span> 为 C++ 和 Python 算法练习而作</div>
+      <h1>写下思路，<br><span>看清每一步。</span></h1>
+      <p class="hero-description">开源的 C++ / Python 算法编辑器，支持批量运行样例与单步调试。<br>把变量的变化、图的遍历和动态规划表，放在眼前。</p>
+      <div class="hero-actions">
+        <a class="button primary" href="https://github.com/haloneko/algorithm-code/releases/latest">下载 Windows 版 <span aria-hidden="true">↓</span></a>
+        <a class="button quiet" href="#features">看看实际演示 <span aria-hidden="true">↓</span></a>
+      </div>
+      <div class="hero-note"><span>本地运行</span><i aria-hidden="true"></i><span>桌面应用</span><i aria-hidden="true"></i><span>Apache 2.0 开源</span></div>
+    </section>
+
+    <section id="features" class="showcase wrap" aria-labelledby="showcase-title">
+      <div class="section-top">
+        <div><span class="section-index">01 / 看见执行过程</span><h2 id="showcase-title">让代码旁边，多一点答案。</h2></div>
+        <p>这些演示都来自实际编辑器界面。</p>
+      </div>
+      <div class="feature-tabs" role="tablist" aria-label="选择特色功能演示">
+        <button id="tab-graph" type="button" role="tab" aria-selected="true" aria-controls="feature-panel" data-demo="graph-walk"><span class="tab-icon" aria-hidden="true">⌘</span>图算法可视化</button>
+        <button id="tab-grid" type="button" role="tab" aria-selected="false" aria-controls="feature-panel" tabindex="-1" data-demo="grid"><span class="tab-icon" aria-hidden="true">▦</span>动态规划表</button>
+        <button id="tab-values" type="button" role="tab" aria-selected="false" aria-controls="feature-panel" tabindex="-1" data-demo="inline-values"><span class="tab-icon" aria-hidden="true">{ }</span>逐行变量值</button>
+      </div>
+      <div id="feature-panel" role="tabpanel" aria-labelledby="tab-graph" tabindex="0">
+        <div class="demo media featured" data-demo="graph-walk">
+          <a class="media-open" href="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/graph-walk.gif" aria-label="放大图算法可视化演示">
+            <img src="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/graph-walk.webp" width="1261" height="714" alt="代码与邻接表图并排，u 和 v 指向当前边，顶点颜色表示处理状态" fetchpriority="high">
+            <span class="expand-hint"><span aria-hidden="true">⤢</span> 点击放大</span>
+          </a>
+          <div class="media-controls">
+            <span><span class="status-dot"></span> <span class="demo-caption">图与变量一起变化</span></span>
+            <button class="play-toggle" type="button" aria-pressed="false">播放演示 <span aria-hidden="true">▶</span></button>
+          </div>
+        </div>
+        <div class="feature-description" data-feature="graph-walk">
+          <h3>图算法可视化：看清当前处理的边。</h3>
+          <div><p>把邻接表、邻接矩阵或边列表直接画成图。绑定变量 u、v 和状态数组 vis，单步或继续执行时，指针与顶点颜色跟着更新。</p>
+          <p class="small-note">支持边权、边颜色，以及不同栈帧中的变量绑定。</p></div>
+        </div>
+        <div class="feature-description" data-feature="grid" hidden>
+          <h3>动态规划表：看懂每一次状态转移。</h3>
+          <div><p>把二维数组展开成表格，用 i、j 标出当前位置。开启热力图，观察状态转移如何逐格推进。图中的路径数最终得到 15 + 20 = 35。</p>
+          <p class="small-note">支持本步变化标记、坐标指针和路径显示。</p></div>
+        </div>
+        <div class="feature-description" data-feature="inline-values" hidden>
+          <h3>逐行变量值：保留每一步的计算结果。</h3>
+          <div><p>单步执行后，在赋值行旁查看当时的变量值。停在 print(score) 时，变量栏显示 27，代码旁仍保留 10 → 15 → 30 → 27 的计算过程。</p>
+          <p class="small-note">Python 支持直接运行到断点。C++ 保留单步时观察到的值，无法还原连续运行跳过的中间值。</p></div>
+        </div>
+      </div>
+      <noscript><p>更多演示可直接打开 <a href="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/grid.gif">动态规划表</a> 和 <a href="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/inline-values.gif">逐行变量值</a>。</p></noscript>
+    </section>
+
+    <section id="workflow" class="workflow section-space">
+      <div class="wrap">
+        <div class="section-top">
+          <div><span class="section-index">02 / 日常写题</span><h2>从第一行，到所有样例通过。</h2></div>
+          <p>少些重复操作，多些思考时间。</p>
+        </div>
+        <div class="basics-grid">
+          <article class="feature-card">
+            <div class="card-copy"><span class="card-number">01</span><h3>从熟悉的模板开始</h3><p>输入 <code>!cpp</code> 或 <code>!py</code> 展开模板，光标直接落在解题函数中。</p><span class="card-tag">代码模板</span></div>
+            <div class="demo media compact" data-demo="template">
+              <a class="media-open" href="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/template.gif" aria-label="放大代码模板演示"><img src="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/template.webp" width="945" height="701" loading="lazy" alt="输入 !cpp 后展开完整的 C++ 模板"><span class="expand-hint" aria-hidden="true">⤢ 放大</span></a>
+              <div class="media-controls"><span>!cpp → solve()</span><button class="play-toggle" type="button" aria-pressed="false">播放演示 <span aria-hidden="true">▶</span></button></div>
+            </div>
+          </article>
+          <article class="feature-card">
+            <div class="card-copy"><span class="card-number">02</span><h3>改名，先看改了哪里</h3><p><kbd>F2</kbd> 重命名，<kbd>Ctrl + Enter</kbd> 预览引用。同一函数内的修改一起完成。</p><span class="card-tag">作用域内重命名</span></div>
+            <div class="demo media compact" data-demo="rename">
+              <a class="media-open" href="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/rename.gif" aria-label="放大变量重命名演示"><img src="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/rename.webp" width="980" height="595" loading="lazy" alt="预览将 ans 改为 total 的三处引用，其他函数保持原样"><span class="expand-hint" aria-hidden="true">⤢ 放大</span></a>
+              <div class="media-controls"><span>ans → total</span><button class="play-toggle" type="button" aria-pressed="false">播放演示 <span aria-hidden="true">▶</span></button></div>
+            </div>
+          </article>
+          <article class="feature-card">
+            <div class="card-copy"><span class="card-number">03</span><h3>一次跑完多组样例</h3><p>粘贴输入与预期输出，点击「运行全部」。每组结果、耗时和通过数都能查看。</p><span class="card-tag">ACM 模式</span></div>
+            <div class="demo media compact" data-demo="acm">
+              <a class="media-open" href="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/acm.gif" aria-label="放大批量运行样例演示"><img src="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/acm.webp" width="1043" height="767" loading="lazy" alt="求和程序运行两组样例，顶部汇总显示通过 2/2"><span class="expand-hint" aria-hidden="true">⤢ 放大</span></a>
+              <div class="media-controls"><span>2 组输入，一次验证</span><button class="play-toggle" type="button" aria-pressed="false">播放演示 <span aria-hidden="true">▶</span></button></div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="case-study section-space wrap" id="debugging">
+      <div class="section-top">
+        <div><span class="section-index">03 / 一次真实排错</span><h2>第一组过了，第二组为什么错？</h2></div>
+        <span class="case-label">有向图 · 核心模式</span>
+      </div>
+      <p class="case-intro">把 <code>[u, v]</code> 存成邻接表。如果样例里正好有两条相反的边，把方向写反也能通过。换一组数据，问题就出现了。</p>
+      <div class="case-grid">
+        <article>
+          <div class="case-heading"><span class="step-number">1</span><div><h3>在图里找出反向的边</h3><p>直接调试失败样例，右键变量 <code>g</code> 绘图。顶点 0 应该向外连出两条边，箭头却都指向了它。</p></div></div>
+          <div class="demo media" data-demo="graph-debug">
+            <a class="media-open" href="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/graph-debug.gif" aria-label="放大失败样例调试演示"><img src="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/graph-debug.webp" width="1218" height="695" loading="lazy" alt="调试第二组样例，图中两条错误的边都指向顶点 0"><span class="expand-hint" aria-hidden="true">⤢ 点击放大</span></a>
+            <div class="media-controls"><span>断点 → 变量 → 图</span><button class="play-toggle" type="button" aria-pressed="false">播放演示 <span aria-hidden="true">▶</span></button></div>
+          </div>
+        </article>
+        <article>
+          <div class="case-heading"><span class="step-number">2</span><div><h3>修正一行，验证所有样例</h3><p>将 <code>g[v].append(u)</code> 改为 <code>g[u].append(v)</code>。核心模式直接调用函数、比对返回值，通过数变成 2/2。</p></div></div>
+          <div class="demo media" data-demo="samples">
+            <a class="media-open" href="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/samples.gif" aria-label="放大修复后重新运行演示"><img src="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/samples.webp" width="1102" height="783" loading="lazy" alt="改正存储方向，重新运行后两组样例全部通过"><span class="expand-hint" aria-hidden="true">⤢ 点击放大</span></a>
+            <div class="media-controls"><span class="success-text">通过 1/2 → 2/2</span><button class="play-toggle" type="button" aria-pressed="false">播放演示 <span aria-hidden="true">▶</span></button></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="getting-started" class="getting-started section-space">
+      <div class="wrap start-grid">
+        <div>
+          <span class="section-index">04 / 在本机开始</span>
+          <h2>下一道题，<br>从这里开始。</h2>
+          <p>当前提供 Windows 版。前往发行页，在 Assets 中下载 <code>algorithm-code.exe</code>，即可启动应用。</p>
+          <div class="start-actions"><a class="button primary" href="https://github.com/haloneko/algorithm-code/releases/latest">下载 Windows 版 <span aria-hidden="true">↓</span></a><a class="text-link" href="https://github.com/haloneko/algorithm-code/releases">查看更新记录 ↗</a></div>
+          <div class="tool-row"><strong>C++</strong><span>g++ / clang++，调试另需 GDB</span></div>
+          <div class="tool-row"><strong>Python</strong><span>Python 3，内置调试支持</span></div>
+          <p class="small-note">应用使用本机编译器或解释器。工具加入 PATH 后重启应用，在「设置 → 运行与调试」中运行自检。</p>
+        </div>
+        <div class="install-card">
+          <div class="install-heading"><span>从源码启动</span><span class="mono">LOCAL DEVELOPMENT</span></div>
+          <p>想参与开发或自行构建？准备 Node.js 22.12+、Rust 和 <a href="https://v2.tauri.app/start/prerequisites/">Tauri 2 系统依赖</a>，下载并解压源码，在项目目录运行。</p>
+          <div class="terminal">
+            <div class="terminal-heading"><span><i></i><i></i><i></i></span><button type="button" id="copy-commands">复制命令</button></div>
+            <pre><code><span class="prompt">$</span> npm ci
+<span class="prompt">$</span> npm run tauri dev</code></pre>
+          </div>
+          <div class="start-actions"><a class="text-link" href="https://github.com/haloneko/algorithm-code/archive/refs/heads/main.zip">下载源码 ↓</a><a class="text-link" href="https://github.com/haloneko/algorithm-code#快速开始">完整开发说明 ↗</a></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap footer">
+    <a class="brand" href="#"><img src="https://raw.githubusercontent.com/haloneko/algorithm-code/refs/heads/images-1/docs/images/app-icon.svg" width="25" height="25" alt=""><span>Algorithm Code</span></a>
+    <span>为算法练习，保留专注。</span>
+    <div><a href="https://github.com/haloneko/algorithm-code/releases">发行版本 ↗</a><a href="https://github.com/haloneko/algorithm-code">GitHub ↗</a><a href="https://github.com/haloneko/algorithm-code/blob/main/LICENSE">Apache 2.0</a></div>
+  </footer>
+  <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
+  <dialog class="lightbox" aria-labelledby="lightbox-title">
+    <div class="lightbox-header"><h2 id="lightbox-title">功能演示</h2><button class="close-lightbox" type="button" aria-label="关闭放大的演示">关闭 <span aria-hidden="true">×</span></button></div>
+    <div class="demo media" data-demo="graph-walk">
+      <img width="1261" height="714" alt="放大的功能演示">
+      <div class="media-controls"><span class="demo-caption">按 Esc 关闭</span><button class="play-toggle" type="button" aria-pressed="false">播放演示 <span aria-hidden="true">▶</span></button></div>
+    </div>
+  </dialog>
+</body>
+</html>
