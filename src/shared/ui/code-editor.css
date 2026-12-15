@@ -317,7 +317,7 @@
   block-size: 1em;
   padding: 0;
   background-color: currentColor;
-  mask: url("../icons/chevron-right.svg") center / contain no-repeat;
+  mask: url("../icons/chevron-right.svg?no-inline") center / contain no-repeat;
 }
 
 .cm-foldGutter .cm-foldOpen {
