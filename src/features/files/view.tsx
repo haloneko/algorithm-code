@@ -26,7 +26,7 @@ import { cursorTarget } from "./runToCursor";
 import { EditorPathBar } from "./EditorPathBar";
 import { canLoadDebugVariables, isDebugActive, ProblemDebugContext, type DebugSample } from "../problem/localDebug";
 import { debugHover } from "../problem/debugHover";
-import { debugInlineValues, setInlineValues } from "../problem/debugInlineValues";
+import { assignmentTargets, debugInlineValues, setInlineValues } from "../problem/debugInlineValues";
 import { useDelayedBusy } from "../problem/useDelayedBusy";
 import { useCoreEnvironment } from "../samples/useCoreEnvironment";
 import type { WorkspaceViewOptions, WorkspaceViewProps } from "../../workspace/views";
@@ -153,7 +153,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
 
   // Reading a page toggles readingVariables but does not change the paused snapshot.
   const paused = debug && canLoadDebugVariables(debug) ? debug : undefined;
-  const { variables, globalsReference, loadVariableChildren, variableRevision } = paused ?? {};
+  const { variables, inlineValues, globalsReference, loadVariableChildren, variableRevision } = paused ?? {};
   useLayoutEffect(() => {
     if (!view || view !== editor.current) return;
     const controller = new AbortController();
@@ -161,10 +161,13 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
       ? debugHover({ variables, globalsReference, loadVariableChildren }, controller.signal) : [];
     view.dispatch({ effects: [
       debugValues.reconfigure(hover),
-      ...(keepPosition ? [] : [setInlineValues.of(variables && pausedLine ? { line: pausedLine, variables } : undefined)]),
+      ...(keepPosition ? [] : [setInlineValues.of(variables && pausedLine ? {
+        line: pausedLine, variables, history: inlineValues,
+      } : undefined)]),
     ] });
     return () => controller.abort();
-  }, [view, debugValues, keepPosition, pausedLine, variables, globalsReference, loadVariableChildren, variableRevision]);
+  }, [view, debugValues, keepPosition, pausedLine, variables, inlineValues, globalsReference,
+    loadVariableChildren, variableRevision]);
 
   useLayoutEffect(() => {
     if (files.language) view?.dispatch({ effects: setDiagnosticOptions.of({ environment, locale: diagnosticLocale }) });
@@ -196,6 +199,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     const source = editor.current?.state.doc.toString() ?? current.text;
     if (!workspace || !current.language || !source.trim()) return;
     return workspace.start(debugId, { language: current.language, source, sourcePath: current.path,
+      assignmentTargets: line => editor.current ? assignmentTargets(editor.current.state, line) : new Map(),
       breakpoints: breakpoints.current, readBreakpoints: () => breakpoints.current }, sample);
   }, [debugId]);
   const registerLaunch = debuggerWorkspace?.registerLaunch;

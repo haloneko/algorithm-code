@@ -221,11 +221,19 @@ enum DebugVariableGroup {
     Class,
 }
 
+#[derive(Deserialize, Serialize)]
+struct DebugInlineValues {
+    line: u32,
+    variables: Vec<DebugVariable>,
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DebugFrameVariables {
     variables: Vec<DebugVariable>,
     globals_reference: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inline_values: Option<Vec<DebugInlineValues>>,
 }
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -1287,6 +1295,85 @@ mod tests {
             .unwrap();
         assert_eq!(v.value, "8");
         assert_eq!(v.previous.as_ref().map(|old| old.value.as_str()), Some("7"));
+    }
+
+    #[test]
+    fn python_inline_values_keep_each_completed_assignment() {
+        if find_python().is_none() {
+            return;
+        }
+        let active = active();
+        let source = "a = 1\na += 1\na -= 1\npass\n";
+        let values = |snapshot: &DebugSnapshot| {
+            let data = serde_json::to_value(snapshot).unwrap();
+            let mut rows = data["inlineValues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    let variable = &row["variables"][0];
+                    assert_eq!(variable["name"], "a");
+                    assert_eq!(variable["type"], "int");
+                    (
+                        row["line"].as_u64().unwrap(),
+                        variable["value"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            rows.sort();
+            rows
+        };
+        let expected = [
+            (1, "1".to_owned()),
+            (2, "2".to_owned()),
+            (3, "1".to_owned()),
+        ];
+        let (_, at_breakpoint) =
+            start_session(request(EditorLanguage::Python, source, &[4]), &active).unwrap();
+        assert_eq!(at_breakpoint.location.line, Some(4));
+        assert_eq!(values(&at_breakpoint), expected);
+        let (mut session, entry) =
+            start_session(request(EditorLanguage::Python, source, &[]), &active).unwrap();
+        assert!(values(&entry).is_empty());
+        for count in 1..=3 {
+            let paused = session
+                .step(
+                    &DebugStepRequest {
+                        session_id: 1,
+                        action: DebugAction::StepOver,
+                        breakpoints: vec![],
+                    },
+                    &active,
+                )
+                .unwrap();
+            assert_eq!(values(&paused), expected[..count]);
+        }
+    }
+
+    #[test]
+    fn python_inline_values_are_local_to_the_inspected_frame() {
+        if find_python().is_none() {
+            return;
+        }
+        let active = active();
+        let source = "def f():\n    a = 2\n    if a < 0:\n        a = 0\n    a += 1\n    return a\na = 8\nresult = f()\n";
+        let (mut session, paused) =
+            start_session(request(EditorLanguage::Python, source, &[6]), &active).unwrap();
+        let rows = paused.location.scope.inline_values.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .any(|r| r.line == 2 && r.variables[0].value == "2"));
+        assert!(rows
+            .iter()
+            .any(|r| r.line == 5 && r.variables[0].value == "3"));
+        let caller = session
+            .inspect(paused.location.frames[1].id, false, &active)
+            .unwrap();
+        let rows = caller.inline_values.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].line, 7);
+        assert_eq!(rows[0].variables[0].value, "8");
     }
 
     #[test]

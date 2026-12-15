@@ -134,6 +134,7 @@ impl Debugger {
         })?;
         Ok(DebugFrameVariables {
             variables,
+            inline_values: None,
             globals_reference: Some(self.variables.register(VariableTarget::Page {
                 frame,
                 source: ChildSource::Globals { offset: 0 },
