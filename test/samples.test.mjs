@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadModules } from "./loadModules.mjs";
 
-const [{ clearResults, firstSample, recordResult, sampleVerdict, summarizeSamples }, { coreInput, coreResult, defaultEntry, findEntries }] =
+const [{ firstSample, isPending, recordResult, sampleVerdict, summarizeSamples }, { coreInput, coreResult, defaultEntry, findEntries }] =
   await loadModules("/src/features/samples/samples.ts", "/src/features/samples/core/index.ts");
 
 function judge(stdout, expected, status = "success") {
@@ -38,7 +38,7 @@ test("Summary separates judged cases from unchecked runs and preserves zero dura
   assert.deepEqual(summarizeSamples(done), {
     verdicts: ["passed", "wrong", "success"], checked: 2, passed: 1, durationMs: 11,
   });
-  assert.equal(summarizeSamples(clearResults(done)).durationMs, undefined);
+  assert.equal(summarizeSamples([firstSample]).durationMs, undefined);
 });
 
 test("A shared compile failure contributes its duration once", () => {
@@ -64,11 +64,15 @@ test("A batch compile error applies to every selected case but not unrelated cas
   assert.deepEqual(results.map(sampleVerdict), ["idle", "compile_error", "compile_error", "compile_error"]);
 });
 
-test("Changing source hides old results without unlocking pending inputs", () => {
-  const next = recordResult(batch, { status: "success", stdout: "42" });
-  assert.deepEqual(clearResults(next).map(sampleVerdict), ["idle", "running", "queued"]);
-  const finished = recordResult(next, { status: "stopped" }, true);
-  assert.deepEqual(clearResults(finished).map(sampleVerdict), ["idle", "idle", "idle"]);
+test("Running another case leaves previous output, verdict and duration intact", () => {
+  const rows = batch.map(row => ({ ...row, expected: "2" }));
+  const next = recordResult(rows, { status: "success", stdout: "1", durationMs: 42 });
+  assert.deepEqual(next.map(isPending), [false, true, true]);
+  const done = recordResult(next, { status: "success", stdout: "2", durationMs: 5 });
+  assert.equal(done[0].result.stdout, "1");
+  assert.deepEqual(summarizeSamples(done), {
+    verdicts: ["wrong", "passed", "running"], checked: 3, passed: 1, durationMs: 47,
+  });
 });
 
 test("Core mode prefers an uncalled Solution method over helpers and free functions", () => {

@@ -23,11 +23,6 @@ export function isPending({ result }: Sample) {
   return result?.status === "running" || result?.status === "queued";
 }
 
-// Keep in-flight inputs locked until their results arrive, even when editing the source.
-export function clearResults(samples: Sample[]): Sample[] {
-  return samples.map((sample) => sample.result && !isPending(sample) ? { ...sample, result: undefined } : sample);
-}
-
 function normalizeOutput(text: string) {
   return text.trimEnd().split(/\r\n?|\n/).map((line) => line.trimEnd()).join("\n");
 }
