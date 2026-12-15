@@ -1,5 +1,6 @@
 .workbench {
   --workspace-rail-width: 52px;
+  --sidebar-resizer-width: 8px;
   --pane-tabs-height: 38px;
   --workspace-motion: 180ms cubic-bezier(0.2, 0.75, 0.25, 1);
   display: grid;
@@ -153,7 +154,6 @@
 }
 
 .workbench-sidebar-resizer {
-  --sidebar-resizer-width: 8px;
   grid-area: 1 / 2;
   justify-self: end;
   z-index: 2;
