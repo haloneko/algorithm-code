@@ -1,20 +1,21 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from "react";
 import { languageForFileName, type CodeLanguage } from "./codeLanguages";
+import { cleanFiles, watchOpenFiles } from "./fileRefresh";
 import { createFileTreeQueue, type FileShellAction } from "./fileTreeClipboard";
 import { useSettings } from "./settings";
 import { flushPendingWrites } from "./pendingWrites";
 import { t } from "../i18n";
 import { notifyDeletedDocument, openWorkspaceTarget } from "../workspace/navigation";
 
-interface NativeFile { name: string; path: string; content: string }
+export interface NativeFile { name: string; path: string; content: string; version?: string | null }
 export interface FolderEntry { name: string; path: string; isDirectory: boolean }
 interface ShellResult { moves: [FolderEntry, FolderEntry][]; pasted: FolderEntry[]; error: string | null }
 export type FileEdit = { action: "create" | "createFolder" | "rename"; name: string } | { action: "trash" };
 type OpenedPath = { kind: "file"; entry: NativeFile } | { kind: "folder"; entry: FolderEntry };
 
-interface DocumentState {
+export interface DocumentState {
   id: string;
   file?: NativeFile;
   detachedName?: string;
@@ -110,6 +111,13 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     documentsRef.current = next;
     setDocumentsState(next);
   }
+
+  // Reconnect only when the set of clean paths changes, not on every keystroke.
+  const watchedPaths = busy ? "[]" : JSON.stringify(cleanFiles(documents).map(file => file.path));
+  useEffect(() => {
+    if (!isTauri() || watchedPaths === "[]") return;
+    return watchOpenFiles(JSON.parse(watchedPaths), documentsRef, updateDocuments);
+  }, [watchedPaths]);
 
   function activate(id: string) {
     if (!documentsRef.current[id] || activeIdRef.current === id) return;
@@ -432,6 +440,7 @@ export function useFileSession(id?: string) {
   const context = useContext(Context);
   if (!context) throw new Error("FileSessionProvider is missing");
   const doc = context.documents[id ?? context.activeId] ?? draft("doc-0");
+  const lineSeparator = useMemo(() => doc.saved?.match(/\r\n?|\n/)?.[0], [doc.saved]);
   return {
     id: doc.id,
     activeId: context.activeId,
@@ -440,6 +449,7 @@ export function useFileSession(id?: string) {
     folder: context.folder,
     folderRevision: context.folderRevision,
     text: doc.text,
+    lineSeparator,
     language: documentLanguage(doc),
     templateLanguage: doc.templateLanguage,
     revision: 0,

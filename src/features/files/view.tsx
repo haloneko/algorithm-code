@@ -2,13 +2,14 @@ import { closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirro
 import { indentWithTab } from "@codemirror/commands";
 import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
 import { lintKeymap } from "@codemirror/lint";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { locale, t } from "../../i18n";
 import { useClipboardMenu } from "../../shared/ClipboardMenu";
 import { editorKeymap, shortcutFor } from "../../shared/commands";
+import { refreshEditor } from "../../shared/editor/documentChanges";
 import { canFormat, formatDocument } from "../../shared/editor/formatDocument";
 import { useSettings } from "../../shared/settings";
 import { overtype, overtypeExtension } from "../../shared/editor/overtype";
@@ -123,7 +124,11 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
         keymap.of([...closeBracketsKeymap, ...completionKeymap, ...editorKeymap, ...lintKeymap, indentWithTab]),
         codeDiagnostics(filesRef.current.language),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) filesRef.current.setText(update.state.doc.toString());
+          if (update.transactions.some(tr => tr.docChanged && !tr.annotation(Transaction.remote))) {
+            // Undoing back to a CRLF file must restore its clean state.
+            const { doc } = update.state;
+            filesRef.current.setText(doc.sliceString(0, doc.length, filesRef.current.lineSeparator));
+          }
           const currentBreakpoints = update.state.field(breakpointLines);
           if (currentBreakpoints !== update.startState.field(breakpointLines)) breakpoints.current = currentBreakpoints;
           const overwriting = update.state.field(overtype);
@@ -140,6 +145,11 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     setView(instance);
     return () => { editor.current = null; setView(undefined); instance.destroy(); };
   }, [files.revision, files.language, files.templateLanguage, readOnly, breakpointGutter, debugValues]);
+
+  useLayoutEffect(() => {
+    // Keep the running debugger's source snapshot until the session ends.
+    if (editor.current && !debugging && !files.dirty) refreshEditor(editor.current, files.text);
+  }, [files.text, files.dirty, debugging]);
 
   // Reading a page toggles readingVariables but does not change the paused snapshot.
   const paused = debug && canLoadDebugVariables(debug) ? debug : undefined;

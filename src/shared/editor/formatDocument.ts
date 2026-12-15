@@ -1,10 +1,10 @@
 import { isolateHistory } from "@codemirror/commands";
-import { diff } from "@codemirror/merge";
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { invoke } from "@tauri-apps/api/core";
 import { t } from "../../i18n";
 import type { CodeLanguage } from "../codeLanguages";
+import { documentChanges } from "./documentChanges";
 import { cppLanguage, pythonLanguage } from "./syntaxHighlighting";
 
 const pending = new WeakSet<EditorView>();
@@ -34,10 +34,7 @@ export async function formatDocument(view: EditorView, format: Formatter = nativ
   try {
     const formatted = await format(language, source);
     if (!current() || formatted === source) return;
-    // Let CodeMirror map cursors, selections and breakpoints through a single undoable edit.
-    const changes = diff(source, formatted, { scanLimit: 2048, timeout: 80 }).map(change => ({
-      from: change.fromA, to: change.toA, insert: formatted.slice(change.fromB, change.toB),
-    }));
+    const changes = documentChanges(source, formatted);
     view.dispatch({ changes, annotations: isolateHistory.of("full"), userEvent: "input.format" });
   } catch (error) {
     if (!current()) return;
