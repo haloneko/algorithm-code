@@ -606,6 +606,7 @@ mod tests {
             ..Default::default()
         };
         let request = DebugStartRequest {
+            source_path: None,
             python_imports: None,
             session_id: active.id,
             language: EditorLanguage::Cpp,
@@ -681,6 +682,7 @@ mod tests {
             ..Default::default()
         };
         let request = DebugStartRequest {
+            source_path: None,
             python_imports: None,
             session_id: active.id,
             language: EditorLanguage::Cpp,
@@ -730,6 +732,7 @@ mod tests {
         let _gdb = GDB_TEST.lock().unwrap();
         let (active, requests) = input::tests::interactive();
         let request = DebugStartRequest {
+            source_path: None,
             python_imports: None,
             session_id: active.id,
             language: EditorLanguage::Cpp,
@@ -791,6 +794,7 @@ mod tests {
         let _gdb = GDB_TEST.lock().unwrap();
         let (active, requests) = input::tests::interactive();
         let request = DebugStartRequest {
+            source_path: None,
             python_imports: None,
             session_id: active.id,
             language: EditorLanguage::Cpp,

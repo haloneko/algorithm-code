@@ -514,6 +514,8 @@ def main():
     sys.modules["__main__"] = script
     reason = "exited"
     try:
+        # Resolve the debugger's streams, breakpoints and helpers in the draft directory first.
+        os.chdir(options["cwd"])
         debugger.run(program, script.__dict__)
     except SystemExit as error:
         if error.code not in (None, 0):

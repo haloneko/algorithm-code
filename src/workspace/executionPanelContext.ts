@@ -6,7 +6,7 @@ export interface ExecutionPanelActions {
   running: boolean;
   runningSamples: boolean;
   runSamples: typeof runSamples;
-  run(language: CodeLanguage, source: string): Promise<void>;
+  run(language: CodeLanguage, source: string, sourcePath?: string): Promise<void>;
   show(): void;
   write(stream: TerminalStream, text: string): void;
 }

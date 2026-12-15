@@ -104,7 +104,7 @@ export interface LocalDebug extends DebugSession {
   watchExpressions(frameId: number, expressions: readonly string[]): Promise<readonly DebugVariable[]>;
 }
 
-type DebugSource = { language: CodeLanguage; source: string; watchPath?: string; breakpoints: readonly number[]; readBreakpoints(): readonly number[] };
+type DebugSource = { language: CodeLanguage; source: string; sourcePath?: string; breakpoints: readonly number[]; readBreakpoints(): readonly number[] };
 
 export interface DebugSample {
   stdin: string;
@@ -241,7 +241,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
   function begin(problemId: string, draft: DebugSource, sample?: DebugSample, previous?: DebugSession) {
     const sessionId = ++nextSessionId;
     const points = previous ? draft.readBreakpoints() : draft.breakpoints;
-    const { language } = draft;
+    const { language, sourcePath } = draft;
     const source = sample?.source ?? draft.source;
     const lines = sample?.entryLine ? draft.source.split("\n") : undefined;
     // Replacing the editor contents may leave a breakpoint on the trailing blank line.
@@ -249,7 +249,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     const breakpoints = sample?.entryLine && !userBreakpoints.length ? [sample.entryLine] : userBreakpoints;
     launch.current = { draft, sample };
     replace({
-      sessionId, launchId: previous?.launchId ?? sessionId, problemId, language, watchPath: draft.watchPath, status: "starting",
+      sessionId, launchId: previous?.launchId ?? sessionId, problemId, language, watchPath: sourcePath, status: "starting",
       revealKey: previous?.revealKey ?? 0, variableRevision: previous?.variableRevision ?? 0,
       resultMarker: sample?.marker, sourceLines: lines?.length,
     });
@@ -263,7 +263,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
       replace({ ...current, ...output, status: "running", waitingForInput: true, resuming: false });
     };
     void runCommand(sessionId, () => invoke<DebugSnapshot>("debug_start", {
-      request: { sessionId, language, source, stdin: sample?.stdin ?? "", breakpoints, pythonImports: sample?.pythonImports }, onInput,
+      request: { sessionId, language, source, sourcePath, stdin: sample?.stdin ?? "", breakpoints, pythonImports: sample?.pythonImports }, onInput,
     }));
     return sessionId;
   }

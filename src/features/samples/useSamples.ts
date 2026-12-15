@@ -85,7 +85,7 @@ export function useSamples() {
           return;
         }
       } else {
-        await execution.runSamples(language, program.source, inputs, finish, program.pythonImports);
+        await execution.runSamples(language, program.source, inputs, finish, program.pythonImports, file.path);
       }
     } catch (error) {
       const detail = error && typeof error === "object" && "message" in error ? String(error.message) : runErrorCode(error);

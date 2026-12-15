@@ -45,14 +45,14 @@ export function runErrorCode(error: unknown) {
 
 export async function runSamples(
   language: CodeLanguage, source: string, inputs: string[], report: (result: RunResult) => void,
-  pythonImports?: string,
+  pythonImports?: string, sourcePath?: string,
 ) {
   const onResult = new Channel<RunResult | null>();
   // Large channel messages can arrive after the command has returned.
   const delivered = new Promise<void>((resolve) => {
     onResult.onmessage = (result) => result === null ? resolve() : report(result);
   });
-  await invoke("run_samples", { language, source, inputs, onResult, pythonImports });
+  await invoke("run_samples", { language, source, sourcePath, inputs, onResult, pythonImports });
   await delivered;
 }
 
@@ -63,6 +63,7 @@ export function stopSamples() {
 export async function startInteractiveRun(
   language: CodeLanguage, source: string,
   onEvent: (event: InteractiveRunEvent) => void,
+  sourcePath?: string,
 ): Promise<InteractiveRunSession> {
   let resolveFinished!: (result: LocalRun) => void;
   const finished = new Promise<LocalRun>((resolve) => { resolveFinished = resolve; });
@@ -72,7 +73,7 @@ export async function startInteractiveRun(
     if (event.type === "finished") resolveFinished({ state: "complete", language, result: event.result });
     if (event.type === "failed") resolveFinished({ state: "failed", error: event.error.code });
   };
-  const sessionId = await invoke<number>("interactive_run_start", { language, source, onEvent: on_event });
+  const sessionId = await invoke<number>("interactive_run_start", { language, source, sourcePath, onEvent: on_event });
   return {
     finished,
     input: (text) => invoke("interactive_run_input", { sessionId, text }),

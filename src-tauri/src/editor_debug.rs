@@ -118,6 +118,7 @@ pub(crate) struct DebugStartRequest {
     session_id: u64,
     language: EditorLanguage,
     source: String,
+    source_path: Option<PathBuf>,
     python_imports: Option<String>,
     stdin: String,
     breakpoints: Vec<u32>,
@@ -456,6 +457,7 @@ pub(crate) fn verify_debug_fixture(
                 session_id: active.id,
                 language,
                 source: source.into(),
+                source_path: None,
                 python_imports: None,
                 stdin: input.into(),
                 breakpoints: vec![breakpoint],
@@ -688,8 +690,13 @@ impl DebugSession {
                     &request.source,
                     request.python_imports.as_deref(),
                 )?;
+                let cwd = crate::editor::execution_directory(
+                    request.language,
+                    request.source_path.as_deref(),
+                    root,
+                );
                 let (engine, location) =
-                    python::Debugger::start(root, &request.breakpoints, active)?;
+                    python::Debugger::start(root, cwd, &request.breakpoints, active)?;
                 (Engine::Python(engine), location)
             }
         };
@@ -1037,6 +1044,7 @@ mod tests {
             session_id: 1,
             language,
             source: source.into(),
+            source_path: None,
             python_imports: None,
             stdin: "17\n".into(),
             breakpoints: breakpoints.into(),
@@ -1451,6 +1459,49 @@ mod tests {
         assert_eq!(resume(vec![3, 4]).line, Some(4));
         assert_eq!(resume(vec![3]).line, Some(3));
         assert!(matches!(resume(vec![3]).status, DebugStatus::Finished));
+    }
+
+    #[test]
+    fn python_debug_reads_sibling_files_and_keeps_streams_in_the_draft() {
+        if find_python().is_none() {
+            return;
+        }
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        fs::write(root.join("D.in"), "25").unwrap();
+        let protected = [
+            "solution.py",
+            "input.txt",
+            "output.txt",
+            "error.txt",
+            "core.py",
+        ];
+        for file in protected {
+            fs::write(root.join(file), "untouched").unwrap();
+        }
+        let source = "with open('D.in') as f:\n    n = int(f.read())\nprint(n + int(input()))";
+        for imports in [None, Some("{}".to_owned())] {
+            let mut start = request(EditorLanguage::Python, source, &[3]);
+            start.source_path = Some(root.join("solution.py").canonicalize().unwrap());
+            start.python_imports = imports;
+            let active = active();
+            let (mut session, paused) = start_session(start, &active).unwrap();
+            assert_eq!(paused.location.line, Some(3), "{}", paused.stderr);
+            let finished = session
+                .step(
+                    &DebugStepRequest {
+                        session_id: 1,
+                        action: DebugAction::Continue,
+                        breakpoints: vec![],
+                    },
+                    &active,
+                )
+                .unwrap();
+            assert_eq!(finished.stdout.trim(), "42", "{}", finished.stderr);
+        }
+        for file in protected {
+            assert_eq!(fs::read_to_string(root.join(file)).unwrap(), "untouched");
+        }
     }
 
     #[test]

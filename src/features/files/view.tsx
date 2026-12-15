@@ -185,7 +185,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     const current = filesRef.current;
     const source = editor.current?.state.doc.toString() ?? current.text;
     if (!workspace || !current.language || !source.trim()) return;
-    return workspace.start(debugId, { language: current.language, source, watchPath: current.path ?? undefined,
+    return workspace.start(debugId, { language: current.language, source, sourcePath: current.path,
       breakpoints: breakpoints.current, readBreakpoints: () => breakpoints.current }, sample);
   }, [debugId]);
   const registerLaunch = debuggerWorkspace?.registerLaunch;
@@ -198,8 +198,8 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
 
   const run = useCallback(() => {
     if (!canExecute || !view || !files.language) return;
-    void executionPanel.run(files.language, view.state.doc.toString());
-  }, [canExecute, view, files.language, executionPanel]);
+    void executionPanel.run(files.language, view.state.doc.toString(), files.path);
+  }, [canExecute, view, files.language, files.path, executionPanel]);
 
   useLayoutEffect(() => {
     setEditorActions(tabId, { run, debug: () => startDebug(), disabled: !canExecute });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -63,17 +63,20 @@ function run(source, name, args) {
   const entry = pythonEntries(source).find((item) => item.name === name);
   const cwd = mkdtempSync(join(tmpdir(), "core-python-"));
   const draft = join(cwd, "solution.py");
+  const core = join(cwd, "core.py");
   const imports = join(cwd, "imports.json");
   try {
+    copyFileSync(runner, core);
     writeFileSync(draft, pythonSource(source, entry, "RESULT:"));
     writeFileSync(imports, pythonImports);
-    const result = spawnSync(python, ["-I", "-S", "-B", "-X", "utf8", runner], {
+    const result = spawnSync(python, ["-I", "-S", "-B", "-X", "utf8", core], {
       cwd, input: JSON.stringify(args), encoding: "utf8", timeout: 5000, windowsHide: true,
     });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.replaceAll("\r\n", "\n");
   } finally {
     rmSync(draft, { force: true });
+    rmSync(core, { force: true });
     rmSync(imports, { force: true });
     rmdirSync(cwd);
   }
