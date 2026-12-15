@@ -2,6 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from "react";
 import { languageForFileName, type CodeLanguage } from "./codeLanguages";
+import { createFileTreeQueue, type FileShellAction } from "./fileTreeClipboard";
 import { useSettings } from "./settings";
 import { flushPendingWrites } from "./pendingWrites";
 import { t } from "../i18n";
@@ -9,8 +10,7 @@ import { notifyDeletedDocument, openWorkspaceTarget } from "../workspace/navigat
 
 interface NativeFile { name: string; path: string; content: string }
 export interface FolderEntry { name: string; path: string; isDirectory: boolean }
-export type FileShellAction = "copy" | "cut" | "paste" | "reveal";
-interface ShellResult { moves: [FolderEntry, FolderEntry][]; error: string | null }
+interface ShellResult { moves: [FolderEntry, FolderEntry][]; pasted: FolderEntry[]; error: string | null }
 export type FileEdit = { action: "create" | "createFolder" | "rename"; name: string } | { action: "trash" };
 type OpenedPath = { kind: "file"; entry: NativeFile } | { kind: "folder"; entry: FolderEntry };
 
@@ -40,7 +40,7 @@ interface FileSessionContext {
   closeFolder(): Promise<void>;
   openTemplate(file: string, language?: CodeLanguage): Promise<void>;
   findOpenPath(path: string): string | undefined;
-  fileShellAction(entry: FolderEntry, action: FileShellAction): Promise<void>;
+  fileShellAction(entry: FolderEntry, action: FileShellAction): Promise<FolderEntry[]>;
   editFolderFile(entry: FolderEntry, edit: FileEdit): Promise<void>;
   openPath(path: string): Promise<string | undefined>;
   saveFile(saveAs?: boolean, id?: string): Promise<void>;
@@ -102,6 +102,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
   const [folder, setFolder] = useState<FolderEntry>();
   const [folderRevision, setFolderRevision] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [treeQueue] = useState(() => createFileTreeQueue(setBusy));
   const externalOpenQueue = useRef(Promise.resolve());
 
   function updateDocuments(update: (current: Record<string, DocumentState>) => Record<string, DocumentState>) {
@@ -291,18 +292,22 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     openDocument(await invoke<NativeFile>("open_code_template", { file }), language);
   }
 
-  async function openPath(path: string): Promise<string | undefined> {
+  async function loadPath(path: string, afterPaste = false): Promise<string | undefined> {
     const existing = findOpenPath(path);
     if (existing) {
       activate(existing);
       reveal(existing);
       return existing;
     }
+    try {
+      const file = await invoke<NativeFile | null>("open_file_path", { path, afterPaste });
+      if (file) return openDocument(file);
+    } catch (cause) { setError(activeIdRef.current, message(cause)); }
+  }
+
+  async function openPath(path: string) {
     if (!isTauri() || busy) return;
-    setBusy(true);
-    try { return openDocument(await invoke<NativeFile>("open_file_path", { path })); }
-    catch (cause) { setError(activeIdRef.current, message(cause)); }
-    finally { setBusy(false); }
+    return treeQueue.run(() => loadPath(path));
   }
 
   function syncEntry(entry: FolderEntry, result: FolderEntry | null) {
@@ -331,12 +336,19 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
   }
 
   async function fileShellAction(entry: FolderEntry, action: FileShellAction) {
-    if (busy) throw new Error(t("fileOperationBusy"));
-    setBusy(true);
+    if (busy && !treeQueue.pending) throw new Error(t("fileOperationBusy"));
+    return treeQueue.run(() => runShellAction(entry, action));
+  }
+
+  async function runShellAction(entry: FolderEntry, action: FileShellAction) {
     try {
       const result = await invoke<ShellResult>("file_shell_action", { path: entry.path, action });
       for (const [source, target] of result.moves) syncEntry(source, target);
       if (result.error) throw result.error;
+      if (result.pasted.length === 1 && !result.pasted[0].isDirectory) {
+        await loadPath(result.pasted[0].path, true);
+      }
+      return result.pasted;
     } catch (cause) {
       if (cause === "fileInvalidTarget" || cause === "fileNameConflict" || cause === "fileClipboardEmpty" ||
           cause === "filePasteRecursive" || cause === "filePasteCancelled" || cause === "fileShellUnavailable") {
@@ -345,7 +357,6 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
       throw cause;
     } finally {
       if (action === "paste") setFolderRevision(value => value + 1);
-      setBusy(false);
     }
   }
 

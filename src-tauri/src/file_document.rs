@@ -103,13 +103,17 @@ fn open_folder_at_path(state: &FolderState, path: &Path) -> Result<FolderEntry, 
     Ok(folder_entry(&path, true))
 }
 
-fn checked_path(state: &FolderState, path: &Path) -> Result<PathBuf, String> {
+fn checked_path_with_root(state: &FolderState, path: &Path) -> Result<(PathBuf, PathBuf), String> {
     let root = root_path(state)?.ok_or("请先打开文件夹")?;
     let canonical = path.canonicalize().map_err(|error| error.to_string())?;
-    if !canonical.starts_with(root) {
+    if !canonical.starts_with(&root) {
         return Err("文件不在打开的文件夹中".into());
     }
-    Ok(canonical)
+    Ok((canonical, root))
+}
+
+fn checked_path(state: &FolderState, path: &Path) -> Result<PathBuf, String> {
+    checked_path_with_root(state, path).map(|(canonical, _)| canonical)
 }
 
 #[tauri::command]
@@ -329,8 +333,9 @@ pub(crate) async fn can_paste_files(
     {
         let folder = folder.inner().clone();
         tauri::async_runtime::spawn_blocking(move || {
-            checked_path(&folder, Path::new(&path))
-                .is_ok_and(|source| source == Path::new(&path) && windows_shell::can_paste(&source))
+            checked_path_with_root(&folder, Path::new(&path)).is_ok_and(|(source, root)| {
+                source == Path::new(&path) && windows_shell::can_paste(&root, &source)
+            })
         })
         .await
         .map_err(|e| e.to_string())
@@ -355,13 +360,13 @@ pub(crate) async fn file_shell_action(
     #[cfg(windows)]
     let owner = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
     tauri::async_runtime::spawn_blocking(move || {
-        let source = checked_path(&folder, Path::new(&path))?;
+        let (source, root) = checked_path_with_root(&folder, Path::new(&path))?;
         if source != Path::new(&path) {
             return Err("fileInvalidTarget".into());
         }
         #[cfg(windows)]
         {
-            let result = windows_shell::run(owner, &source, action)?;
+            let result = windows_shell::run(owner, &root, &source, action)?;
             if !result.moves.is_empty() {
                 let mut current = state.0.lock().map_err(|e| e.to_string())?;
                 for (old, new) in &result.moves {
@@ -382,7 +387,7 @@ pub(crate) async fn file_shell_action(
         }
         #[cfg(not(windows))]
         {
-            let _ = (window, state, action);
+            let _ = (window, state, root, action);
             Err("fileShellUnavailable".into())
         }
     })
@@ -402,6 +407,7 @@ pub(crate) enum ShellAction {
 #[derive(Default, Serialize)]
 pub(crate) struct ShellResult {
     moves: Vec<(FolderEntry, FolderEntry)>,
+    pasted: Vec<FolderEntry>,
     error: Option<String>,
 }
 
@@ -410,12 +416,16 @@ pub(crate) async fn open_file_path(
     state: State<'_, FileState>,
     folder: State<'_, FolderState>,
     path: String,
-) -> Result<FileDocument, String> {
+    after_paste: Option<bool>,
+) -> Result<Option<FileDocument>, String> {
     let state = state.inner().clone();
     let folder = folder.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let path = checked_path(&folder, Path::new(&path))?;
-        read_file_at_path(&state, &path)
+        if after_paste.unwrap_or(false) {
+            return open_pasted_file(&state, &path);
+        }
+        read_file_at_path(&state, &path).map(Some)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -439,6 +449,27 @@ pub(crate) fn document(path: &Path, content: String) -> FileDocument {
         path: path.to_string_lossy().into_owned(),
         content,
     }
+}
+
+const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
+
+// Pasting arbitrary files is valid even when the text editor cannot open them.
+fn open_pasted_file(state: &FileState, path: &Path) -> Result<Option<FileDocument>, String> {
+    use std::io::Read;
+
+    let file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut content = String::new();
+    if file
+        .take(MAX_DOCUMENT_BYTES as u64 + 1)
+        .read_to_string(&mut content)
+        .is_err()
+        || content.len() > MAX_DOCUMENT_BYTES
+        || content.contains('\0')
+    {
+        return Ok(None);
+    }
+    *state.0.lock().map_err(|error| error.to_string())? = Some(path.to_path_buf());
+    Ok(Some(document(path, content)))
 }
 
 fn read_file_at_path(state: &FileState, path: &Path) -> Result<FileDocument, String> {
@@ -544,7 +575,7 @@ pub(crate) async fn save_file(
     suggested_name: String,
     existing_path: Option<String>,
 ) -> Result<Option<FileDocument>, String> {
-    if content.len() > 8 * 1024 * 1024 {
+    if content.len() > MAX_DOCUMENT_BYTES {
         return Err("文件不能超过 8 MiB".into());
     }
     let state = state.inner().clone();
@@ -592,6 +623,25 @@ mod tests {
         super::apply_file_edit(folder, path, edit, |source| {
             fs::rename(source, source.with_file_name("recycled")).map_err(edit_error)
         })
+    }
+
+    #[test]
+    fn pasting_only_opens_editable_text_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = FileState::default();
+        let text = directory.path().join("example copy.py");
+        fs::write(&text, "print(1)").unwrap();
+        let opened = open_pasted_file(&state, &text).unwrap().unwrap();
+        assert_eq!(opened.content, "print(1)");
+
+        let binary = directory.path().join("data");
+        for bytes in [b"a\0b", b"a\xffb"] {
+            fs::write(&binary, bytes).unwrap();
+            assert!(open_pasted_file(&state, &binary).unwrap().is_none());
+        }
+        fs::write(&binary, vec![b'a'; MAX_DOCUMENT_BYTES + 1]).unwrap();
+        assert!(open_pasted_file(&state, &binary).unwrap().is_none());
+        assert_eq!(*state.0.lock().unwrap(), Some(text));
     }
 
     #[test]
