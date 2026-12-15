@@ -4,6 +4,8 @@ import { createPortal } from "react-dom";
 import { Icon } from "../Icon";
 import { horizontalPlacement, verticalPlacement } from "./anchoredPlacement";
 import { ScrollArea } from "./ScrollArea";
+import { useMenuMotion } from "./useMenuMotion";
+import "./floating-surface.css";
 import "./fields.css";
 
 type SelectOption<Value extends string> = {
@@ -39,6 +41,8 @@ function positionPopup(trigger: HTMLButtonElement, popup: HTMLDivElement, viewpo
   popup.style.maxHeight = String(placement.maxHeight) + "px";
   popup.style.top = placement.top;
   popup.style.bottom = placement.bottom;
+  const originX = anchor.left - left > width / 2 ? "right" : "left";
+  popup.style.transformOrigin = `${originX} ${placement.opensAbove ? "bottom" : "top"}`;
 }
 
 export function Select<Value extends string>({
@@ -57,6 +61,7 @@ export function Select<Value extends string>({
   const popupId = `${generatedId}-listbox`;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
+  const menuRef = useMenuMotion(popupRef);
   const viewportRef = useRef<HTMLDivElement>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -106,12 +111,11 @@ export function Select<Value extends string>({
     const item = document.getElementById(`${popupId}-${activeIndex}`);
     if (!viewport || !item) return;
 
-    const itemBounds = item.getBoundingClientRect();
-    const viewportBounds = viewport.getBoundingClientRect();
-    const top = viewportBounds.top + viewport.clientTop;
-    const bottom = top + viewport.clientHeight;
-    if (itemBounds.top < top) viewport.scrollTop += itemBounds.top - top;
-    else if (itemBounds.bottom > bottom) viewport.scrollTop += itemBounds.bottom - bottom;
+    // Layout offsets stay in scroll coordinates during the popup's opening scale.
+    const top = item.offsetTop;
+    const bottom = top + item.offsetHeight;
+    if (top < viewport.scrollTop) viewport.scrollTop = top;
+    else if (bottom > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = bottom - viewport.clientHeight;
   }, [showPopup, activeIndex, options, popupId]);
 
   function findEnabledIndex(from: number, step: 1 | -1) {
@@ -203,13 +207,13 @@ export function Select<Value extends string>({
       </button>
       {showPopup && createPortal(
         <ScrollArea
-          ref={popupRef}
+          ref={menuRef}
           viewportRef={viewportRef}
           id={popupId}
           role="listbox"
           aria-label={accessibleProps["aria-label"]}
           aria-labelledby={accessibleProps["aria-labelledby"] ?? (accessibleProps["aria-label"] ? undefined : triggerId)}
-          className="ui-select-popup"
+          className="menu-surface ui-select-popup"
           orientation="vertical"
           focusScrollbar={false}
           onMouseDown={(event) => event.preventDefault()}

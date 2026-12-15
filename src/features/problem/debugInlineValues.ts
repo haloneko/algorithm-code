@@ -2,7 +2,7 @@ import { syntaxTree } from "@codemirror/language";
 import { StateEffect, type EditorState } from "@codemirror/state";
 import { Decoration, ViewPlugin, WidgetType, type DecorationSet, type EditorView, type ViewUpdate } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
-import type { DebugVariable } from "./localDebug";
+import type { DebugInlineRow, DebugVariable } from "./localDebug";
 import { valueKind } from "./variableValue";
 
 const scopes = new Set(["FunctionDefinition", "ClassDefinition", "LambdaExpression", "Lambda"]);
@@ -46,9 +46,11 @@ function isAssignmentTarget(node: SyntaxNode): boolean {
 }
 
 // The same syntax tree survives across steps. Index each function once.
-const targets = new WeakMap<Tree, Map<string, Map<string, number>>>();
+type Targets = Map<number, string[]>;
+const targets = new WeakMap<Tree, Map<string, Targets>>();
 
-function assignmentEnds(state: EditorState, line: number) {
+export function assignmentTargets(state: EditorState, line: number): Targets {
+  if (line < 1 || line > state.doc.lines) return new Map();
   const tree = syntaxTree(state);
   const current = state.doc.line(line);
   const start = current.from + current.text.search(/\S|$/);
@@ -56,10 +58,10 @@ function assignmentEnds(state: EditorState, line: number) {
   while (scope.parent && !scopes.has(scope.name)) scope = scope.parent;
 
   const key = scope.from + ":" + scope.to + ":" + scope.name;
-  const index = targets.get(tree) ?? new Map<string, Map<string, number>>();
+  const index = targets.get(tree) ?? new Map<string, Targets>();
   const cached = index.get(key);
   if (cached) return cached;
-  const ends = new Map<string, number>();
+  const lines: Targets = new Map();
   tree.iterate({
     from: scope.from, to: scope.to,
     enter(node) {
@@ -68,27 +70,34 @@ function assignmentEnds(state: EditorState, line: number) {
         return node.from <= scope.from && node.to >= scope.to;
       }
       if (node.name !== "VariableName" && node.name !== "Identifier") return;
+      if (!isAssignmentTarget(node.node)) return;
       const name = state.sliceDoc(node.from, node.to);
-      if (!ends.has(name) && isAssignmentTarget(node.node)) ends.set(name, state.doc.lineAt(node.from).to);
+      const line = state.doc.lineAt(node.from).number;
+      const names = lines.get(line) ?? [];
+      if (!names.includes(name)) names.push(name);
+      lines.set(line, names);
     },
   });
-  index.set(key, ends);
+  index.set(key, lines);
   targets.set(tree, index);
-  return ends;
+  return lines;
 }
 
-export function inlineValues(state: EditorState, line: number, variables: readonly DebugVariable[]) {
+export function inlineValues(state: EditorState, line: number, variables: readonly DebugVariable[],
+  history: readonly DebugInlineRow[] = []) {
   const rows = new Map<number, DebugVariable[]>();
-  if (line < 1 || line > state.doc.lines || !variables.length) return rows;
-  const current = state.doc.line(line);
+  if (line < 1 || line > state.doc.lines) return rows;
   const byName = new Map(variables.filter(v => !v.group && v.nextReference == null).map(v => [v.name, v]));
-  for (const [name, end] of assignmentEnds(state, line)) {
-    if (end > current.to) break;
-    const variable = byName.get(name);
-    if (!variable) continue;
-    const values = rows.get(end) ?? [];
-    values.push(variable);
-    rows.set(end, values);
+  // History is chronological. Only the latest write can own a change highlight.
+  for (let i = history.length - 1; i >= 0; i--) {
+    const row = history[i];
+    if (row.line < 1 || row.line > state.doc.lines || !row.variables.length) continue;
+    rows.set(state.doc.line(row.line).to, row.variables.map(value => {
+      const current = byName.get(value.name);
+      byName.delete(value.name);
+      return current?.previous && current.value === value.value && current.type === value.type
+        ? { ...value, previous: current.previous } : value;
+    }));
   }
   return rows;
 }
@@ -149,7 +158,11 @@ class InlineValues extends WidgetType {
   }
 }
 
-type Snapshot = { line: number; variables: readonly DebugVariable[] };
+type Snapshot = {
+  line: number;
+  variables: readonly DebugVariable[];
+  history?: readonly DebugInlineRow[];
+};
 export const setInlineValues = StateEffect.define<Snapshot | undefined>();
 
 function patchRows(current: DecorationSet, rows: Map<number, DebugVariable[]>) {
@@ -162,6 +175,7 @@ function patchRows(current: DecorationSet, rows: Map<number, DebugVariable[]>) {
   }
   if (!remove.size && !rows.size) return current;
   return current.update({
+    sort: true,
     filter: pos => !remove.has(pos),
     add: Array.from(rows, ([pos, values]) =>
       Decoration.widget({ widget: new InlineValues(values), side: 1 }).range(pos)),
@@ -179,7 +193,7 @@ export const debugInlineValues = ViewPlugin.define(() => {
       }
       if (previous === snapshot && syntaxTree(update.startState) === syntaxTree(update.state)) return;
       this.decorations = snapshot ? patchRows(this.decorations,
-        inlineValues(update.state, snapshot.line, snapshot.variables)) : Decoration.none;
+        inlineValues(update.state, snapshot.line, snapshot.variables, snapshot.history)) : Decoration.none;
     },
   };
 }, { decorations: plugin => plugin.decorations });

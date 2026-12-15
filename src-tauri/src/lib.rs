@@ -84,6 +84,8 @@ pub fn run() {
             file_document::can_paste_files,
             file_document::file_shell_action,
             file_document::open_file_path,
+            file_document::watch::watch_open_files,
+            file_document::read_changed_files,
             file_document::open_file,
             file_document::open_external_path,
             file_document::take_pending_open_paths,

@@ -2,13 +2,14 @@ import { closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirro
 import { indentWithTab } from "@codemirror/commands";
 import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
 import { lintKeymap } from "@codemirror/lint";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { locale, t } from "../../i18n";
 import { useClipboardMenu } from "../../shared/ClipboardMenu";
 import { editorKeymap, shortcutFor } from "../../shared/commands";
+import { refreshEditor } from "../../shared/editor/documentChanges";
 import { canFormat, formatDocument } from "../../shared/editor/formatDocument";
 import { useSettings } from "../../shared/settings";
 import { overtype, overtypeExtension } from "../../shared/editor/overtype";
@@ -25,7 +26,7 @@ import { cursorTarget } from "./runToCursor";
 import { EditorPathBar } from "./EditorPathBar";
 import { canLoadDebugVariables, isDebugActive, ProblemDebugContext, type DebugSample } from "../problem/localDebug";
 import { debugHover } from "../problem/debugHover";
-import { debugInlineValues, setInlineValues } from "../problem/debugInlineValues";
+import { assignmentTargets, debugInlineValues, setInlineValues } from "../problem/debugInlineValues";
 import { useDelayedBusy } from "../problem/useDelayedBusy";
 import { useCoreEnvironment } from "../samples/useCoreEnvironment";
 import type { WorkspaceViewOptions, WorkspaceViewProps } from "../../workspace/views";
@@ -123,7 +124,11 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
         keymap.of([...closeBracketsKeymap, ...completionKeymap, ...editorKeymap, ...lintKeymap, indentWithTab]),
         codeDiagnostics(filesRef.current.language),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) filesRef.current.setText(update.state.doc.toString());
+          if (update.transactions.some(tr => tr.docChanged && !tr.annotation(Transaction.remote))) {
+            // Undoing back to a CRLF file must restore its clean state.
+            const { doc } = update.state;
+            filesRef.current.setText(doc.sliceString(0, doc.length, filesRef.current.lineSeparator));
+          }
           const currentBreakpoints = update.state.field(breakpointLines);
           if (currentBreakpoints !== update.startState.field(breakpointLines)) breakpoints.current = currentBreakpoints;
           const overwriting = update.state.field(overtype);
@@ -141,9 +146,14 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     return () => { editor.current = null; setView(undefined); instance.destroy(); };
   }, [files.revision, files.language, files.templateLanguage, readOnly, breakpointGutter, debugValues]);
 
+  useLayoutEffect(() => {
+    // Keep the running debugger's source snapshot until the session ends.
+    if (editor.current && !debugging && !files.dirty) refreshEditor(editor.current, files.text);
+  }, [files.text, files.dirty, debugging]);
+
   // Reading a page toggles readingVariables but does not change the paused snapshot.
   const paused = debug && canLoadDebugVariables(debug) ? debug : undefined;
-  const { variables, globalsReference, loadVariableChildren, variableRevision } = paused ?? {};
+  const { variables, inlineValues, globalsReference, loadVariableChildren, variableRevision } = paused ?? {};
   useLayoutEffect(() => {
     if (!view || view !== editor.current) return;
     const controller = new AbortController();
@@ -151,10 +161,13 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
       ? debugHover({ variables, globalsReference, loadVariableChildren }, controller.signal) : [];
     view.dispatch({ effects: [
       debugValues.reconfigure(hover),
-      ...(keepPosition ? [] : [setInlineValues.of(variables && pausedLine ? { line: pausedLine, variables } : undefined)]),
+      ...(keepPosition ? [] : [setInlineValues.of(variables && pausedLine ? {
+        line: pausedLine, variables, history: inlineValues,
+      } : undefined)]),
     ] });
     return () => controller.abort();
-  }, [view, debugValues, keepPosition, pausedLine, variables, globalsReference, loadVariableChildren, variableRevision]);
+  }, [view, debugValues, keepPosition, pausedLine, variables, inlineValues, globalsReference,
+    loadVariableChildren, variableRevision]);
 
   useLayoutEffect(() => {
     if (files.language) view?.dispatch({ effects: setDiagnosticOptions.of({ environment, locale: diagnosticLocale }) });
@@ -185,7 +198,8 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     const current = filesRef.current;
     const source = editor.current?.state.doc.toString() ?? current.text;
     if (!workspace || !current.language || !source.trim()) return;
-    return workspace.start(debugId, { language: current.language, source, watchPath: current.path ?? undefined,
+    return workspace.start(debugId, { language: current.language, source, sourcePath: current.path,
+      assignmentTargets: line => editor.current ? assignmentTargets(editor.current.state, line) : new Map(),
       breakpoints: breakpoints.current, readBreakpoints: () => breakpoints.current }, sample);
   }, [debugId]);
   const registerLaunch = debuggerWorkspace?.registerLaunch;
@@ -198,8 +212,8 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
 
   const run = useCallback(() => {
     if (!canExecute || !view || !files.language) return;
-    void executionPanel.run(files.language, view.state.doc.toString());
-  }, [canExecute, view, files.language, executionPanel]);
+    void executionPanel.run(files.language, view.state.doc.toString(), files.path);
+  }, [canExecute, view, files.language, files.path, executionPanel]);
 
   useLayoutEffect(() => {
     setEditorActions(tabId, { run, debug: () => startDebug(), disabled: !canExecute });

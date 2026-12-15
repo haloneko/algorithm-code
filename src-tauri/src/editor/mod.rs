@@ -12,6 +12,22 @@ use std::{fs, io, path::Path, process::Command};
 
 pub(crate) const MAX_SOURCE_BYTES: usize = 256 * 1024;
 
+// The draft is always built in a temporary directory. Only user code should
+// resolve relative file names against the directory of the saved script.
+pub(crate) fn execution_directory<'a>(
+    language: EditorLanguage,
+    source_path: Option<&'a Path>,
+    root: &'a Path,
+) -> &'a Path {
+    match language {
+        EditorLanguage::Python => source_path
+            .filter(|path| path.is_absolute())
+            .and_then(Path::parent)
+            .unwrap_or(root),
+        EditorLanguage::Cpp => root,
+    }
+}
+
 pub(crate) fn python_command(python: &Path, root: &Path) -> Command {
     let mut command = process::hidden_command(python);
     command

@@ -5,6 +5,7 @@ import "./samples.css";
 
 const modes = ["core", "acm"] as const;
 export type SampleMode = (typeof modes)[number];
+export const defaultSampleMode: SampleMode = "acm";
 export const modeLabels = { core: "sampleCoreMode", acm: "sampleAcmMode" } as const;
 
 function registerModeTabs(list: HTMLDivElement | null) {

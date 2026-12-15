@@ -20,6 +20,7 @@ MAX_REFERENCE_DEPTH = 32
 VALUE_BUDGET = 320 * 1024
 MAX_VALUE_TEXT = 8 * 1024
 MAX_LABEL_TEXT = 256
+INLINE_BUDGET = 32 * 1024
 
 TYPE_NAME = type.__dict__["__name__"].__get__
 TYPE_BASES = type.__dict__["__mro__"].__get__
@@ -398,15 +399,120 @@ class Variables:
         return result
 
 
+def assignment_targets(tree):
+    # Index simple bindings once. Never evaluate attributes, subscripts or the RHS.
+    targets = {}
+    conditional = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.For, ast.AsyncFor)) or (
+            isinstance(node, (ast.If, ast.While)) and node.body[0].lineno == node.lineno
+        ):
+            conditional.add(node.lineno)
+        if isinstance(node, ast.Assign):
+            bindings = node.targets
+        elif isinstance(node, (ast.AugAssign, ast.For, ast.AsyncFor, ast.NamedExpr)):
+            bindings = [node.target]
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            bindings = [node.target]
+        else:
+            continue
+        for binding in bindings:
+            for target in ast.walk(binding):
+                if not isinstance(target, ast.Name) or not isinstance(target.ctx, ast.Store):
+                    continue
+                if target.id.startswith("__") and target.id.endswith("__"):
+                    continue
+                names = targets.setdefault(target.lineno, [])
+                if len(names) < 8 and target.id not in names:
+                    names.append(target.id)
+    return targets, conditional
+
+
+class InlineHistory:
+    def __init__(self, tree):
+        self.targets, self.conditional = assignment_targets(tree)
+        self.pending = {}
+        self.rows = {}
+
+    def line(self, frame):
+        # A line event precedes execution. Finish the previous assignment in this
+        # frame before bdb can pause here, even when continuing to a breakpoint.
+        pending = self.pending.pop(frame, None)
+        if pending:
+            self.record(frame, *pending)
+        line = frame.f_lineno
+        names = self.targets.get(line)
+        if names:
+            before = None
+            if line in self.conditional:
+                # A one-line conditional or exhausted for loop can skip its store.
+                mapping = frame.f_locals
+                if type(mapping) is dict or type(mapping) is FRAME_LOCALS_TYPE:
+                    before = {name: id(mapping[name]) for name in names if name in mapping}
+            self.pending[frame] = (line, names, before)
+
+    def record(self, frame, line, names, before):
+        mapping = frame.f_locals
+        if type(mapping) is not dict and type(mapping) is not FRAME_LOCALS_TYPE:
+            return
+        values = []
+        for name in names:
+            if name in mapping:
+                value = mapping[name]
+            elif name in frame.f_code.co_names and name in frame.f_globals:
+                value = frame.f_globals[name]
+            else:
+                continue
+            if before and before.get(name) == id(value):
+                continue
+            kind = type(value)
+            try:
+                if kind is int:
+                    # Small immutable counters need formatting only when paused.
+                    values.append((name, "int", value if value.bit_length() <= 1024 else "…"))
+                    continue
+                if namespace_group(name, value) is not None:
+                    continue
+                # Freeze mutable containers immediately. No handles survive a step.
+                text = value_preview(value, 1 if kind is str or kind is bytes else 0)
+                values.append((name[:80], str.__getitem__(TYPE_NAME(kind), slice(64)), text[:80]))
+            except Exception:
+                continue
+        if values:
+            rows = self.rows.setdefault(frame, {})
+            rows.pop(line, None)
+            rows[line] = values
+            if len(rows) > MAX_ROWS:
+                del rows[next(iter(rows))]
+
+    def snapshot(self, frame):
+        result = []
+        remaining = INLINE_BUDGET
+        for line, values in reversed(self.rows.get(frame, {}).items()):
+            row = {"line": line, "variables": [
+                {"name": limit_wire_text(name, 160), "type": limit_wire_text(kind, 96),
+                 "value": limit_wire_text(str(text), 256)}
+                for name, kind, text in values
+            ]}
+            remaining -= len(json.dumps(row)) + 2
+            if remaining < 0:
+                break
+            result.append(row)
+        result.reverse()
+        return result
+
+
 class Debugger(bdb.Bdb):
-    def __init__(self, source, commands, responses, breakpoints):
+    def __init__(self, source, commands, responses, breakpoints, tree):
         super().__init__()
         self.source = self.canonic(source)
+        self.filename = source
         self.commands = commands
         self.responses = responses
         self.first_line = True
         self.breakpoints = breakpoints
         self.variables = Variables()
+        self.inline = InlineHistory(tree)
         self.set_breakpoints(breakpoints)
 
     def set_breakpoints(self, breakpoints):
@@ -419,6 +525,23 @@ class Debugger(bdb.Bdb):
 
     def stop_here(self, frame):
         return self.in_draft(frame) and super().stop_here(frame)
+
+    def dispatch_line(self, frame):
+        if frame.f_code.co_filename == self.filename:
+            self.inline.line(frame)
+        return super().dispatch_line(frame)
+
+    def dispatch_exception(self, frame, arg):
+        self.inline.pending.pop(frame, None)
+        return super().dispatch_exception(frame, arg)
+
+    def dispatch_return(self, frame, arg):
+        self.inline.pending.pop(frame, None)
+        self.inline.rows.pop(frame, None)
+        return super().dispatch_return(frame, arg)
+
+    def frame_variables(self, frame):
+        return {**self.variables.frame(frame), "inlineValues": self.inline.snapshot(frame)}
 
     def user_line(self, frame):
         at_breakpoint = self.get_break(self.source, frame.f_lineno)
@@ -445,7 +568,7 @@ class Debugger(bdb.Bdb):
                 {"id": index, "name": limit_wire_text(caller.f_code.co_name, MAX_LABEL_TEXT), "line": caller.f_lineno}
                 for index, caller in enumerate(stack)
             ],
-            **self.variables.frame(frame),
+            **self.frame_variables(frame),
         })
         for line in self.commands:
             request = json.loads(line)
@@ -454,7 +577,7 @@ class Debugger(bdb.Bdb):
                 self.respond([watch_value(selected, expr) for expr in request["watch"]])
                 continue
             if "frame" in request:
-                self.respond(self.variables.frame(stack[request["frame"]]))
+                self.respond(self.frame_variables(stack[request["frame"]]))
                 continue
             if "reference" in request:
                 self.respond(self.variables.children(request["reference"]))
@@ -493,7 +616,8 @@ def main():
     source = os.path.abspath("solution.py")
     try:
         with open(source, "rb") as file:
-            program = compile(file.read(), "solution.py", "exec")
+            tree = ast.parse(file.read(), "solution.py")
+            program = compile(tree, "solution.py", "exec")
     except SyntaxError as error:
         responses.write(json.dumps({"compileError": "".join(traceback.format_exception_only(error))}) + "\n")
         return
@@ -505,7 +629,8 @@ def main():
         stream = io.BufferedReader(ProgramInput(commands, responses))
         sys.stdin = sys.__stdin__ = io.TextIOWrapper(stream, encoding="utf-8")
     # The relative filename also keeps temporary workspace paths out of program tracebacks.
-    debugger = Debugger("solution.py", commands, responses, options["breakpoints"])
+    debugger = Debugger("solution.py", commands, responses, options["breakpoints"], tree)
+    del tree
     sys.argv = ["solution.py"]
     script = types.ModuleType("__main__")
     script.__file__ = source
@@ -514,6 +639,8 @@ def main():
     sys.modules["__main__"] = script
     reason = "exited"
     try:
+        # Resolve the debugger's streams, breakpoints and helpers in the draft directory first.
+        os.chdir(options["cwd"])
         debugger.run(program, script.__dict__)
     except SystemExit as error:
         if error.code not in (None, 0):

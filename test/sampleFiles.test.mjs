@@ -9,11 +9,11 @@ test("Save mode, selected function and inputs without source code, output or exe
   const group = {
     mode: "acm", selected: "Solution.solve", revision: 4,
     suites: {
-      acm: { source: "code", samples: [
+      acm: [
         { id: 4, input: "2\n", expected: "4", result: { status: "success", stdout: "4", durationMs: 8 } },
         { id: 7, input: "3", expected: "", result: { status: "running" } },
-      ] },
-      "core:Solution.solve": { samples: [{ id: 3, input: "", args: [, "5"], expected: "5" }] },
+      ],
+      "core:Solution.solve": [{ id: 3, input: "", args: [, "5"], expected: "5" }],
     },
   };
   const data = JSON.parse(JSON.stringify(serializeSamples(group)));
@@ -25,7 +25,15 @@ test("Save mode, selected function and inputs without source code, output or exe
     },
   });
   const restored = restoreSamples(data);
-  assert.deepEqual(restored.suites.acm.samples.map(row => row.id), [1, 2]);
+  assert.deepEqual(restored.suites.acm.map(row => row.id), [1, 2]);
+  assert.deepEqual(serializeSamples(restored), data);
+});
+
+test("Cleared suites stay empty and keep the saved mode when reopened", () => {
+  const data = { version: 1, mode: "core", entry: "solve", suites: { acm: [], "core:solve": [] } };
+  const restored = restoreSamples(data);
+  assert.equal(restored.mode, "core");
+  assert.deepEqual(restored.suites, data.suites);
   assert.deepEqual(serializeSamples(restored), data);
 });
 

@@ -343,6 +343,9 @@
 .code-editor__surface .cm-editor .cm-foldPlaceholder:hover { color: var(--accent-color); }
 
 .code-editor__surface [data-breakpoint-space] .cm-lineNumbers {
+  /* Keep the resize handle outside the clickable line numbers. */
+  --gutter-inset: var(--sidebar-resizer-width, 0px);
+  margin-inline-start: var(--gutter-inset);
   --breakpoint-space: min(18px, calc(2ch + 4px));
   --breakpoint-radius: calc(var(--breakpoint-space) * 0.22);
   --debug-arrow-size: calc(var(--breakpoint-space) * 0.55);
@@ -362,7 +365,7 @@
 
 .code-editor__surface [data-breakpoint-space] .cm-lineNumbers .cm-gutterElement {
   position: relative;
-  pointer-events: none;
+  cursor: pointer;
 }
 
 .code-editor__surface [data-breakpoint-space] .cm-lineNumbers .cm-gutterElement::before {
@@ -374,8 +377,7 @@
   inline-size: var(--breakpoint-space);
   background-image: radial-gradient(circle, var(--breakpoint-dot) var(--breakpoint-radius), transparent calc(var(--breakpoint-radius) + 0.5px));
   background-repeat: no-repeat;
-  pointer-events: auto;
-  cursor: pointer;
+  pointer-events: none;
 }
 
 .code-editor__surface [data-breakpoint-space] .cm-lineNumbers .cm-gutterElement:not(.cm-debug-paused, .cm-debug-breakpoint):hover::before {

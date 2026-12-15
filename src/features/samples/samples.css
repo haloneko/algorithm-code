@@ -1,9 +1,25 @@
 .samples {
   --menu-indent: 0px;
   --control-width: 100%;
+  display: grid;
+  grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
   container-type: inline-size;
   overflow-wrap: anywhere;
   font-size: var(--ui-font-size-small);
+}
+
+.samples > [role="tabpanel"] {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.samples__errors {
+  max-block-size: 25%;
+}
+
+.samples__cases {
+  flex: 1;
 }
 
 .samples__header,
@@ -193,18 +209,8 @@
   color: var(--success-color);
 }
 
-.samples__output {
-  min-inline-size: 0;
-  max-block-size: 5lh;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font: var(--editor-font-size)/1.5 var(--editor-font-family);
-  color: var(--text-color);
-}
-
 .samples__case[data-outcome="error"] .samples__verdict,
-.samples__stderr,
+.samples .samples__stderr,
 .samples [role="alert"] {
   color: var(--error-color);
 }
@@ -222,16 +228,11 @@
   resize: none;
   block-size: auto;
   min-block-size: calc(1lh + 10px);
-  max-block-size: calc(10lh + 10px);
+  max-block-size: calc(16lh + 10px);
   padding-block: 4px;
   border-color: var(--workbench-border);
   border-radius: 3px;
   font: var(--editor-font-size)/1.5 var(--editor-font-family);
-}
-
-.samples textarea[rows="3"] {
-  min-block-size: calc(3lh + 10px);
-  max-block-size: calc(5lh + 10px);
 }
 
 .samples textarea:focus {

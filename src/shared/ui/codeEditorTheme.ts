@@ -29,7 +29,8 @@ export const codeEditorTheme = EditorView.theme({
     backgroundColor: "var(--editor-background)", color: "var(--muted-color)",
   },
   ".cm-lineNumbers .cm-gutterElement": {
-    minInlineSize: "calc(5ch + 12px)", paddingInline: "4px 8px", textAlign: "end", fontVariantNumeric: "tabular-nums",
+    minInlineSize: "calc(5ch + 12px - var(--gutter-inset, 0px))", paddingInline: "var(--breakpoint-space, 4px) 8px",
+    textAlign: "end", fontVariantNumeric: "tabular-nums",
   },
   "&.cm-editor .cm-scroller .cm-gutters.cm-gutters-before, &.cm-editor .cm-scroller .cm-gutters.cm-gutters-after": {
     border: "0",

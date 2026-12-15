@@ -1,7 +1,12 @@
 .templates {
   --menu-indent: 0px;
+  display: flex;
+  flex-direction: column;
   font-size: var(--ui-font-size-small);
 }
+
+.templates-details { max-block-size: 55%; }
+.templates-tree { flex: 1; }
 
 .templates-row {
   display: flex;

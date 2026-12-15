@@ -1,8 +1,10 @@
 import { useId, useState, type CSSProperties } from "react";
 import { t } from "../i18n";
 import { Icon } from "../shared/Icon";
+import { ScrollArea } from "../shared/ui/ScrollArea";
 import { workspaceTabId, type WorkspaceTarget } from "./layout";
 import { SidebarDisclosure } from "./SidebarDisclosure";
+import { SidebarPane } from "./SidebarPane";
 import type { SidebarMenuItem, SidebarMenuSection } from "./sidebarMenu";
 import { workspaceViews } from "./views";
 
@@ -29,6 +31,13 @@ export function WorkspaceMenu({ section, onOpen, onUpdateTarget }: WorkspaceMenu
           if (item.kind === "group") {
             const title = t(item.title);
             const groupId = `${parentId}/${item.id}`;
+            if (depth === 0 && section.splitGroups) {
+              return (
+                <SidebarPane as="li" key={groupId} label={title}>
+                  {renderItems(item.children, groupId, depth + 1)}
+                </SidebarPane>
+              );
+            }
             const defaultExpanded = depth === 0;
             const expanded = expandedGroups[groupId] ?? defaultExpanded;
             const listId = `${menuId}${groupId}`;
@@ -78,5 +87,7 @@ export function WorkspaceMenu({ section, onOpen, onUpdateTarget }: WorkspaceMenu
     );
   }
 
-  return <nav aria-label={t(section.title)}>{renderItems(section.children, section.id)}</nav>;
+  const items = renderItems(section.children, section.id);
+  if (section.splitGroups) return <nav className="workbench-sidebar__menu" aria-label={t(section.title)}>{items}</nav>;
+  return <ScrollArea orientation="vertical"><nav aria-label={t(section.title)}>{items}</nav></ScrollArea>;
 }

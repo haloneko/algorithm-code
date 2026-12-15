@@ -143,6 +143,11 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             .permission("core:window:allow-close"),
     )?;
     app.add_capability(
+        CapabilityBuilder::new("close-file-watchers")
+            .window(MAIN_WINDOW)
+            .permission("core:resources:allow-close"),
+    )?;
+    app.add_capability(
         CapabilityBuilder::new("save-drafts-on-close")
             .window(MAIN_WINDOW)
             .permission("core:window:allow-destroy"),

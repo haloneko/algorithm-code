@@ -2,13 +2,13 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import type { useFileSession } from "../../shared/fileSession";
 import { flushWrite, scheduleWrite } from "../../shared/pendingWrites";
-import type { SampleMode } from "./SampleModes";
+import { defaultSampleMode, type SampleMode } from "./SampleModes";
 import type { Sample } from "./samples";
 
 interface FileSamples {
   mode: SampleMode;
   selected?: string;
-  suites: Record<string, { samples: Sample[]; source?: string }>;
+  suites: Record<string, Sample[]>;
   revision: number;
   loadError?: string;
   saveError?: string;
@@ -21,13 +21,13 @@ interface SampleFile {
   suites: Record<string, Pick<Sample, "input" | "expected" | "args">[]>;
 }
 
-const empty: FileSamples = { mode: "core", suites: {}, revision: 0 };
+const empty: FileSamples = { mode: defaultSampleMode, suites: {}, revision: 0 };
 
 export function serializeSamples(group: FileSamples): SampleFile {
   return {
     version: 1, mode: group.mode, entry: group.selected || null,
-    suites: Object.fromEntries(Object.entries(group.suites).map(([key, suite]) => [
-      key, suite.samples.map(({ input, expected, args }) => args
+    suites: Object.fromEntries(Object.entries(group.suites).map(([key, rows]) => [
+      key, rows.map(({ input, expected, args }) => args
         ? { input, expected, args: Array.from(args, value => value ?? "") }
         : { input, expected }),
     ])),
@@ -38,7 +38,7 @@ export function restoreSamples(data: SampleFile): FileSamples {
   return {
     mode: data.mode, selected: data.entry ?? undefined, revision: 0,
     suites: Object.fromEntries(Object.entries(data.suites).map(([key, rows]) => [
-      key, { samples: rows.map((row, index) => ({ ...row, id: index + 1 })) },
+      key, rows.map((row, index) => ({ ...row, id: index + 1 })),
     ])),
   };
 }

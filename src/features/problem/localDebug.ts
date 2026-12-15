@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import { debugTimeoutMessages, type DebugTimeoutPhase } from "../../shared/debugDiagnostics";
 import type { CodeLanguage } from "../../shared/codeLanguages";
+import { InlineSteps } from "./inlineSteps";
 
 export type DebugAction = "continue" | "stepOver" | "stepInto" | "stepOut";
 type ResumeAction = DebugAction | { runToLine: number };
@@ -30,9 +31,15 @@ export interface DebugVariable {
   previous?: { value: string; type: string };
 }
 
+export interface DebugInlineRow {
+  line: number;
+  variables: readonly DebugVariable[];
+}
+
 interface DebugFrameVariables {
   variables: readonly DebugVariable[];
   globalsReference?: number;
+  inlineValues?: readonly DebugInlineRow[];
 }
 
 interface DebugOutput {
@@ -63,6 +70,7 @@ interface DebugSession {
   line?: number | null;
   frames?: readonly DebugFrame[];
   variables?: readonly DebugVariable[];
+  inlineValues?: readonly DebugInlineRow[];
   globalsReference?: number;
   selectedFrame?: number;
   error?: string;
@@ -104,7 +112,14 @@ export interface LocalDebug extends DebugSession {
   watchExpressions(frameId: number, expressions: readonly string[]): Promise<readonly DebugVariable[]>;
 }
 
-type DebugSource = { language: CodeLanguage; source: string; watchPath?: string; breakpoints: readonly number[]; readBreakpoints(): readonly number[] };
+type DebugSource = {
+  language: CodeLanguage;
+  source: string;
+  sourcePath?: string;
+  breakpoints: readonly number[];
+  readBreakpoints(): readonly number[];
+  assignmentTargets(line: number): ReadonlyMap<number, readonly string[]>;
+};
 
 export interface DebugSample {
   stdin: string;
@@ -160,7 +175,7 @@ let nextSessionId = Date.now();
 
 export function useLocalDebug(onStart: () => void, onReveal: (problemId: string, pausedSessionId?: number) => void): DebugWorkspace {
   const active = useRef<DebugSession | undefined>(undefined);
-  const launch = useRef<{ draft: DebugSource; sample?: DebugSample }>(undefined);
+  const launch = useRef<{ draft: DebugSource; sample?: DebugSample; steps?: InlineSteps }>(undefined);
   const variableRequests = useRef<VariableRequests | undefined>(undefined);
   const [session, setSession] = useState<DebugSession>();
 
@@ -186,7 +201,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     if (current && isDebugActive(current)) void invoke("debug_stop", { sessionId: current.sessionId }).catch(() => {});
   }, []);
 
-  function complete(sessionId: number, snapshot: DebugSnapshot) {
+  function complete(sessionId: number, snapshot: DebugSnapshot, action?: ResumeAction) {
     const current = active.current;
     if (!current || current.sessionId !== sessionId) {
       if (snapshot.status === "paused") void invoke("debug_stop", { sessionId }).catch(() => {});
@@ -206,6 +221,9 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
       ...current,
       ...snapshot,
       frames,
+      inlineValues: snapshot.inlineValues ?? (paused ? launch.current?.steps?.pause(
+        frames, snapshot.variables, snapshot.reason !== "signal" && (action === "stepOver" || action === "stepInto" || action === "stepOut"),
+      ) : undefined),
       waitingForInput: false,
       resuming: false,
       line: snapshot.line ?? frames[0]?.line ?? null,
@@ -225,9 +243,9 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     void invoke("debug_stop", { sessionId }).catch(() => {});
   }, [replace]);
 
-  async function runCommand(sessionId: number, command: () => Promise<DebugSnapshot>) {
+  async function runCommand(sessionId: number, command: () => Promise<DebugSnapshot>, action?: ResumeAction) {
     try {
-      complete(sessionId, await command());
+      complete(sessionId, await command(), action);
     } catch (error) {
       fail(sessionId, error);
     }
@@ -241,15 +259,15 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
   function begin(problemId: string, draft: DebugSource, sample?: DebugSample, previous?: DebugSession) {
     const sessionId = ++nextSessionId;
     const points = previous ? draft.readBreakpoints() : draft.breakpoints;
-    const { language } = draft;
+    const { language, sourcePath } = draft;
     const source = sample?.source ?? draft.source;
     const lines = sample?.entryLine ? draft.source.split("\n") : undefined;
     // Replacing the editor contents may leave a breakpoint on the trailing blank line.
     const userBreakpoints = lines ? points.filter((line) => lines[line - 1]?.trim()) : points;
     const breakpoints = sample?.entryLine && !userBreakpoints.length ? [sample.entryLine] : userBreakpoints;
-    launch.current = { draft, sample };
+    launch.current = { draft, sample, steps: language === "cpp" ? new InlineSteps(draft.assignmentTargets) : undefined };
     replace({
-      sessionId, launchId: previous?.launchId ?? sessionId, problemId, language, watchPath: draft.watchPath, status: "starting",
+      sessionId, launchId: previous?.launchId ?? sessionId, problemId, language, watchPath: sourcePath, status: "starting",
       revealKey: previous?.revealKey ?? 0, variableRevision: previous?.variableRevision ?? 0,
       resultMarker: sample?.marker, sourceLines: lines?.length,
     });
@@ -263,7 +281,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
       replace({ ...current, ...output, status: "running", waitingForInput: true, resuming: false });
     };
     void runCommand(sessionId, () => invoke<DebugSnapshot>("debug_start", {
-      request: { sessionId, language, source, stdin: sample?.stdin ?? "", breakpoints, pythonImports: sample?.pythonImports }, onInput,
+      request: { sessionId, language, source, sourcePath, stdin: sample?.stdin ?? "", breakpoints, pythonImports: sample?.pythonImports }, onInput,
     }));
     return sessionId;
   }
@@ -318,7 +336,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     if (!canLoadDebugVariables(current) || current.readingVariables) return;
     const { sessionId } = current;
     replace({ ...current, status: "running", resuming: true, line: null, error: undefined, errorDetail: undefined, errorPhase: undefined });
-    void runCommand(sessionId, () => step(sessionId, action));
+    void runCommand(sessionId, () => step(sessionId, action), action);
   }
 
   function reveal() {
@@ -341,7 +359,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     const { sessionId } = current;
     replace({ ...current, inspecting: true, error: undefined, errorDetail: undefined, errorPhase: undefined });
     try {
-      const { variables, globalsReference } = await invoke<DebugFrameVariables>("debug_inspect", { request: { sessionId, frameId } });
+      const { variables, globalsReference, inlineValues } = await invoke<DebugFrameVariables>("debug_inspect", { request: { sessionId, frameId } });
       const pending = active.current;
       if (pending?.sessionId !== sessionId || pending.stopping) return;
       const revealKey = pending.revealKey + 1;
@@ -351,6 +369,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
         selectedFrame: frameId,
         line: frame.line,
         variables,
+        inlineValues: inlineValues ?? launch.current?.steps?.inspect(frameId, variables),
         globalsReference,
         revealKey,
         sourceRevealKey: revealKey,

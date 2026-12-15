@@ -6,10 +6,10 @@ import { isDebugActive, ProblemDebugContext, type DebugSample } from "../problem
 import { runErrorCode, stopSamples } from "../problem/localRun";
 import { coreInput, coreProgram, coreResult, defaultEntry, findEntries } from "./core";
 import type { SampleMode } from "./SampleModes";
-import { clearResults, firstSample, recordResult, type Sample, type SampleResult } from "./samples";
+import { firstSample, recordResult, type Sample, type SampleResult } from "./samples";
 import { useSampleFiles } from "./sampleFiles";
 
-const initial = { samples: [firstSample], source: undefined };
+const initial = [firstSample];
 
 export function useSamples() {
   const file = useFileSession();
@@ -30,10 +30,10 @@ export function useSamples() {
   const selected = choices.find(({ value }) => value === currentFile.selected);
   const entry = selected ?? defaultEntry(choices);
   const key = entry ? "core:" + entry.value : mode;
-  const suite = currentFile.suites[key] ?? initial;
-  const samples = suite.source !== undefined && suite.source !== file.text ? clearResults(suite.samples) : suite.samples;
+  // Results belong to the last run of each sample, independent of edits to the program.
+  const samples = currentFile.suites[key] ?? initial;
   const ready = mode === "acm" || (entry && source === file.text);
-  const canRun = Boolean(!loading && ready && file.language && debug?.launch?.start && !debug.launch.disabled);
+  const canRun = Boolean(!loading && samples.length > 0 && ready && file.language && debug?.launch?.start && !debug.launch.disabled);
 
   function setMode(mode: SampleMode) {
     changeFile(group => group.mode === mode ? group : { ...group, mode });
@@ -43,13 +43,12 @@ export function useSamples() {
     changeFile(group => ({ ...group, selected: value }));
   }
 
-  function update(change: (samples: Sample[]) => Sample[], runSource?: string, persist = true) {
+  function update(change: (samples: Sample[]) => Sample[], persist = true) {
     changeFile(group => {
       const previous = group.suites[key] ?? initial;
-      const rows = change(previous.samples);
-      if (rows === previous.samples) return group;
-      const next = { samples: rows, source: runSource ?? previous.source };
-      return { ...group, suites: { ...group.suites, [key]: next } };
+      const rows = change(previous);
+      if (rows === previous) return group;
+      return { ...group, suites: { ...group.suites, [key]: rows } };
     }, persist);
   }
 
@@ -67,7 +66,7 @@ export function useSamples() {
         return { ...row, result: { status: "invalidInput", stderr: error instanceof Error ? error.message : String(error) } };
       }
     });
-    update(() => rows, text, false);
+    update(() => rows, false);
     if (!inputs.length) return;
     let received = 0;
     let last: SampleResult = { status: "failed" };
@@ -77,7 +76,7 @@ export function useSamples() {
         received++;
         const output = program.marker ? coreResult(result, program.marker) : result;
         last = output;
-        update((rows) => recordResult(rows, output), text, false);
+        update((rows) => recordResult(rows, output), false);
       };
       if (action === "debug") {
         const sessionId = debug?.launch?.start?.({ ...program, stdin: inputs[0] });
@@ -86,13 +85,13 @@ export function useSamples() {
           return;
         }
       } else {
-        await execution.runSamples(language, program.source, inputs, finish, program.pythonImports);
+        await execution.runSamples(language, program.source, inputs, finish, program.pythonImports, file.path);
       }
     } catch (error) {
       const detail = error && typeof error === "object" && "message" in error ? String(error.message) : runErrorCode(error);
       last = { status: "failed", stderr: detail };
     }
-    if (received < inputs.length) update((rows) => recordResult(rows, last, true), text, false);
+    if (received < inputs.length) update((rows) => recordResult(rows, last, true), false);
   }
 
   const session = debug?.state;

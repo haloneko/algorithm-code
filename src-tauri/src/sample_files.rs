@@ -55,8 +55,8 @@ fn validate(data: &SampleFile) -> io::Result<()> {
     if data.version != 1
         || data
             .suites
-            .iter()
-            .any(|(key, cases)| cases.is_empty() || (key != "acm" && !key.starts_with("core:")))
+            .keys()
+            .any(|key| key != "acm" && !key.starts_with("core:"))
     {
         return Err(io::Error::other("Invalid or unsupported sample file"));
     }
@@ -103,6 +103,19 @@ pub(crate) async fn save_sample_file(path: PathBuf, data: SampleFile) -> Result<
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn cleared_suites_stay_empty_after_reopening() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("main.py");
+        fs::write(&source, "").unwrap();
+        let data = json!({
+            "version": 1, "mode": "core", "entry": "solve",
+            "suites": { "acm": [], "core:solve": [] }
+        });
+        save(&source, &serde_json::from_value(data.clone()).unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(read(&source).unwrap()).unwrap(), data);
+    }
 
     #[test]
     fn round_trip_by_source_name_without_touching_code() {

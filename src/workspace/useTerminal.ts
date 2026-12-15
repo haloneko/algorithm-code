@@ -32,14 +32,14 @@ export function useTerminal() {
     dispatch({ type: "write", stream, text });
   }, []);
 
-  const run = useCallback<ExecutionPanelActions["run"]>(async (language, source) => {
+  const run = useCallback<ExecutionPanelActions["run"]>(async (language, source, sourcePath) => {
     show();
     setProgram({});
     try {
       const session = await startInteractiveRun(language, source, (event) => {
         if (event.type === "ready") setProgram((current) => ({ ...current, ready: true }));
         if (event.type === "output") write(event.stream, event.text);
-      });
+      }, sourcePath);
       setProgram((current) => ({ ...current, session }));
       const result = await session.finished;
       if (result.state === "failed") {

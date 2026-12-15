@@ -15,6 +15,7 @@ pub(super) struct Debugger(Transport);
 impl Debugger {
     pub(super) fn start(
         root: &Path,
+        cwd: &Path,
         breakpoints: &[u32],
         active: &ActiveDebug,
     ) -> Result<(Self, DebugLocation)> {
@@ -26,7 +27,7 @@ impl Debugger {
         command.arg("debugger.py");
         let mut debugger = Self(Transport::spawn(command, Some(root))?);
         let location = debugger.request(
-            json!({ "breakpoints": breakpoints, "interactive": active.interactive() }),
+            json!({ "breakpoints": breakpoints, "interactive": active.interactive(), "cwd": cwd }),
             active,
             DebugPhase::ProgramStop,
         )?;

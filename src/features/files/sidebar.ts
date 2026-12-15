@@ -6,6 +6,7 @@ export default {
   title: "files",
   icon: "editor",
   order: 10,
+  splitGroups: true,
   children: [{ kind: "group", id: "files", title: "files", children: [
     { kind: "rows", id: "folder-tree", Rows: FileTreeRows },
   ] }],

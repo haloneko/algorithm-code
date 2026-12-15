@@ -2,6 +2,8 @@ import { useContext, useId } from "react";
 import { t, type MessageKey } from "../../i18n";
 import { debugTimeoutMessages } from "../../shared/debugDiagnostics";
 import { Icon } from "../../shared/Icon";
+import { ScrollArea } from "../../shared/ui/ScrollArea";
+import { SidebarPane } from "../../workspace/SidebarPane";
 import { canLoadDebugVariables, isDebugActive, ProblemDebugContext,
   type ProblemDebugLaunch } from "./localDebug";
 import { ProblemDebugVariables } from "./ProblemDebugVariables";
@@ -42,7 +44,7 @@ export function ProblemDebugPanel() {
   if (!state) return (
     <section className="problem-debug" aria-labelledby={titleId} data-status="idle">
       <header className="problem-debug__header"><h2 id={titleId}>{t("problemDebugSidebar")}</h2></header>
-      <DebugLaunch launch={launch} />
+      <ScrollArea orientation="vertical"><DebugLaunch launch={launch} /></ScrollArea>
     </section>
   );
 
@@ -71,22 +73,21 @@ export function ProblemDebugPanel() {
             title={t("problemDebugShowSource")} onClick={state.reveal}><Icon name="editor" size={14} /></button>
         )}
       </div>
-      {errorText && (
-        <div className="problem-debug__error" role="alert" data-selectable>
-          <p>{errorText}</p>
-          {error !== "compile_failed" && errorDetail && errorDetail !== errorText && <pre>{errorDetail}</pre>}
-        </div>
+      {(errorText || (!active && launch)) && (
+        <ScrollArea className="problem-debug__details" orientation="vertical">
+          {errorText && <div className="problem-debug__error" role="alert" data-selectable>
+            <p>{errorText}</p>
+            {error !== "compile_failed" && errorDetail && errorDetail !== errorText && <pre>{errorDetail}</pre>}
+          </div>}
+          {!active && launch && <DebugLaunch launch={launch} />}
+        </ScrollArea>
       )}
-      {!active && launch && <DebugLaunch launch={launch} />}
       {/* Keep the last snapshot visible while the debugger fetches new values. */}
       {active && (
-        <>
+        <ScrollArea className="sidebar-panes" orientation="vertical">
           <DebugWatch key={state.watchPath || state.problemId} state={state} holdPause={holdPause} />
-          <section className="problem-debug__section" aria-busy={snapshotPending || inspecting || undefined}>
-            <ProblemDebugVariables state={state} />
-          </section>
-          <section className="problem-debug__section" aria-busy={snapshotPending || undefined}>
-            <h3>{t("problemDebugCallStack")}</h3>
+          <ProblemDebugVariables state={state} busy={snapshotPending || inspecting} />
+          <SidebarPane label={t("problemDebugCallStack")} aria-busy={snapshotPending || undefined}>
             <ol className="problem-debug__stack">
               {frames?.map(({ id, name, line }) => (
                 <li key={id}>
@@ -100,8 +101,8 @@ export function ProblemDebugPanel() {
               ))}
             </ol>
             {frames?.length === 0 && <p className="problem-debug__empty">{t("problemDebugNoFrames")}</p>}
-          </section>
-        </>
+          </SidebarPane>
+        </ScrollArea>
       )}
     </section>
   );

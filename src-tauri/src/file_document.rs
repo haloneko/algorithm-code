@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 #[cfg(desktop)]
 use tauri_plugin_dialog::DialogExt;
 
+pub(crate) mod watch;
 #[cfg(windows)]
 mod windows_shell;
 
@@ -103,13 +104,17 @@ fn open_folder_at_path(state: &FolderState, path: &Path) -> Result<FolderEntry, 
     Ok(folder_entry(&path, true))
 }
 
-fn checked_path(state: &FolderState, path: &Path) -> Result<PathBuf, String> {
+fn checked_path_with_root(state: &FolderState, path: &Path) -> Result<(PathBuf, PathBuf), String> {
     let root = root_path(state)?.ok_or("请先打开文件夹")?;
     let canonical = path.canonicalize().map_err(|error| error.to_string())?;
-    if !canonical.starts_with(root) {
+    if !canonical.starts_with(&root) {
         return Err("文件不在打开的文件夹中".into());
     }
-    Ok(canonical)
+    Ok((canonical, root))
+}
+
+fn checked_path(state: &FolderState, path: &Path) -> Result<PathBuf, String> {
+    checked_path_with_root(state, path).map(|(canonical, _)| canonical)
 }
 
 #[tauri::command]
@@ -329,8 +334,9 @@ pub(crate) async fn can_paste_files(
     {
         let folder = folder.inner().clone();
         tauri::async_runtime::spawn_blocking(move || {
-            checked_path(&folder, Path::new(&path))
-                .is_ok_and(|source| source == Path::new(&path) && windows_shell::can_paste(&source))
+            checked_path_with_root(&folder, Path::new(&path)).is_ok_and(|(source, root)| {
+                source == Path::new(&path) && windows_shell::can_paste(&root, &source)
+            })
         })
         .await
         .map_err(|e| e.to_string())
@@ -355,13 +361,13 @@ pub(crate) async fn file_shell_action(
     #[cfg(windows)]
     let owner = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
     tauri::async_runtime::spawn_blocking(move || {
-        let source = checked_path(&folder, Path::new(&path))?;
+        let (source, root) = checked_path_with_root(&folder, Path::new(&path))?;
         if source != Path::new(&path) {
             return Err("fileInvalidTarget".into());
         }
         #[cfg(windows)]
         {
-            let result = windows_shell::run(owner, &source, action)?;
+            let result = windows_shell::run(owner, &root, &source, action)?;
             if !result.moves.is_empty() {
                 let mut current = state.0.lock().map_err(|e| e.to_string())?;
                 for (old, new) in &result.moves {
@@ -382,7 +388,7 @@ pub(crate) async fn file_shell_action(
         }
         #[cfg(not(windows))]
         {
-            let _ = (window, state, action);
+            let _ = (window, state, root, action);
             Err("fileShellUnavailable".into())
         }
     })
@@ -402,6 +408,7 @@ pub(crate) enum ShellAction {
 #[derive(Default, Serialize)]
 pub(crate) struct ShellResult {
     moves: Vec<(FolderEntry, FolderEntry)>,
+    pasted: Vec<FolderEntry>,
     error: Option<String>,
 }
 
@@ -410,12 +417,16 @@ pub(crate) async fn open_file_path(
     state: State<'_, FileState>,
     folder: State<'_, FolderState>,
     path: String,
-) -> Result<FileDocument, String> {
+    after_paste: Option<bool>,
+) -> Result<Option<FileDocument>, String> {
     let state = state.inner().clone();
     let folder = folder.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let path = checked_path(&folder, Path::new(&path))?;
-        read_file_at_path(&state, &path)
+        if after_paste.unwrap_or(false) {
+            return open_pasted_file(&state, &path);
+        }
+        read_file_at_path(&state, &path).map(Some)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -427,9 +438,14 @@ pub(crate) struct FileDocument {
     name: String,
     path: String,
     content: String,
+    version: Option<String>,
 }
 
 pub(crate) fn document(path: &Path, content: String) -> FileDocument {
+    document_at_version(path, content, file_version(path))
+}
+
+fn document_at_version(path: &Path, content: String, version: Option<String>) -> FileDocument {
     FileDocument {
         name: path
             .file_name()
@@ -438,7 +454,81 @@ pub(crate) fn document(path: &Path, content: String) -> FileDocument {
             .into_owned(),
         path: path.to_string_lossy().into_owned(),
         content,
+        version,
     }
+}
+
+const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
+
+// Use a string so IPC preserves sub-millisecond timestamps.
+fn file_version(path: &Path) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_DOCUMENT_BYTES as u64 {
+        return None;
+    }
+    let modified = metadata
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(format!("{}:{}", modified.as_nanos(), metadata.len()))
+}
+
+fn read_editable_text(path: &Path) -> Result<Option<String>, String> {
+    use std::io::Read;
+
+    let file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut content = String::new();
+    if file
+        .take(MAX_DOCUMENT_BYTES as u64 + 1)
+        .read_to_string(&mut content)
+        .is_err()
+        || content.len() > MAX_DOCUMENT_BYTES
+        || content.contains('\0')
+    {
+        return Ok(None);
+    }
+    Ok(Some(content))
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct FileCheck {
+    path: PathBuf,
+    version: Option<String>,
+}
+
+// Refreshing a background tab must not change FileState or the workspace folder.
+fn changed_file(check: FileCheck) -> Option<FileDocument> {
+    let path = &check.path;
+    let version = file_version(path)?;
+    if check.version.as_ref() == Some(&version) {
+        return None;
+    }
+    let content = read_editable_text(path).ok()??;
+    // A writer may have replaced the file while it was being read.
+    if file_version(path).as_ref() != Some(&version) {
+        return None;
+    }
+    Some(document_at_version(path, content, Some(version)))
+}
+
+#[tauri::command]
+pub(crate) async fn read_changed_files(files: Vec<FileCheck>) -> Result<Vec<FileDocument>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        files.into_iter().filter_map(changed_file).collect()
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+// Pasting arbitrary files is valid even when the text editor cannot open them.
+fn open_pasted_file(state: &FileState, path: &Path) -> Result<Option<FileDocument>, String> {
+    let version = file_version(path);
+    let Some(content) = read_editable_text(path)? else {
+        return Ok(None);
+    };
+    *state.0.lock().map_err(|error| error.to_string())? = Some(path.to_path_buf());
+    Ok(Some(document_at_version(path, content, version)))
 }
 
 fn read_file_at_path(state: &FileState, path: &Path) -> Result<FileDocument, String> {
@@ -446,9 +536,10 @@ fn read_file_at_path(state: &FileState, path: &Path) -> Result<FileDocument, Str
     if !path.is_file() {
         return Err("所选路径不是文件".into());
     }
+    let version = file_version(&path);
     let content = fs::read_to_string(&path).map_err(|error| error.to_string())?;
     *state.0.lock().map_err(|error| error.to_string())? = Some(path.clone());
-    Ok(document(&path, content))
+    Ok(document_at_version(&path, content, version))
 }
 
 #[derive(Serialize)]
@@ -544,7 +635,7 @@ pub(crate) async fn save_file(
     suggested_name: String,
     existing_path: Option<String>,
 ) -> Result<Option<FileDocument>, String> {
-    if content.len() > 8 * 1024 * 1024 {
+    if content.len() > MAX_DOCUMENT_BYTES {
         return Err("文件不能超过 8 MiB".into());
     }
     let state = state.inner().clone();
@@ -592,6 +683,65 @@ mod tests {
         super::apply_file_edit(folder, path, edit, |source| {
             fs::rename(source, source.with_file_name("recycled")).map_err(edit_error)
         })
+    }
+
+    #[test]
+    fn refresh_detects_replacement_and_skips_unchanged_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("demo.py");
+        fs::write(&path, "old").unwrap();
+        let initial = read_file_at_path(&FileState::default(), &path).unwrap();
+        let check = |version| {
+            changed_file(FileCheck {
+                path: path.clone(),
+                version,
+            })
+        };
+        assert!(check(initial.version.clone()).is_none());
+        write_atomic(&path, "new\r\ncontent").unwrap();
+        let updated = check(initial.version).unwrap();
+        assert_eq!(updated.content, "new\r\ncontent");
+        assert!(check(updated.version).is_none());
+        // Native notifications force a read even if timestamp and size match.
+        assert_eq!(check(None).unwrap().content, "new\r\ncontent");
+    }
+
+    #[test]
+    fn refresh_ignores_missing_or_invalid_files_and_accepts_empty_text() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("demo.txt");
+        let read = || {
+            changed_file(FileCheck {
+                path: path.clone(),
+                version: None,
+            })
+        };
+        assert!(read().is_none());
+        for bytes in [b"a\0b", b"a\xffb"] {
+            fs::write(&path, bytes).unwrap();
+            assert!(read().is_none());
+        }
+        fs::write(&path, "").unwrap();
+        assert_eq!(read().unwrap().content, "");
+    }
+
+    #[test]
+    fn pasting_only_opens_editable_text_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = FileState::default();
+        let text = directory.path().join("example copy.py");
+        fs::write(&text, "print(1)").unwrap();
+        let opened = open_pasted_file(&state, &text).unwrap().unwrap();
+        assert_eq!(opened.content, "print(1)");
+
+        let binary = directory.path().join("data");
+        for bytes in [b"a\0b", b"a\xffb"] {
+            fs::write(&binary, bytes).unwrap();
+            assert!(open_pasted_file(&state, &binary).unwrap().is_none());
+        }
+        fs::write(&binary, vec![b'a'; MAX_DOCUMENT_BYTES + 1]).unwrap();
+        assert!(open_pasted_file(&state, &binary).unwrap().is_none());
+        assert_eq!(*state.0.lock().unwrap(), Some(text));
     }
 
     #[test]

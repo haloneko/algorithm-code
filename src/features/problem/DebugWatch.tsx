@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { Icon } from "../../shared/Icon";
 import { Input } from "../../shared/ui/Fields";
+import { SidebarPane } from "../../workspace/SidebarPane";
 import { canLoadDebugVariables, type LocalDebug } from "./localDebug";
 import { valueKind } from "./variableValue";
 
@@ -84,35 +85,30 @@ export function DebugWatch({ state, holdPause }: { state: LocalDebug; holdPause:
   }
 
   const visible = result?.session === session && result.frame === frame && (ready || holdPause);
-  return <section className="problem-debug__section debug-watch">
-    <div className="debug-watch__header">
-      <h3><button type="button" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
-        <Icon name="chevronRight" size={12} />{t("debugWatch")}
-      </button></h3>
+  return <SidebarPane className="debug-watch" label={t("debugWatch")} expanded={!collapsed}
+    onExpandedChange={open => setCollapsed(!open)} actions={
       <button className="problem-debug__action" disabled={expressions.length >= limit} type="button"
         aria-label={t("debugWatchAdd")} title={t("debugWatchAdd")}
         onClick={() => { setCollapsed(false); setEditing(expressions.length); }}>
         <Icon name="plus" size={14} />
       </button>
-    </div>
-    {!collapsed && <>
-      {expressions.map((expression, index) => {
-        if (editing === index) return input(index);
-        const value = visible ? result.values.get(expression) : undefined;
-        const text = value ?? (visible && result.revision === revision ? t("debugWatchUnavailable") : "…");
-        return <div className="debug-watch__row" key={expression}>
-          <button type="button" className="debug-watch__expression" title={expression + " = " + text}
-            aria-label={t("debugWatchEdit", { expression }) + " · " + text} onClick={() => setEditing(index)}>
-            <span>{expression}</span> = <span data-kind={valueKind("", text)}
-              data-changed={visible && result.changed.has(expression) || undefined}>{text}</span>
-          </button>
-          <button type="button" className="problem-debug__action" aria-label={t("debugWatchRemove", { expression })}
-            title={t("debugWatchRemove", { expression })} onClick={() => save(expressions.filter(e => e !== expression))}>
-            <Icon name="close" size={13} />
-          </button>
-        </div>;
-      })}
-      {editing === expressions.length && input(editing)}
-    </>}
-  </section>;
+    }>
+    {expressions.map((expression, index) => {
+      if (editing === index) return input(index);
+      const value = visible ? result.values.get(expression) : undefined;
+      const text = value ?? (visible && result.revision === revision ? t("debugWatchUnavailable") : "…");
+      return <div className="debug-watch__row" key={expression}>
+        <button type="button" className="debug-watch__expression" title={expression + " = " + text}
+          aria-label={t("debugWatchEdit", { expression }) + " · " + text} onClick={() => setEditing(index)}>
+          <span>{expression}</span> = <span data-kind={valueKind("", text)}
+            data-changed={visible && result.changed.has(expression) || undefined}>{text}</span>
+        </button>
+        <button type="button" className="problem-debug__action" aria-label={t("debugWatchRemove", { expression })}
+          title={t("debugWatchRemove", { expression })} onClick={() => save(expressions.filter(e => e !== expression))}>
+          <Icon name="close" size={13} />
+        </button>
+      </div>;
+    })}
+    {editing === expressions.length && input(editing)}
+  </SidebarPane>;
 }

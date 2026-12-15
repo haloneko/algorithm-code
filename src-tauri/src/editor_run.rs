@@ -2,7 +2,7 @@ use std::{
     env, fs,
     io::{self, Read, Seek, Write},
     mem,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -174,6 +174,7 @@ fn run_lock() -> Result<std::sync::MutexGuard<'static, ()>> {
 pub(crate) async fn run_samples(
     language: EditorLanguage,
     source: String,
+    source_path: Option<PathBuf>,
     python_imports: Option<String>,
     inputs: Vec<String>,
     on_result: Channel<Option<RunResult>>,
@@ -190,6 +191,7 @@ pub(crate) async fn run_samples(
         run_batch(
             language,
             &source,
+            source_path.as_deref(),
             python_imports.as_deref(),
             &inputs,
             || SAMPLE_CANCELLATIONS.load(Ordering::SeqCst) != generation,
@@ -211,6 +213,7 @@ pub(crate) async fn interactive_run_start(
     state: State<'_, Arc<InteractiveRunState>>,
     language: EditorLanguage,
     source: String,
+    source_path: Option<PathBuf>,
     on_event: Channel<InteractiveRunEvent>,
 ) -> Result<u64> {
     check_desktop()?;
@@ -233,8 +236,15 @@ pub(crate) async fn interactive_run_start(
     let manager = Arc::clone(state.inner());
     let id = session.id;
     tauri::async_runtime::spawn_blocking(move || {
-        let result = run_lock()
-            .and_then(|_guard| run_interactive_draft(language, &source, &session, &on_event));
+        let result = run_lock().and_then(|_guard| {
+            run_interactive_draft(
+                language,
+                &source,
+                source_path.as_deref(),
+                &session,
+                &on_event,
+            )
+        });
         match result {
             Ok(result) => {
                 let _ = on_event.send(InteractiveRunEvent::Finished { result });
@@ -404,6 +414,7 @@ fn run_draft(language: EditorLanguage, source: &str, input: &str) -> Result<RunR
         language,
         source,
         None,
+        None,
         &[input],
         || false,
         |sample| {
@@ -417,6 +428,7 @@ fn run_draft(language: EditorLanguage, source: &str, input: &str) -> Result<RunR
 fn run_batch(
     language: EditorLanguage,
     source: &str,
+    source_path: Option<&Path>,
     python_imports: Option<&str>,
     inputs: &[impl AsRef<str>],
     cancelled: impl Fn() -> bool,
@@ -440,9 +452,10 @@ fn run_batch(
     if !matches!(compiled.finish, ProcessFinish::Exited(status) if status.success()) {
         return report(compiled.result(true, started));
     }
+    let cwd = crate::editor::execution_directory(language, source_path, root);
     for input in inputs {
         let started = Instant::now();
-        let output = run_process(&mut execute, root, input.as_ref(), RUN_TIMEOUT, &cancelled)?;
+        let output = run_process(&mut execute, cwd, input.as_ref(), RUN_TIMEOUT, &cancelled)?;
         let stopped = matches!(output.finish, ProcessFinish::Stopped);
         report(output.result(false, started))?;
         if stopped {
@@ -496,7 +509,7 @@ fn draft_commands(
             } else {
                 "solution.py"
             };
-            execute.arg(script);
+            execute.arg(root.join(script));
             (compile, execute)
         }
     };
@@ -506,6 +519,7 @@ fn draft_commands(
 fn run_interactive_draft(
     language: EditorLanguage,
     source: &str,
+    source_path: Option<&Path>,
     session: &InteractiveRunSession,
     channel: &Channel<InteractiveRunEvent>,
 ) -> Result<RunResult> {
@@ -533,7 +547,8 @@ fn run_interactive_draft(
         }
         return Ok(result);
     }
-    let output = run_interactive_process(execute, root, session, channel)?;
+    let cwd = crate::editor::execution_directory(language, source_path, root);
+    let output = run_interactive_process(execute, cwd, session, channel)?;
     let mut result = output.result(false, started);
     if session.cancelled.load(Ordering::SeqCst) {
         result.status = RunStatus::Stopped;
@@ -995,11 +1010,69 @@ mod tests {
     }
 
     #[test]
+    fn python_drafts_read_files_next_to_the_saved_script() {
+        if find_python().is_none() {
+            return;
+        }
+        let project = tempfile::tempdir().unwrap();
+        let folder = project.path().join("题目 D");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("D.in"), "42").unwrap();
+        let saved = folder.join("solution.py");
+        fs::write(&saved, "raise RuntimeError('stale file')").unwrap();
+        let path = saved.canonicalize().unwrap();
+        let source = "with open('D.in', 'r') as f:\n    print(f.read())";
+        let check = |result: RunResult| {
+            assert_eq!(result.status, RunStatus::Success, "{result:?}");
+            assert_eq!(result.stdout.trim(), "42");
+        };
+        let session = InteractiveRunSession {
+            id: 1,
+            input: Mutex::new(None),
+            cancelled: AtomicBool::new(false),
+        };
+        check(
+            run_interactive_draft(
+                EditorLanguage::Python,
+                source,
+                Some(&path),
+                &session,
+                &Channel::new(|_| Ok(())),
+            )
+            .unwrap(),
+        );
+        for imports in [None, Some("{}")] {
+            let mut count = 0;
+            run_batch(
+                EditorLanguage::Python,
+                source,
+                Some(&path),
+                imports,
+                &["", ""],
+                || false,
+                |result| {
+                    check(result);
+                    count += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(count, 2);
+        }
+        assert_eq!(
+            fs::read_to_string(saved).unwrap(),
+            "raise RuntimeError('stale file')"
+        );
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 2);
+    }
+
+    #[test]
     fn validates_all_samples_before_starting_the_first() {
         let oversized = "a".repeat(MAX_INPUT_BYTES + 1);
         let result = run_batch(
             EditorLanguage::Python,
             "pass",
+            None,
             None,
             &["", &oversized],
             || false,
@@ -1031,6 +1104,7 @@ mod tests {
             tauri::async_runtime::block_on(run_samples(
                 language,
                 source.to_owned(),
+                None,
                 None,
                 inputs.iter().map(|text| text.to_string()).collect(),
                 channel,
@@ -1095,8 +1169,8 @@ mod tests {
 
         thread::scope(|scope| {
             let session = &session;
-            let worker =
-                scope.spawn(move || run_interactive_draft(language, source, session, &channel));
+            let worker = scope
+                .spawn(move || run_interactive_draft(language, source, None, session, &channel));
             for (prompt, line) in [("1", Some("界😀\n")), ("2", Some("\n")), ("3", None)] {
                 if prompts
                     .recv_timeout(COMPILE_TIMEOUT + RUN_TIMEOUT)

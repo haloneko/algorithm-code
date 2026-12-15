@@ -5,12 +5,12 @@ import { terminalHelp } from "../../workspace/terminalHelp";
 import { actionLabels } from "../problem/debugLabels";
 import { GraphCanvas } from "../problem/visualization/GraphCanvas";
 import type { GraphData } from "../problem/visualization/graphData";
-import { modeLabels, SampleModes, type SampleMode } from "../samples/SampleModes";
+import { defaultSampleMode, modeLabels, SampleModes, type SampleMode } from "../samples/SampleModes";
 import { ShortcutList } from "../settings/shortcuts/ShortcutList";
 import { Example, matrix } from "./Example";
 
 function RunGuide() {
-  const [mode, setMode] = useState<SampleMode>("core");
+  const [mode, setMode] = useState<SampleMode>(defaultSampleMode);
   return (
     <>
       <h2>{t("helpFirstRun")}</h2>

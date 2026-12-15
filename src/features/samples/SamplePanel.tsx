@@ -2,6 +2,7 @@ import { useId, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { Icon } from "../../shared/Icon";
 import { Select } from "../../shared/ui/Fields";
+import { ScrollArea } from "../../shared/ui/ScrollArea";
 import { SidebarDisclosure } from "../../workspace/SidebarDisclosure";
 import { runStatus } from "../problem/localRun";
 import { SampleModes } from "./SampleModes";
@@ -14,7 +15,6 @@ type Suite = ReturnType<typeof useSamples>;
 
 const verdictLabels = {
   ...runStatus,
-  idle: "sampleNotRun",
   queued: "sampleQueued",
   running: "problemRunRunning",
   failed: "problemRunFailed",
@@ -30,17 +30,18 @@ interface SampleCaseProps {
   verdict: ReturnType<typeof sampleVerdict>;
   number: number;
   autoFocus: boolean;
-  onRemove?: () => void;
 }
 
-function SampleCase({ suite, sample, verdict, number, autoFocus, onRemove }: SampleCaseProps) {
+function SampleCase({ suite, sample, verdict, number, autoFocus }: SampleCaseProps) {
   const { entry, canRun, run, update } = suite;
   const [expanded, setExpanded] = useState(true);
   const fieldsId = useId();
+  const outputId = useId();
   const title = t("sampleNumber", { number });
   const { result } = sample;
-  const status = verdict === "success" ? undefined : t(verdictLabels[verdict]);
+  const status = verdict === "idle" || verdict === "success" ? undefined : t(verdictLabels[verdict]);
   const busy = isPending(sample);
+  const showOutput = result?.stdout !== undefined || result?.returnValue !== undefined;
   const duration = result?.durationMs === undefined ? undefined : t("problemRunDuration", { duration: result.durationMs });
   const passed = verdict === "passed";
   const failed = !passed && !busy && verdict !== "success" && verdict !== "idle" && verdict !== "stopped";
@@ -77,10 +78,11 @@ function SampleCase({ suite, sample, verdict, number, autoFocus, onRemove }: Sam
           aria-label={t("sampleDebug", { number })} title={t("sampleDebug", { number })}>
           <Icon name="debug" />
         </button>
-        {onRemove && <button type="button" className="samples__action" onClick={onRemove} disabled={busy}
+        <button type="button" className="samples__action" disabled={busy}
+          onClick={() => update((rows) => rows.filter((row) => row.id !== sample.id))}
           aria-label={t("sampleRemove", { number })} title={t("sampleRemove", { number })}>
           <Icon name="close" size={14} />
-        </button>}
+        </button>
       </header>
       <SidebarDisclosure id={fieldsId} expanded={expanded}>
         <div className="samples__fields">
@@ -98,31 +100,36 @@ function SampleCase({ suite, sample, verdict, number, autoFocus, onRemove }: Sam
           )) : (
             <label>
               {t("sampleInput")}
-              <textarea className="ui-field" data-selectable rows={3} spellCheck={false} autoFocus={autoFocus}
+              <textarea className="ui-field" data-selectable rows={1} spellCheck={false} autoFocus={autoFocus}
                 value={sample.input} readOnly={busy} onChange={(event) => edit({ input: event.target.value, result: undefined })} />
             </label>
           )}
           <label>
             {t("sampleExpected")}
-            <textarea className="ui-field" data-selectable rows={entry ? 1 : 3} spellCheck={false}
+            <textarea className="ui-field" data-selectable rows={1} spellCheck={false}
               value={sample.expected} onChange={(event) => edit({ expected: event.target.value })}
               autoFocus={autoFocus && entry?.parameters.length === 0} />
           </label>
-          <div className="samples__result">
-            <span>{t(entry ? "sampleReturn" : "sampleOutput")}</span>
-            {(status || duration) && <output className="samples__verdict">
-              {status && <span>{status}</span>}
-              {duration && <span className="samples__duration">{duration}</span>}
-            </output>}
-          </div>
-          {output !== undefined && (output || result?.status === "success") && (
-            <pre data-selectable className="samples__output">{output || t("sampleEmptyOutput")}</pre>
-          )}
-          {entry && result?.stdout && <div className="samples__log">
-            {t("sampleStdout")}
-            <pre data-selectable className="samples__output">{result.stdout}</pre>
+          {result && <div className="samples__log">
+            <div className="samples__result">
+              {showOutput && <label htmlFor={outputId}>{t(entry ? "sampleReturn" : "sampleOutput")}</label>}
+              {(status || duration) && <output className="samples__verdict">
+                {status && <span>{status}</span>}
+                {duration && <span className="samples__duration">{duration}</span>}
+              </output>}
+            </div>
+            {showOutput && <textarea id={outputId} className="ui-field samples__output" data-selectable
+              rows={1} readOnly spellCheck={false} value={output ?? ""}
+              placeholder={result.status === "success" ? t("sampleEmptyOutput") : undefined} />}
           </div>}
-          {result?.stderr && <pre data-selectable className="samples__output samples__stderr">{result.stderr}</pre>}
+          {entry && result?.stdout && <label>
+            {t("sampleStdout")}
+            <textarea className="ui-field" data-selectable rows={1} readOnly spellCheck={false} value={result.stdout} />
+          </label>}
+          {result?.stderr && (showOutput ? <label>
+            {t("sampleStderr")}
+            <textarea className="ui-field samples__stderr" data-selectable rows={1} readOnly spellCheck={false} value={result.stderr} />
+          </label> : <div role="alert" data-selectable>{result.stderr}</div>)}
         </div>
       </SidebarDisclosure>
     </section>
@@ -135,7 +142,7 @@ function SampleList({ suite }: { suite: Suite }) {
   const { verdicts, checked, passed, durationMs } = useMemo(() => summarizeSamples(samples), [samples]);
 
   function addSample() {
-    const id = samples[samples.length - 1].id + 1;
+    const id = (samples.at(-1)?.id ?? 0) + 1;
     setAdded(id);
     update((rows) => [...rows, { ...firstSample, id }]);
   }
@@ -152,10 +159,11 @@ function SampleList({ suite }: { suite: Suite }) {
           </span>}
         </div>
       )}
-      {samples.map((sample, index) => (
-        <SampleCase key={sample.id} sample={sample} verdict={verdicts[index]} suite={suite} number={index + 1} autoFocus={added === sample.id}
-          onRemove={samples.length > 1 ? () => update((rows) => rows.filter((row) => row.id !== sample.id)) : undefined} />
-      ))}
+      <ScrollArea className="samples__cases" orientation="vertical">
+        {samples.map((sample, index) => (
+          <SampleCase key={sample.id} sample={sample} verdict={verdicts[index]} suite={suite} number={index + 1} autoFocus={added === sample.id} />
+        ))}
+      </ScrollArea>
       <button type="button" className="samples__add" onClick={addSample}>
         <Icon name="plus" size={15} />
         {t("sampleAdd")}
@@ -182,9 +190,13 @@ export function SamplePanel({ active }: { active?: boolean }) {
         </button>
       </header>
       <SampleModes mode={mode} onChange={setMode}>
-        {suite.loadError && <p role="alert">{t("sampleLoadError", { error: suite.loadError })}</p>}
-        {suite.saveError && <p role="alert">{t("sampleSaveError", { error: suite.saveError })}</p>}
-        {suite.stopError && <p role="alert">{suite.stopError}</p>}
+        {(suite.loadError || suite.saveError || suite.stopError) && (
+          <ScrollArea className="samples__errors" orientation="vertical">
+            {suite.loadError && <p role="alert">{t("sampleLoadError", { error: suite.loadError })}</p>}
+            {suite.saveError && <p role="alert">{t("sampleSaveError", { error: suite.saveError })}</p>}
+            {suite.stopError && <p role="alert">{suite.stopError}</p>}
+          </ScrollArea>
+        )}
         {entry && (
           <label className="samples__entry" title={t("sampleEntryHint")}>
             {t("sampleEntry")}

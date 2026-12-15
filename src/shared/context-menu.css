@@ -30,13 +30,9 @@
   cursor: pointer;
 }
 
-.context-menu button:enabled:hover {
+.context-menu:where(:not([data-keyboard])) button:enabled:hover,
+.context-menu:where([data-keyboard], :not(:hover)) button:focus-visible {
   background: var(--title-bar-hover);
-}
-
-.context-menu button:focus-visible {
-  outline: 2px solid var(--accent-color);
-  outline-offset: -2px;
 }
 
 .context-menu button:enabled:active {
@@ -66,14 +62,4 @@
   border-block-start: 1px solid var(--workbench-border);
   content: "";
   pointer-events: none;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .context-menu button:enabled {
-    transition: background-color 90ms ease-out;
-  }
-
-  .context-menu button:enabled:active {
-    transition-duration: 45ms;
-  }
 }
