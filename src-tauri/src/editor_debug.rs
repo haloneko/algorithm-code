@@ -181,6 +181,12 @@ pub(crate) struct DebugVariable {
     length: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reference: Option<u32>,
+    #[serde(
+        rename = "attributesReference",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    attributes_reference: Option<u32>,
     // Continuations share the pause's reference table but are siblings, not
     // expandable children. History must never follow them while stepping.
     #[serde(
@@ -203,6 +209,7 @@ impl DebugVariable {
             r#type: String::new(),
             length: None,
             reference: None,
+            attributes_reference: None,
             next_reference: Some(next_reference),
             group: None,
             previous: None,
@@ -1247,11 +1254,14 @@ mod tests {
             "items = {7, 11}\n",
             "frozen = frozenset({7, 11})\n",
             "number = 7\n",
+            "from typing import List\n",
+            "import sys\n",
+            "nested = [(1, 2), (3, 4)]\n",
             "values.append(0)\n",
             "print(values)\n",
         );
         let (mut session, paused) =
-            start_session(request(EditorLanguage::Python, source, &[15]), &active).unwrap();
+            start_session(request(EditorLanguage::Python, source, &[18]), &active).unwrap();
         let variables = &paused.location.scope.variables;
         for (name, expected_type, length) in [
             ("values", "list", 301),
@@ -1271,6 +1281,30 @@ mod tests {
             assert_eq!(row.r#type, expected_type, "{name}");
             assert_eq!(row.length, Some(length), "{name}");
             assert_eq!(serde_json::to_value(row).unwrap()["length"], length);
+            let first = session.children(row.reference.unwrap(), &active).unwrap();
+            let children = all_pages(&mut session, &active, first);
+            assert_eq!(children.len(), length, "{name}");
+            assert!(children.iter().all(|child| child.group.is_none()));
+            let attributes = session
+                .children(row.attributes_reference.unwrap(), &active)
+                .unwrap();
+            assert!(
+                attributes.iter().any(|attribute| {
+                    attribute.name == "__class__"
+                        && matches!(attribute.group, Some(DebugVariableGroup::Special))
+                }),
+                "{name}"
+            );
+            assert!(
+                attributes.iter().any(|attribute| {
+                    matches!(attribute.group, Some(DebugVariableGroup::Function))
+                }),
+                "{name}"
+            );
+            assert_eq!(
+                serde_json::to_value(row).unwrap()["attributesReference"],
+                row.attributes_reference.unwrap()
+            );
         }
         for (name, preview) in [
             ("pair", "(7, 11)"),
@@ -1281,6 +1315,9 @@ mod tests {
             ("empty_set", "set()"),
             ("empty_frozen", "frozenset()"),
             ("queue", "deque([7, 11])"),
+            ("nested", "[(1, 2), (3, 4)]"),
+            ("List", "typing.List"),
+            ("sys", "<module 'sys' (built-in)>"),
         ] {
             assert_eq!(
                 variables.iter().find(|row| row.name == name).unwrap().value,
@@ -1288,6 +1325,12 @@ mod tests {
                 "{name}"
             );
         }
+        let nested = session
+            .children(variable_reference(variables, "nested"), &active)
+            .unwrap();
+        assert_eq!(nested[0].value, "(1, 2)");
+        assert_eq!(nested[0].length, Some(2));
+        assert!(nested[0].attributes_reference.is_some());
         let scalar = variables.iter().find(|row| row.name == "number").unwrap();
         assert!(serde_json::to_value(scalar)
             .unwrap()
@@ -1299,6 +1342,12 @@ mod tests {
             .unwrap()
             .value
             .clone();
+        let old_attributes = variables
+            .iter()
+            .find(|row| row.name == "values")
+            .unwrap()
+            .attributes_reference
+            .unwrap();
         let stepped = session
             .step(
                 &DebugStepRequest {
@@ -1319,6 +1368,21 @@ mod tests {
         assert_eq!(values.value, old_preview);
         assert_eq!(values.length, Some(302));
         assert_eq!(values.previous.as_ref().unwrap().length, Some(301));
+        assert_eq!(
+            session
+                .children(old_attributes, &active)
+                .err()
+                .unwrap()
+                .code,
+            "invalid_request"
+        );
+        let attributes = session
+            .children(values.attributes_reference.unwrap(), &active)
+            .unwrap();
+        assert!(attributes.iter().any(|attribute| {
+            attribute.name == "append"
+                && matches!(attribute.group, Some(DebugVariableGroup::Function))
+        }));
     }
 
     #[test]

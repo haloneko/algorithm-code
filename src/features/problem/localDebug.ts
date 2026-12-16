@@ -27,6 +27,7 @@ export interface DebugVariable {
   type: string;
   length?: number;
   reference?: number;
+  attributesReference?: number;
   nextReference?: number;
   group?: "special" | "function" | "class";
   previous?: { value: string; type: string; length?: number };
