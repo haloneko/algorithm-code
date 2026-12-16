@@ -642,6 +642,7 @@ fn variable(name: &str, value: &str, kind: &str, reference: Option<u32>) -> Debu
         name: name.chars().take(160).collect(),
         value: value.chars().take(1024).collect(),
         r#type: kind.chars().take(160).collect(),
+        length: None,
         reference,
         next_reference: None,
         group: None,

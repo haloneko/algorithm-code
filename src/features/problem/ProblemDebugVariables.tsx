@@ -188,23 +188,26 @@ interface VariableObservation {
   revision: number;
   value: string;
   type: string;
-  previous?: { value: string; type: string };
+  length?: number;
+  previous?: { value: string; type: string; length?: number };
 }
 
 function VariableRow({ variable, context }: { variable: DebugVariable; context: VariableContext }) {
-  const { reference, name, value, type } = variable;
+  const { reference, name, value, type, length } = variable;
   const { scope, valueRevision } = context;
-  const [observed, setObserved] = useState<VariableObservation>({ scope, revision: valueRevision, value, type });
+  const [observed, setObserved] = useState<VariableObservation>({ scope, revision: valueRevision, value, type, length });
   if (observed.scope !== scope || observed.revision !== valueRevision) {
     const comparable = observed.scope === scope && observed.revision + 1 === valueRevision;
-    const previous = comparable && (observed.value !== value || observed.type !== type)
-      ? { value: observed.value, type: observed.type } : undefined;
-    setObserved({ scope, revision: valueRevision, value, type, previous });
+    const previous = comparable && (observed.value !== value || observed.type !== type || observed.length !== length)
+      ? { value: observed.value, type: observed.type, length: observed.length } : undefined;
+    setObserved({ scope, revision: valueRevision, value, type, length, previous });
   }
   const previous = variable.previous ?? observed.previous;
   const typeDescription = previous?.type && previous.type !== type ? `${previous.type} → ${type || "?"}` : type;
-  const change = previous && [`${name} = ${previous.value || '""'} → ${value || '""'}`, typeDescription]
-    .filter(Boolean).join("\n");
+  const change = previous && [
+    `${name} = ${previous.value || '""'} → ${value || '""'}`, typeDescription,
+    previous.length !== length ? `len() = ${previous.length ?? "?"} → ${length ?? "?"}` : undefined,
+  ].filter(Boolean).join("\n");
   const childrenId = useId();
   const { expanded, toggle } = useVariableExpansion(context);
   const visible = reference != null && expanded;
@@ -250,9 +253,12 @@ function VariableRow({ variable, context }: { variable: DebugVariable; context: 
         ) : <span className="problem-debug-variable__indent" aria-hidden="true" />}
         <span className="problem-debug-variable__text" data-selectable data-variable-text data-variable-type={type || undefined}
           data-variable-change={change}>
-          <span className="problem-debug-variable__name">{name}</span>
-          {value.length > 0 && <><span className="problem-debug-variable__assignment">{" = "}</span>
-            <span className="problem-debug-variable__value" data-kind={valueKind(type, value)}>{value}</span></>}
+          <span className="problem-debug-variable__preview">
+            <span className="problem-debug-variable__name">{name}</span>
+            {value.length > 0 && <><span className="problem-debug-variable__assignment">{" = "}</span>
+              <span className="problem-debug-variable__value" data-kind={valueKind(type, value)}>{value}</span></>}
+          </span>
+          {length != null && <span className="problem-debug-variable__length">{` len() = ${length}`}</span>}
         </span>
       </div>
       {reference != null && (

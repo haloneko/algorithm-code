@@ -97,10 +97,22 @@
 }
 
 .problem-debug-variable__text {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  min-inline-size: 0;
+}
+
+.problem-debug-variable__preview {
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.problem-debug-variable__length {
+  flex: none;
+  margin-inline-start: 6px;
+  color: var(--muted-color);
   white-space: nowrap;
 }
 
@@ -124,7 +136,7 @@
   color: var(--debug-variable-literal);
 }
 
-.problem-debug-variable__text[data-variable-change] > :is(.problem-debug-variable__value, .problem-debug-variable__name:only-child) {
+.problem-debug-variable__text[data-variable-change] :is(.problem-debug-variable__value, .problem-debug-variable__name:only-child, .problem-debug-variable__length) {
   border-radius: 2px;
   background: var(--debug-variable-changed-background);
   color: var(--debug-variable-changed);
@@ -132,7 +144,8 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .problem-debug-variable__value,
-  .problem-debug-variable__name:only-child {
+  .problem-debug-variable__name:only-child,
+  .problem-debug-variable__length {
     transition: background-color 140ms ease-out, color 140ms ease-out;
   }
 }

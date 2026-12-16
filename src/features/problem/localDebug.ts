@@ -25,10 +25,11 @@ export interface DebugVariable {
   name: string;
   value: string;
   type: string;
+  length?: number;
   reference?: number;
   nextReference?: number;
   group?: "special" | "function" | "class";
-  previous?: { value: string; type: string };
+  previous?: { value: string; type: string; length?: number };
 }
 
 export interface DebugInlineRow {

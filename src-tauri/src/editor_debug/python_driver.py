@@ -124,8 +124,6 @@ def value_preview(value, depth=0):
         return "".join(("<class ", TYPE_NAME(value), ">"))
     if not any(kind is builtin for builtin in (list, tuple, deque, set, frozenset, dict)):
         return "".join(("<", TYPE_NAME(kind), ">"))
-    if depth >= 2:
-        return f"{TYPE_NAME(kind)}({len(value)})"
     left, right = {
         list: ("[", "]"),
         deque: ("deque([", "])"),
@@ -134,6 +132,8 @@ def value_preview(value, depth=0):
         frozenset: ("frozenset({", "})"),
         dict: ("{", "}"),
     }[kind]
+    if depth >= 2 and value:
+        return left + "…" + ("," if kind is tuple and len(value) == 1 else "") + right
     parts = []
     for index, item in enumerate(value.items() if kind is dict else value):
         if index == 8:
@@ -378,7 +378,10 @@ class Variables:
         for name, value in visible:
             row = {"name": limit_wire_text(name, MAX_LABEL_TEXT)}
             try:
-                row["type"] = limit_wire_text(TYPE_NAME(type(value)), MAX_LABEL_TEXT)
+                kind = type(value)
+                row["type"] = limit_wire_text(TYPE_NAME(kind), MAX_LABEL_TEXT)
+                if any(kind is builtin for builtin in (list, tuple, deque, set, frozenset, dict)):
+                    row["length"] = len(value)
                 if namespace:
                     group = namespace_group(name, value)
                     if group is not None:
