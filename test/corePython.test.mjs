@@ -7,7 +7,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadModules } from "./loadModules.mjs";
 
-const [{ pythonEntries, pythonSource, pythonImports }] = await loadModules("/src/features/samples/core/python.ts");
+const [{ pythonEntries, pythonSource, pythonImports }, { coreProgram }] = await loadModules(
+  "/src/features/samples/core/python.ts", "/src/features/samples/core/index.ts",
+);
 const runner = fileURLToPath(new URL("../src-tauri/src/editor/python_core.py", import.meta.url));
 
 const source = `from functools import cache
@@ -45,6 +47,18 @@ test("Python entry detection keeps methods and free functions, excludes nested f
   const generated = pythonSource(source, solve, "RESULT:");
   assert.equal(generated.split("\n")[solve.line - 1], source.split("\n")[solve.line - 1]);
   assert.equal(pythonEntries("def f(n): return f(n - 1) if n else 0")[0].called, false);
+});
+
+test("Core debug restart regenerates the current source while preserving its return marker", () => {
+  const marker = "__RETURN_FIXED__";
+  const original = "def solve(): return 1";
+  const edited = "def solve(): return 2";
+  const first = coreProgram("python", original, pythonEntries(original)[0], marker);
+  const restarted = coreProgram("python", edited, pythonEntries(edited)[0], marker);
+  assert.equal(first.marker, marker);
+  assert.equal(restarted.marker, marker);
+  assert.match(restarted.source, /return 2/);
+  assert.doesNotMatch(restarted.source, /return 1/);
 });
 
 test("Call detection follows method receivers and keeps unrelated functions independent", () => {

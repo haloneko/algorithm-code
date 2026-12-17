@@ -35,8 +35,7 @@ export function coreInput(language: CodeLanguage, entry: CoreEntry, args: string
   }
 }
 
-export function coreProgram(language: CodeLanguage, source: string, entry: CoreEntry) {
-  const marker = "__RETURN_" + crypto.randomUUID() + "__";
+export function coreProgram(language: CodeLanguage, source: string, entry: CoreEntry, marker = "__RETURN_" + crypto.randomUUID() + "__") {
   const base = { entryLine: entry.line, marker };
   return language === "python"
     ? { ...base, source: pythonSource(source, entry, marker), pythonImports }

@@ -17,6 +17,7 @@ const errorLabels: Partial<Record<string, MessageKey>> = {
   debug_cancelled: "problemDebugCancelled",
   debug_timeout: "problemDebugTimeout",
   compile_failed: "problemDebugCompileFailed",
+  sample_entry_missing: "sampleNoEntry",
   invalid_request: "problemDebugInvalidRequest",
   output_limit: "problemRunOutputLimit",
 };

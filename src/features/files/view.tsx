@@ -24,7 +24,7 @@ import { EditorActionsContext } from "./editorActions";
 import { editorClipboardTarget, registerMenuEditor } from "./editorMenu";
 import { cursorTarget } from "./runToCursor";
 import { EditorPathBar } from "./EditorPathBar";
-import { canLoadDebugVariables, isDebugActive, ProblemDebugContext, type DebugSample } from "../problem/localDebug";
+import { canLoadDebugVariables, isDebugActive, ProblemDebugContext, type DebugSample, type DebugSampleRefresh } from "../problem/localDebug";
 import { debugHover } from "../problem/debugHover";
 import { assignmentTargets, debugInlineValues, setInlineValues } from "../problem/debugInlineValues";
 import { useDelayedBusy } from "../problem/useDelayedBusy";
@@ -96,7 +96,6 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     return target;
   });
   const [position, setPosition] = useState(initialPosition);
-  const [readOnly] = useState(() => new Compartment());
   const [debugValues] = useState(() => new Compartment());
   const [breakpointGutter] = useState(() => new Compartment());
   const { settings } = useSettings();
@@ -119,7 +118,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
         ...(syntax ? [codeLanguageExtensions(syntax), codeEditorFolding()] : []),
         codeSyntaxHighlighting,
         codeEditorContent(t("fileEditor")), breakpointGutter.of([]),
-        breakpointLines, debugLine, readOnly.of([]), debugValues.of([]), debugInlineValues,
+        breakpointLines, debugLine, debugValues.of([]), debugInlineValues,
         indentOnInput(), indentUnit.of("    "), bracketMatching(), closeBrackets(), codeAutocomplete,
         keymap.of([...closeBracketsKeymap, ...completionKeymap, ...editorKeymap, ...lintKeymap, indentWithTab]),
         codeDiagnostics(filesRef.current.language),
@@ -144,7 +143,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     editor.current = instance;
     setView(instance);
     return () => { editor.current = null; setView(undefined); instance.destroy(); };
-  }, [files.revision, files.language, files.templateLanguage, readOnly, breakpointGutter, debugValues]);
+  }, [files.revision, files.language, files.templateLanguage, breakpointGutter, debugValues]);
 
   useLayoutEffect(() => {
     // Keep the running debugger's source snapshot until the session ends.
@@ -177,10 +176,6 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     view?.dispatch({ effects: breakpointGutter.reconfigure(codeEditorBreakpointGutter(breakpointHint, breakpointKey)) });
   }, [view, breakpointGutter, breakpointHint, breakpointKey]);
 
-  useLayoutEffect(() => {
-    editor.current?.dispatch({ effects: readOnly.reconfigure(debugging
-      ? [EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ tabindex: "0" })] : []) });
-  }, [debugging, readOnly]);
 
   useLayoutEffect(() => {
     if (!view || keepPosition) return;
@@ -193,14 +188,15 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
 
   useEffect(() => () => { debuggerRef.current?.release(debugId); }, [debugId]);
 
-  const startDebug = useCallback((sample?: DebugSample) => {
+  const startDebug = useCallback((sample?: DebugSample, refreshSample?: DebugSampleRefresh) => {
     const workspace = debuggerRef.current;
     const current = filesRef.current;
     const source = editor.current?.state.doc.toString() ?? current.text;
     if (!workspace || !current.language || !source.trim()) return;
     return workspace.start(debugId, { language: current.language, source, sourcePath: current.path,
+      readSource: () => editor.current?.state.doc.toString() ?? filesRef.current.text,
       assignmentTargets: line => editor.current ? assignmentTargets(editor.current.state, line) : new Map(),
-      breakpoints: breakpoints.current, readBreakpoints: () => breakpoints.current }, sample);
+      breakpoints: breakpoints.current, readBreakpoints: () => breakpoints.current }, sample, refreshSample);
   }, [debugId]);
   const registerLaunch = debuggerWorkspace?.registerLaunch;
   const canExecute = Boolean(isTauri() && view && !executionPanel.running && !isDebugActive(debuggerWorkspace?.state)

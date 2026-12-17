@@ -121,6 +121,7 @@ type DebugSource = {
   breakpoints: readonly number[];
   readBreakpoints(): readonly number[];
   assignmentTargets(line: number): ReadonlyMap<number, readonly string[]>;
+  readSource(): string;
 };
 
 export interface DebugSample {
@@ -131,14 +132,16 @@ export interface DebugSample {
   marker?: string;
 }
 
+export type DebugSampleRefresh = (source: string) => DebugSample | undefined;
+
 interface DebugWorkspace {
   state?: LocalDebug;
-  start(problemId: string, draft: DebugSource, sample?: DebugSample): number | undefined;
+  start(problemId: string, draft: DebugSource, sample?: DebugSample, refreshSample?: DebugSampleRefresh): number | undefined;
   release(problemId: string): void;
 }
 
 export interface ProblemDebugLaunch {
-  start?: (sample?: DebugSample) => number | undefined;
+  start?: (sample?: DebugSample, refreshSample?: DebugSampleRefresh) => number | undefined;
   disabled?: boolean;
   message?: string;
 }
@@ -177,7 +180,7 @@ let nextSessionId = Date.now();
 
 export function useLocalDebug(onStart: () => void, onReveal: (problemId: string, pausedSessionId?: number) => void): DebugWorkspace {
   const active = useRef<DebugSession | undefined>(undefined);
-  const launch = useRef<{ draft: DebugSource; sample?: DebugSample; steps?: InlineSteps }>(undefined);
+  const launch = useRef<{ draft: DebugSource; sample?: DebugSample; refreshSample?: DebugSampleRefresh; steps?: InlineSteps }>(undefined);
   const variableRequests = useRef<VariableRequests | undefined>(undefined);
   const [session, setSession] = useState<DebugSession>();
 
@@ -253,12 +256,13 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     }
   }
 
-  function start(problemId: string, draft: DebugSource, sample?: DebugSample) {
+  function start(problemId: string, draft: DebugSource, sample?: DebugSample, refreshSample?: DebugSampleRefresh) {
     if (isDebugActive(active.current)) return;
-    return begin(problemId, draft, sample);
+    return begin(problemId, draft, sample, undefined, refreshSample);
   }
 
-  function begin(problemId: string, draft: DebugSource, sample?: DebugSample, previous?: DebugSession) {
+  function begin(problemId: string, draft: DebugSource, sample?: DebugSample, previous?: DebugSession,
+    refreshSample?: DebugSampleRefresh) {
     const sessionId = ++nextSessionId;
     const points = previous ? draft.readBreakpoints() : draft.breakpoints;
     const { language, sourcePath } = draft;
@@ -267,7 +271,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     // Replacing the editor contents may leave a breakpoint on the trailing blank line.
     const userBreakpoints = lines ? points.filter((line) => lines[line - 1]?.trim()) : points;
     const breakpoints = sample?.entryLine && !userBreakpoints.length ? [sample.entryLine] : userBreakpoints;
-    launch.current = { draft, sample, steps: language === "cpp" ? new InlineSteps(draft.assignmentTargets) : undefined };
+    launch.current = { draft, sample, refreshSample, steps: language === "cpp" ? new InlineSteps(draft.assignmentTargets) : undefined };
     replace({
       sessionId, launchId: previous?.launchId ?? sessionId, problemId, language, watchPath: sourcePath, status: "starting",
       revealKey: previous?.revealKey ?? 0, variableRevision: previous?.variableRevision ?? 0,
@@ -309,12 +313,30 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
       return;
     }
     const { sessionId } = current;
+    const original = launch.current;
+    let nextDraft: DebugSource | undefined;
+    let nextSample = original?.sample;
+    try {
+      if (restart && original) {
+        nextDraft = { ...original.draft, source: original.draft.readSource() };
+        if (nextSample && original.refreshSample) {
+          const refreshed = original.refreshSample(nextDraft.source);
+          if (!refreshed) {
+            replace({ ...current, error: "sample_entry_missing", stopping: false });
+            return;
+          }
+          nextSample = refreshed;
+        }
+      }
+    } catch (error) {
+      replace({ ...current, error: "invalid_request", errorDetail: error instanceof Error ? error.message : String(error), stopping: false });
+      return;
+    }
     replace({ ...current, stopping: true });
     try {
       await invoke("debug_stop", { sessionId });
       if (active.current?.sessionId !== sessionId) return;
-      const original = launch.current;
-      if (restart && original) begin(current.problemId, original.draft, original.sample, current);
+      if (restart && nextDraft) begin(current.problemId, nextDraft, nextSample, current, original?.refreshSample);
       else replace();
     } catch (error) {
       const pending = active.current;
