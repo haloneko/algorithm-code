@@ -8,6 +8,7 @@ import { coreInput, coreProgram, coreResult, defaultEntry, findEntries } from ".
 import type { SampleMode } from "./SampleModes";
 import { firstSample, recordResult, type Sample, type SampleResult } from "./samples";
 import { useSampleFiles } from "./sampleFiles";
+import { rememberDebugSource } from "./debugSamplePreference";
 
 const initial = [firstSample];
 
@@ -93,6 +94,7 @@ export function useSamples() {
         } : (nextSource: string) => ({ source: nextSource, stdin: inputs[0] });
         const sessionId = debug?.launch?.start?.({ ...program, stdin: inputs[0] }, refreshSample);
         if (sessionId !== undefined) {
+          if (sample) rememberDebugSource(file.id + ":" + key, { kind: "sample", sampleId: sample.id });
           pendingDebug.current = { sessionId, finish };
           return;
         }

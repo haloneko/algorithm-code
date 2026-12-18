@@ -51,6 +51,17 @@
   color: var(--muted-color);
 }
 
+.problem-debug__input-source {
+  display: grid;
+  gap: 4px;
+  color: var(--muted-color);
+}
+
+.problem-debug__input-source .ui-select {
+  inline-size: 100%;
+  justify-content: flex-start;
+}
+
 .problem-debug__launch p {
   color: var(--muted-color);
   line-height: 1.4;
