@@ -21,7 +21,6 @@ export function useCoreDocument(documentId?: string) {
   const setDocument = useContext(SetCoreDocument);
   useLayoutEffect(() => {
     setDocument(documentId);
-    return () => setDocument(undefined);
   }, [documentId, setDocument]);
 }
 
