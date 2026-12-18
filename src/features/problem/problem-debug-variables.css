@@ -47,6 +47,11 @@
   color: var(--muted-color);
 }
 
+.problem-debug__variables .problem-debug-variable__category > button.problem-debug-variable__disclosure {
+  color: var(--accent-color);
+  font: var(--ui-font-size-small)/1.4 var(--editor-font-family);
+}
+
 .problem-debug-variable__branch {
   min-inline-size: 0;
   margin-inline-start: min(6px, 5%);
@@ -97,7 +102,12 @@
 }
 
 .problem-debug-variable__text {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  min-inline-size: 0;
+}
+
+.problem-debug-variable__preview {
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -124,7 +134,7 @@
   color: var(--debug-variable-literal);
 }
 
-.problem-debug-variable__text[data-variable-change] > :is(.problem-debug-variable__value, .problem-debug-variable__name:only-child) {
+.problem-debug-variable__text[data-variable-change] :is(.problem-debug-variable__value, .problem-debug-variable__name:only-child) {
   border-radius: 2px;
   background: var(--debug-variable-changed-background);
   color: var(--debug-variable-changed);

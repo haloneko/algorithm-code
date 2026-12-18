@@ -39,11 +39,12 @@ interface VariableContext {
 interface ChildRequest {
   revision: number;
   reference: number;
+  attributesReference?: number;
 }
 
 interface VariableBranch {
   scope: string;
-  result?: ChildRequest & { children: readonly DebugVariable[] };
+  result?: ChildRequest & { children: readonly DebugVariable[]; attributes: readonly DebugVariable[] };
   error?: ChildRequest;
 }
 
@@ -61,13 +62,15 @@ function useVariableExpansion({ scope, collapsedAt }: VariableContext) {
   return { expanded, toggle: () => setOpen(expanded ? undefined : { scope, collapsedAt }) };
 }
 
-function variableRows(variables: readonly DebugVariable[], context: VariableContext) {
+function variableRows(variables: readonly DebugVariable[], context: VariableContext, indexed = false) {
   const occurrences = new Map<string, number>();
   return variables.map((variable) => {
     const occurrence = occurrences.get(variable.name) ?? 0;
     occurrences.set(variable.name, occurrence + 1);
     const target = { ...context.target, path: [...context.target.path, { name: variable.name, occurrence }] };
-    return <VariableRow key={`${occurrence}:${variable.name}`} variable={variable} context={{ ...context, target }} />;
+    const displayName = indexed && /^\[\d+\]$/.test(variable.name) ? variable.name.slice(1, -1) : variable.name;
+    return <VariableRow key={`${occurrence}:${variable.name}`} variable={variable} displayName={displayName}
+      context={{ ...context, target }} />;
   });
 }
 
@@ -75,6 +78,7 @@ interface VariableListProps {
   variables: readonly DebugVariable[];
   context: VariableContext;
   grouped?: boolean;
+  indexed?: boolean;
 }
 
 interface LoadedPages {
@@ -86,7 +90,7 @@ interface LoadedPages {
 
 // Re-read the same number of pages after stepping. Keep the old rows in place
 // until the replacement is ready so expanded descendants and scroll stay put.
-function PagedVariableList({ variables, context, grouped }: VariableListProps) {
+function PagedVariableList({ variables, context, grouped, indexed }: VariableListProps) {
   const { canInspect, loadChildren, valueRevision } = context;
   const [count, setCount] = useState(1);
   const [loaded, setLoaded] = useState<LoadedPages>();
@@ -114,7 +118,7 @@ function PagedVariableList({ variables, context, grouped }: VariableListProps) {
   }, [busy, current, variables, loadChildren, valueRevision, count]);
 
   return <>
-    <VariableList grouped={grouped} variables={next == null ? rows : rows.slice(0, -1)}
+    <VariableList grouped={grouped} indexed={indexed} variables={next == null ? rows : rows.slice(0, -1)}
       context={display && !current ? { ...context, canInspect: false, valueRevision: display.revision } : context} />
     {failed && <p className="problem-debug-variable__status" role="status">{t("problemDebugVariableLoadFailed")}</p>}
     {next != null && <button type="button" className="problem-debug-variable__more"
@@ -125,14 +129,14 @@ function PagedVariableList({ variables, context, grouped }: VariableListProps) {
   </>;
 }
 
-function VariableList({ variables, context, grouped }: VariableListProps) {
+function VariableList({ variables, context, grouped, indexed }: VariableListProps) {
   return (
     <ul className="problem-debug-variable__list">
       {grouped ? categories.map((category) => {
         const members = variables.filter(({ group }) => group === category);
         return members.length > 0 && <VariableCategory key={category} category={category} variables={members} context={context} />;
       }) : null}
-      {variableRows(grouped ? variables.filter(({ group }) => !group) : variables, context)}
+      {variableRows(grouped ? variables.filter(({ group }) => !group) : variables, context, indexed)}
     </ul>
   );
 }
@@ -188,23 +192,31 @@ interface VariableObservation {
   revision: number;
   value: string;
   type: string;
-  previous?: { value: string; type: string };
+  length?: number;
+  previous?: { value: string; type: string; length?: number };
 }
 
-function VariableRow({ variable, context }: { variable: DebugVariable; context: VariableContext }) {
-  const { reference, name, value, type } = variable;
+function VariableRow({ variable, displayName, context }: {
+  variable: DebugVariable;
+  displayName?: string;
+  context: VariableContext;
+}) {
+  const { reference, attributesReference, value, type, length } = variable;
+  const name = displayName ?? variable.name;
   const { scope, valueRevision } = context;
-  const [observed, setObserved] = useState<VariableObservation>({ scope, revision: valueRevision, value, type });
+  const [observed, setObserved] = useState<VariableObservation>({ scope, revision: valueRevision, value, type, length });
   if (observed.scope !== scope || observed.revision !== valueRevision) {
     const comparable = observed.scope === scope && observed.revision + 1 === valueRevision;
-    const previous = comparable && (observed.value !== value || observed.type !== type)
-      ? { value: observed.value, type: observed.type } : undefined;
-    setObserved({ scope, revision: valueRevision, value, type, previous });
+    const previous = comparable && (observed.value !== value || observed.type !== type || observed.length !== length)
+      ? { value: observed.value, type: observed.type, length: observed.length } : undefined;
+    setObserved({ scope, revision: valueRevision, value, type, length, previous });
   }
   const previous = variable.previous ?? observed.previous;
   const typeDescription = previous?.type && previous.type !== type ? `${previous.type} → ${type || "?"}` : type;
-  const change = previous && [`${name} = ${previous.value || '""'} → ${value || '""'}`, typeDescription]
-    .filter(Boolean).join("\n");
+  const change = previous && [
+    `${name} = ${previous.value || '""'} → ${value || '""'}`, typeDescription,
+    previous.length !== length ? `len() = ${previous.length ?? "?"} → ${length ?? "?"}` : undefined,
+  ].filter(Boolean).join("\n");
   const childrenId = useId();
   const { expanded, toggle } = useVariableExpansion(context);
   const visible = reference != null && expanded;
@@ -250,58 +262,77 @@ function VariableRow({ variable, context }: { variable: DebugVariable; context: 
         ) : <span className="problem-debug-variable__indent" aria-hidden="true" />}
         <span className="problem-debug-variable__text" data-selectable data-variable-text data-variable-type={type || undefined}
           data-variable-change={change}>
-          <span className="problem-debug-variable__name">{name}</span>
-          {value.length > 0 && <><span className="problem-debug-variable__assignment">{" = "}</span>
-            <span className="problem-debug-variable__value" data-kind={valueKind(type, value)}>{value}</span></>}
+          <span className="problem-debug-variable__preview">
+            <span className="problem-debug-variable__name">{name}</span>
+            {value.length > 0 && <><span className="problem-debug-variable__assignment">{" = "}</span>
+              <span className="problem-debug-variable__value" data-kind={valueKind(type, value)}>{value}</span></>}
+          </span>
         </span>
       </div>
       {reference != null && (
         <div id={childrenId} className="problem-debug-variable__branch" hidden={!visible}>
-          <VariableChildren reference={reference} expanded={visible} context={context} />
+          <VariableChildren reference={reference} attributesReference={attributesReference} expanded={visible} context={context}
+            length={length} previousLength={previous?.length} indexed={["list", "tuple", "deque", "set", "frozenset"].includes(type)} />
         </div>
       )}
     </li>
   );
 }
 
-function VariableChildren({ reference, expanded, context, grouped }: {
+function VariableChildren({ reference, attributesReference, expanded, context, grouped = true, indexed, length, previousLength }: {
   reference: number;
+  attributesReference?: number;
   expanded: boolean;
   context: VariableContext;
   grouped?: boolean;
+  indexed?: boolean;
+  length?: number;
+  previousLength?: number;
 }) {
   const { revision, scope, canInspect, loadChildren } = context;
   const [branch, setBranch] = useState<VariableBranch>({ scope });
   if (branch.scope !== scope) setBranch({ scope });
   const result = branch.scope === scope ? branch.result : undefined;
   const children = result?.children;
-  const current = branch.result?.revision === revision && branch.result.reference === reference;
-  const failed = branch.error?.revision === revision && branch.error.reference === reference;
+  const current = result?.revision === revision && result.reference === reference && result.attributesReference === attributesReference;
+  const failed = branch.error?.revision === revision && branch.error.reference === reference
+    && branch.error.attributesReference === attributesReference;
   const fetchChildren = useEffectEvent(loadChildren);
 
   useEffect(() => {
     if (!expanded || !canInspect || current || failed) return;
     let active = true;
-    const request = { revision, reference };
+    const request = { revision, reference, attributesReference };
     queueMicrotask(async () => {
       if (!active) return;
       try {
-        const children = await fetchChildren(reference);
+        const [children, attributes] = await Promise.all([
+          fetchChildren(reference), attributesReference == null ? [] : fetchChildren(attributesReference),
+        ]);
         if (active) setBranch((previous) => previous.scope === scope
-          ? { ...previous, result: { ...request, children }, error: undefined } : previous);
+          ? { ...previous, result: { ...request, children, attributes }, error: undefined } : previous);
       } catch {
         if (active) setBranch((previous) => previous.scope === scope ? { ...previous, error: request } : previous);
       }
     });
     return () => { active = false; };
-  }, [canInspect, current, expanded, failed, reference, revision, scope]);
+  }, [attributesReference, canInspect, current, expanded, failed, reference, revision, scope]);
 
   return (
     <div aria-busy={expanded && !current && !failed || undefined}>
-      {result && <PagedVariableList key={scope} grouped={grouped} variables={result.children}
-        context={{ ...context, valueRevision: result.revision, canInspect: expanded && canInspect && current }} />}
+      {result && <>
+        <VariableList grouped variables={result.attributes}
+          context={{ ...context, valueRevision: result.revision, canInspect: expanded && canInspect && current }} />
+        <PagedVariableList key={scope} grouped={grouped} indexed={indexed} variables={result.children}
+          context={{ ...context, valueRevision: result.revision, canInspect: expanded && canInspect && current }} />
+        {length != null && <VariableList variables={[{
+          name: "len()", value: String(length), type: "int",
+          previous: previousLength != null && previousLength !== length ? { value: String(previousLength), type: "int" } : undefined,
+        }]} context={context} />}
+      </>}
       {!children && !failed && <p className="problem-debug-variable__status" role="status">{t("problemDebugInspecting")}</p>}
-      {current && children?.length === 0 && <p className="problem-debug-variable__status">{t("problemDebugVariableEmpty")}</p>}
+      {current && children?.length === 0 && length == null && result.attributes.length === 0
+        && <p className="problem-debug-variable__status">{t("problemDebugVariableEmpty")}</p>}
       {failed && (
         <div className="problem-debug-variable__status">
           <p role="status">{t("problemDebugVariableLoadFailed")}</p>

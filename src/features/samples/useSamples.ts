@@ -29,6 +29,8 @@ export function useSamples() {
   }, [mode, file.language, source]);
   const selected = choices.find(({ value }) => value === currentFile.selected);
   const entry = selected ?? defaultEntry(choices);
+  const selectedEntry = useRef(currentFile.selected);
+  selectedEntry.current = currentFile.selected;
   const key = entry ? "core:" + entry.value : mode;
   // Results belong to the last run of each sample, independent of edits to the program.
   const samples = currentFile.suites[key] ?? initial;
@@ -57,10 +59,13 @@ export function useSamples() {
     if (!canRun || !language) return;
     setStopError(undefined);
     const inputs: string[] = [];
+    let firstDebugArgs: string[] | undefined;
     const rows: Sample[] = samples.map((row) => {
       if (sample && row.id !== sample.id) return row;
       try {
-        inputs.push(entry ? coreInput(language, entry, row.args ?? []) : row.input);
+        const args = row.args ?? [];
+        inputs.push(entry ? coreInput(language, entry, args) : row.input);
+        if (inputs.length === 1 && entry) firstDebugArgs = args;
         return { ...row, result: { status: inputs.length === 1 ? "running" : "queued" } };
       } catch (error) {
         return { ...row, result: { status: "invalidInput", stderr: error instanceof Error ? error.message : String(error) } };
@@ -79,7 +84,14 @@ export function useSamples() {
         update((rows) => recordResult(rows, output), false);
       };
       if (action === "debug") {
-        const sessionId = debug?.launch?.start?.({ ...program, stdin: inputs[0] });
+        const refreshSample = entry ? (nextSource: string) => {
+          const nextEntries = findEntries(nextSource, language);
+          const nextEntry = nextEntries.find(({ value }) => value === selectedEntry.current) ?? defaultEntry(nextEntries);
+          if (!nextEntry) return undefined;
+          return { ...coreProgram(language, nextSource, nextEntry, program.marker),
+            stdin: coreInput(language, nextEntry, firstDebugArgs ?? []) };
+        } : (nextSource: string) => ({ source: nextSource, stdin: inputs[0] });
+        const sessionId = debug?.launch?.start?.({ ...program, stdin: inputs[0] }, refreshSample);
         if (sessionId !== undefined) {
           pendingDebug.current = { sessionId, finish };
           return;

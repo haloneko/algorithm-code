@@ -95,7 +95,7 @@ export async function loadGraph(
   async function children({ reference, type, value }: DebugVariable, allowPair = false) {
     signal.throwIfAborted();
     if (reference == null) {
-      // Python's inspector doesn't allocate references for empty containers.
+      // Also accept snapshots that describe empty containers without references.
       if ((type === "deque" && value === "deque([])") || (type === "list" && value === "[]") || (type === "tuple" && value === "()")) return [];
       if (type === "list" || type === "tuple") throw new GraphDataError("truncated");
       throw new GraphDataError("invalid");

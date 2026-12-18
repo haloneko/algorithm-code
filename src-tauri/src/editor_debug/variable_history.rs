@@ -145,10 +145,14 @@ fn compare_variables(
                 .or_insert(old_reference);
         }
         if let Some(old) = old {
-            if old.value != variable.value || old.r#type != variable.r#type {
+            if old.value != variable.value
+                || old.r#type != variable.r#type
+                || old.length != variable.length
+            {
                 variable.previous = Some(DebugVariableValue {
                     value: old.value.clone(),
                     r#type: old.r#type.clone(),
+                    length: old.length,
                 });
             }
         }

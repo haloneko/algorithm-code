@@ -8,6 +8,7 @@ import runpy
 import sys
 import traceback
 import types
+import typing
 from collections import deque
 from itertools import islice
 
@@ -30,6 +31,14 @@ FUNCTION_KINDS = (
     types.FunctionType, types.BuiltinFunctionType, types.MethodType,
     types.MethodDescriptorType, types.WrapperDescriptorType,
 )
+CONTAINER_KINDS = (list, tuple, deque, set, frozenset, dict)
+BUILTIN_MODULE_NAMES = frozenset(sys.builtin_module_names)
+# Recognize standard aliases by identity without invoking a draft object's repr.
+TYPING_ALIASES = {
+    id(value): (value, f"typing.{name}")
+    for name, value in vars(typing).items()
+    if name in typing.__all__ and any(base is type(typing.List) for base in TYPE_BASES(type(value)))
+}
 
 
 def redirect_program_streams():
@@ -119,13 +128,16 @@ def value_preview(value, depth=0):
         }
         name = metadata.get("__name__", "?")
         origin = metadata.get("__file__")
-        return f"<module {name!r} from {origin!r}>" if origin else f"<module {name!r}>"
+        if origin:
+            return f"<module {name!r} from {origin!r}>"
+        return f"<module {name!r} (built-in)>" if name in BUILTIN_MODULE_NAMES else f"<module {name!r}>"
     if is_class(kind):
         return "".join(("<class ", TYPE_NAME(value), ">"))
-    if not any(kind is builtin for builtin in (list, tuple, deque, set, frozenset, dict)):
+    if not any(kind is builtin for builtin in CONTAINER_KINDS):
+        alias = TYPING_ALIASES.get(id(value))
+        if alias is not None:
+            return alias[1]
         return "".join(("<", TYPE_NAME(kind), ">"))
-    if depth >= 2:
-        return f"{TYPE_NAME(kind)}({len(value)})"
     left, right = {
         list: ("[", "]"),
         deque: ("deque([", "])"),
@@ -134,6 +146,8 @@ def value_preview(value, depth=0):
         frozenset: ("frozenset({", "})"),
         dict: ("{", "}"),
     }[kind]
+    if depth >= 2 and value:
+        return left + "…" + ("," if kind is tuple and len(value) == 1 else "") + right
     parts = []
     for index, item in enumerate(value.items() if kind is dict else value):
         if index == 8:
@@ -152,9 +166,9 @@ def value_preview(value, depth=0):
 def child_items(value):
     kind = type(value)
     if kind is dict:
-        return ((f"[{value_preview(key, 1)}]", item) for key, item in value.items()) if value else None
+        return ((f"[{value_preview(key, 1)}]", item) for key, item in value.items())
     if any(kind is builtin for builtin in (list, tuple, deque, set, frozenset)):
-        return ((f"[{index}]", item) for index, item in enumerate(value)) if value else None
+        return ((f"[{index}]", item) for index, item in enumerate(value))
     if kind is types.ModuleType:
         return ((name, item) for name, item in MODULE_FIELDS(value).items() if type(name) is str)
     if kind is types.FunctionType:
@@ -173,6 +187,25 @@ def child_items(value):
                 return ((name, item) for name, item in fields.items() if type(name) is str)
             return None
     return None
+
+
+def container_attributes(value):
+    # Only exact built-in containers reach this path. Bind their native
+    # descriptors directly so inspection never invokes draft-defined getters.
+    kind = type(value)
+    seen = set()
+    for base in TYPE_BASES(kind):
+        for name, attribute in TYPE_DICT(base).items():
+            if name in seen:
+                continue
+            seen.add(name)
+            if type(attribute) in (
+                types.MethodDescriptorType, types.WrapperDescriptorType,
+                types.ClassMethodDescriptorType, types.GetSetDescriptorType,
+                types.MemberDescriptorType,
+            ):
+                attribute = attribute.__get__(value, kind)
+            yield name, attribute
 
 
 WATCH_OPERATORS = {
@@ -280,6 +313,7 @@ class Variables:
     def __init__(self):
         self.references = {}
         self.reference_ids = {}
+        self.attribute_ids = {}
         self.next_pages = {}
         self.cursors = {}
         self.locals = {}
@@ -289,6 +323,7 @@ class Variables:
     def reset(self):
         self.references.clear()
         self.reference_ids.clear()
+        self.attribute_ids.clear()
         self.next_pages.clear()
         self.cursors.clear()
         self.locals.clear()
@@ -307,37 +342,44 @@ class Variables:
         reference = self.reference(mapping, ancestors, namespace=True)
         return self.children(reference)
 
-    def reference(self, value, ancestors, namespace=False):
+    def reference(self, value, ancestors, namespace=False, attributes=False):
         identity = id(value)
         if len(ancestors) >= MAX_REFERENCE_DEPTH or identity in ancestors:
             return None
+        identifiers = self.attribute_ids if attributes else self.reference_ids
         key = (identity, ancestors, namespace)
-        reference = self.reference_ids.get(key)
+        reference = identifiers.get(key)
         if reference is not None:
             return reference
-        if not namespace and (len(self.reference_ids) >= MAX_REFERENCES or child_items(value) is None):
+        if not namespace and (
+            len(identifiers) >= MAX_REFERENCES
+            or (not attributes and child_items(value) is None)
+        ):
             return None
         reference = self.next_reference
         self.next_reference += 1
-        self.references[reference] = (value, (*ancestors, identity), namespace, 0)
-        self.reference_ids[key] = reference
+        self.references[reference] = (value, (*ancestors, identity), namespace, attributes, 0)
+        identifiers[key] = reference
         return reference
 
-    def page(self, value, namespace, offset):
+    def page(self, value, namespace, attributes, offset):
         kind = type(value)
-        if not namespace and (kind is list or kind is tuple):
+        if not namespace and not attributes and (kind is list or kind is tuple):
             end = min(offset + MAX_ROWS, len(value))
             return [(f"[{i}]", value[i]) for i in range(offset, end)], end < len(value)
 
         # Keep one lookahead item and the original iterator for each open
         # mapping or set. An out-of-order request can restart at its offset.
-        key = (id(value), namespace)
+        key = (id(value), namespace, attributes)
         cursor = self.cursors.pop(key, None)
         if cursor and cursor[0] == offset:
             _, first, items = cursor
             visible = [first]
         else:
-            source = namespace_items(value) if namespace else child_items(value)
+            if attributes:
+                source = container_attributes(value)
+            else:
+                source = namespace_items(value) if namespace else child_items(value)
             items = islice(source or (), offset, None)
             visible = []
         visible.extend(islice(items, MAX_ROWS - len(visible)))
@@ -351,10 +393,11 @@ class Variables:
             return self.last_page[1]
         entry = self.references.get(reference)
         if entry is not None:
-            value, ancestors, namespace, offset = entry
+            value, ancestors, namespace, attributes, offset = entry
             try:
-                visible, more = self.page(value, namespace, offset)
-                result = self.rows(visible, ancestors, namespace)
+                visible, more = self.page(value, namespace, attributes, offset)
+                grouped = namespace or attributes or type(value) is types.ModuleType
+                result = self.rows(visible, ancestors, grouped)
                 if more:
                     marker = {"name": "…", "value": "", "type": ""}
                     continuation = self.next_pages.get(reference)
@@ -362,7 +405,7 @@ class Variables:
                         continuation = self.next_reference
                         self.next_reference += 1
                         self.next_pages[reference] = continuation
-                        self.references[continuation] = (value, ancestors, namespace, offset + MAX_ROWS)
+                        self.references[continuation] = (value, ancestors, namespace, attributes, offset + MAX_ROWS)
                     if continuation is not None:
                         marker["nextReference"] = continuation
                     result.append(marker)
@@ -378,7 +421,11 @@ class Variables:
         for name, value in visible:
             row = {"name": limit_wire_text(name, MAX_LABEL_TEXT)}
             try:
-                row["type"] = limit_wire_text(TYPE_NAME(type(value)), MAX_LABEL_TEXT)
+                kind = type(value)
+                row["type"] = limit_wire_text(TYPE_NAME(kind), MAX_LABEL_TEXT)
+                container = any(kind is builtin for builtin in CONTAINER_KINDS)
+                if container:
+                    row["length"] = len(value)
                 if namespace:
                     group = namespace_group(name, value)
                     if group is not None:
@@ -392,6 +439,10 @@ class Variables:
                 reference = self.reference(value, ancestors)
                 if reference is not None:
                     row["reference"] = reference
+                    if container:
+                        attributes_reference = self.reference(value, ancestors, attributes=True)
+                        if attributes_reference is not None:
+                            row["attributesReference"] = attributes_reference
             except Exception:
                 row.setdefault("type", "")
                 row.setdefault("value", "…")

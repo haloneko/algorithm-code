@@ -178,7 +178,15 @@ pub(crate) struct DebugVariable {
     value: String,
     r#type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    length: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     reference: Option<u32>,
+    #[serde(
+        rename = "attributesReference",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    attributes_reference: Option<u32>,
     // Continuations share the pause's reference table but are siblings, not
     // expandable children. History must never follow them while stepping.
     #[serde(
@@ -199,7 +207,9 @@ impl DebugVariable {
             name: "…".into(),
             value: String::new(),
             r#type: String::new(),
+            length: None,
             reference: None,
+            attributes_reference: None,
             next_reference: Some(next_reference),
             group: None,
             previous: None,
@@ -211,6 +221,8 @@ impl DebugVariable {
 struct DebugVariableValue {
     value: String,
     r#type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    length: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -1222,6 +1234,158 @@ mod tests {
     }
 
     #[test]
+    fn python_container_lengths_and_previews_survive_inspection_and_stepping() {
+        if find_python().is_none() {
+            return;
+        }
+        let active = active();
+        let source = concat!(
+            "from collections import deque\n",
+            "values = [0] * 301\n",
+            "pair = (7, 11)\n",
+            "single = (7,)\n",
+            "empty = ()\n",
+            "empty_list = []\n",
+            "empty_dict = {}\n",
+            "empty_set = set()\n",
+            "empty_frozen = frozenset()\n",
+            "queue = deque([7, 11])\n",
+            "mapping = {'a': 7, 'b': 11}\n",
+            "items = {7, 11}\n",
+            "frozen = frozenset({7, 11})\n",
+            "number = 7\n",
+            "from typing import List\n",
+            "import sys\n",
+            "nested = [(1, 2), (3, 4)]\n",
+            "values.append(0)\n",
+            "print(values)\n",
+        );
+        let (mut session, paused) =
+            start_session(request(EditorLanguage::Python, source, &[18]), &active).unwrap();
+        let variables = &paused.location.scope.variables;
+        for (name, expected_type, length) in [
+            ("values", "list", 301),
+            ("pair", "tuple", 2),
+            ("single", "tuple", 1),
+            ("empty", "tuple", 0),
+            ("empty_list", "list", 0),
+            ("empty_dict", "dict", 0),
+            ("empty_set", "set", 0),
+            ("empty_frozen", "frozenset", 0),
+            ("queue", "deque", 2),
+            ("mapping", "dict", 2),
+            ("items", "set", 2),
+            ("frozen", "frozenset", 2),
+        ] {
+            let row = variables.iter().find(|row| row.name == name).unwrap();
+            assert_eq!(row.r#type, expected_type, "{name}");
+            assert_eq!(row.length, Some(length), "{name}");
+            assert_eq!(serde_json::to_value(row).unwrap()["length"], length);
+            let first = session.children(row.reference.unwrap(), &active).unwrap();
+            let children = all_pages(&mut session, &active, first);
+            assert_eq!(children.len(), length, "{name}");
+            assert!(children.iter().all(|child| child.group.is_none()));
+            let attributes = session
+                .children(row.attributes_reference.unwrap(), &active)
+                .unwrap();
+            assert!(
+                attributes.iter().any(|attribute| {
+                    attribute.name == "__class__"
+                        && matches!(attribute.group, Some(DebugVariableGroup::Special))
+                }),
+                "{name}"
+            );
+            assert!(
+                attributes.iter().any(|attribute| {
+                    matches!(attribute.group, Some(DebugVariableGroup::Function))
+                }),
+                "{name}"
+            );
+            assert_eq!(
+                serde_json::to_value(row).unwrap()["attributesReference"],
+                row.attributes_reference.unwrap()
+            );
+        }
+        for (name, preview) in [
+            ("pair", "(7, 11)"),
+            ("single", "(7,)"),
+            ("empty", "()"),
+            ("empty_list", "[]"),
+            ("empty_dict", "{}"),
+            ("empty_set", "set()"),
+            ("empty_frozen", "frozenset()"),
+            ("queue", "deque([7, 11])"),
+            ("nested", "[(1, 2), (3, 4)]"),
+            ("List", "typing.List"),
+            ("sys", "<module 'sys' (built-in)>"),
+        ] {
+            assert_eq!(
+                variables.iter().find(|row| row.name == name).unwrap().value,
+                preview,
+                "{name}"
+            );
+        }
+        let nested = session
+            .children(variable_reference(variables, "nested"), &active)
+            .unwrap();
+        assert_eq!(nested[0].value, "(1, 2)");
+        assert_eq!(nested[0].length, Some(2));
+        assert!(nested[0].attributes_reference.is_some());
+        let scalar = variables.iter().find(|row| row.name == "number").unwrap();
+        assert!(serde_json::to_value(scalar)
+            .unwrap()
+            .get("length")
+            .is_none());
+        let old_preview = variables
+            .iter()
+            .find(|row| row.name == "values")
+            .unwrap()
+            .value
+            .clone();
+        let old_attributes = variables
+            .iter()
+            .find(|row| row.name == "values")
+            .unwrap()
+            .attributes_reference
+            .unwrap();
+        let stepped = session
+            .step(
+                &DebugStepRequest {
+                    session_id: 1,
+                    action: DebugAction::StepOver,
+                    breakpoints: vec![],
+                },
+                &active,
+            )
+            .unwrap();
+        let values = stepped
+            .location
+            .scope
+            .variables
+            .iter()
+            .find(|row| row.name == "values")
+            .unwrap();
+        assert_eq!(values.value, old_preview);
+        assert_eq!(values.length, Some(302));
+        assert_eq!(values.previous.as_ref().unwrap().length, Some(301));
+        assert_eq!(
+            session
+                .children(old_attributes, &active)
+                .err()
+                .unwrap()
+                .code,
+            "invalid_request"
+        );
+        let attributes = session
+            .children(values.attributes_reference.unwrap(), &active)
+            .unwrap();
+        assert!(attributes.iter().any(|attribute| {
+            attribute.name == "append"
+                && matches!(attribute.group, Some(DebugVariableGroup::Function))
+        }));
+    }
+
+    #[test]
     fn python_compares_children_first_opened_after_stepping() {
         if find_python().is_none() {
             return;
@@ -1626,10 +1790,23 @@ mod tests {
         let source = "rows = [{'details': (7, 11)}]\nprint(rows)\nrows.append({})\n";
         let (mut session, paused) =
             start_session(request(EditorLanguage::Python, source, &[2]), &active).unwrap();
+        let row = paused
+            .location
+            .scope
+            .variables
+            .iter()
+            .find(|row| row.name == "rows")
+            .unwrap();
+        assert_eq!(row.value, "[{'details': (…)}]");
+        assert_eq!(row.length, Some(1));
         let rows = variable_reference(&paused.location.scope.variables, "rows");
         let nested = session.children(rows, &active).unwrap();
+        assert_eq!(nested[0].value, "{'details': (7, 11)}");
+        assert_eq!(nested[0].length, Some(1));
         let dictionary = variable_reference(&nested, "[0]");
         let fields = session.children(dictionary, &active).unwrap();
+        assert_eq!(fields[0].value, "(7, 11)");
+        assert_eq!(fields[0].length, Some(2));
         let tuple = variable_reference(&fields, "['details']");
         let details = session.children(tuple, &active).unwrap();
         assert!(details
