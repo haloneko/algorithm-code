@@ -65,7 +65,7 @@ function NameField({ directory, initial, onCancel, onSave }: {
           if (event.key === "Escape") onCancel();
           else void submit();
         }}
-        onBlur={() => { if (!saving) onCancel(); }}
+        onBlur={() => { void submit(); }}
         onFocus={event => {
           if (initial && name === initial) {
             const dot = directory ? -1 : name.lastIndexOf(".");
