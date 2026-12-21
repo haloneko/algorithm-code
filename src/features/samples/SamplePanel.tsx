@@ -172,9 +172,9 @@ function SampleList({ suite }: { suite: Suite }) {
   );
 }
 
-export function SamplePanel({ active }: { active?: boolean }) {
+export function SamplePanel() {
   const suite = useSamples();
-  useCoreDocument(active ? suite.coreDocument : undefined);
+  useCoreDocument(suite.coreDocument);
   const { mode, setMode, entry, running, canRun } = suite;
   if (suite.loading) return <p className="samples__empty">{t("sidebarLoading")}</p>;
   const action = t(running ? "problemDebugStop" : "sampleRunAll");

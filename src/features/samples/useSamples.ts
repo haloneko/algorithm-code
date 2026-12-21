@@ -134,7 +134,7 @@ export function useSamples() {
 
   return {
     mode, setMode, loading, loadError, saveError,
-    coreDocument: !loading && entry ? file.id : undefined,
+    coreDocument: !loading && mode === "core" ? file.id : undefined,
     id: file.id + ":" + key, samples, update, canRun, run, running: execution.runningSamples, stop, stopError,
     entry, choices, selected: selected?.value ?? "", selectEntry,
   };
