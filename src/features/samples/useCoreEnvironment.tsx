@@ -1,6 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useState, type PropsWithChildren } from "react";
 import { pythonBuiltins } from "./core/python";
 import runner from "./core/cppRunner.cpp?raw";
+import { SampleFilesProvider } from "./sampleFiles";
 
 const environment = {
   pythonBuiltins,
@@ -12,9 +13,11 @@ const SetCoreDocument = createContext<(id?: string) => void>(() => {});
 
 export function CoreEnvironmentProvider({ children }: PropsWithChildren) {
   const [documentId, setDocumentId] = useState<string>();
-  return <SetCoreDocument value={setDocumentId}>
-    <CoreDocument value={documentId}>{children}</CoreDocument>
-  </SetCoreDocument>;
+  return <SampleFilesProvider>
+    <SetCoreDocument value={setDocumentId}>
+      <CoreDocument value={documentId}>{children}</CoreDocument>
+    </SetCoreDocument>
+  </SampleFilesProvider>;
 }
 
 export function useCoreDocument(documentId?: string) {

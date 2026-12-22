@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
-import type { useFileSession } from "../../shared/fileSession";
+import { createContext, createElement, useContext, useEffect, useRef, useState, type PropsWithChildren } from "react";
+import { useFileSession } from "../../shared/fileSession";
 import { flushWrite, scheduleWrite } from "../../shared/pendingWrites";
 import { defaultSampleMode, type SampleMode } from "./SampleModes";
 import type { Sample } from "./samples";
@@ -21,7 +21,14 @@ interface SampleFile {
   suites: Record<string, Pick<Sample, "input" | "expected" | "args">[]>;
 }
 
+interface SampleFilesContextValue {
+  files: Record<string, FileSamples>;
+  setFiles: React.Dispatch<React.SetStateAction<Record<string, FileSamples>>>;
+  scheduled: React.MutableRefObject<Map<string, { path: string; revision: number }>>;
+}
+
 const empty: FileSamples = { mode: defaultSampleMode, suites: {}, revision: 0 };
+const SampleFilesContext = createContext<SampleFilesContextValue | null>(null);
 
 export function serializeSamples(group: FileSamples): SampleFile {
   return {
@@ -43,7 +50,8 @@ export function restoreSamples(data: SampleFile): FileSamples {
   };
 }
 
-export function useSampleFiles(file: ReturnType<typeof useFileSession>) {
+export function SampleFilesProvider({ children }: PropsWithChildren) {
+  const file = useFileSession();
   const [files, setFiles] = useState<Record<string, FileSamples>>({});
   const scheduled = useRef(new Map<string, { path: string; revision: number }>());
   const { id, path } = file;
@@ -98,6 +106,16 @@ export function useSampleFiles(file: ReturnType<typeof useFileSession>) {
       return next;
     });
   }, [files, file]);
+
+  return createElement(SampleFilesContext, { value: { files, setFiles, scheduled } }, children);
+}
+
+export function useSampleFiles(file: ReturnType<typeof useFileSession>) {
+  const context = useContext(SampleFilesContext);
+  if (!context) throw new Error("SampleFilesProvider is missing");
+  const { files, setFiles } = context;
+  const { id, path } = file;
+  const loading = !!path && isTauri() && !files[id];
 
   function changeFile(change: (previous: FileSamples) => FileSamples, persist = true) {
     setFiles(current => {
