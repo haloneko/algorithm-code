@@ -1,13 +1,19 @@
-use std::{collections::BTreeMap, path::Path, sync::Mutex, time::Instant};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 use crate::editor::toolchain::{find_cpp, find_program};
 
 use super::{
-    compile_cpp, hidden_command, ActiveDebug, DebugAction, DebugError, DebugFrame,
-    DebugFrameVariables, DebugLocation, DebugPhase, DebugReason, DebugStatus, DebugVariable,
-    Result, Transport, DEBUG_TIMEOUT,
+    hidden_command, ActiveDebug, DebugAction, DebugError, DebugFrame, DebugFrameVariables,
+    DebugLocation, DebugPhase, DebugReason, DebugStatus, DebugVariable, Result, Transport,
+    DEBUG_TIMEOUT,
 };
 
+mod compilation;
 mod globals;
 mod mi;
 mod variables;
@@ -18,17 +24,27 @@ mod windows_inferior;
 pub(super) struct Pool {
     idle: Mutex<Option<Debugger>>,
     maintenance: ActiveDebug,
+    compilation: compilation::Cache,
 }
 
 impl Pool {
     pub(super) fn warm(&self) {
-        if let Ok(mut idle) = self.idle.try_lock() {
-            if idle.is_none() && self.maintenance.check_cancelled().is_ok() {
-                *idle = find_gdb()
-                    .and_then(|gdb| Debugger::spawn(&gdb, &std::env::temp_dir(), &self.maintenance))
-                    .ok();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                if let Some((_, compiler)) = find_cpp() {
+                    let _ = self.compilation.streams(&compiler, &self.maintenance);
+                }
+            });
+            if let Ok(mut idle) = self.idle.try_lock() {
+                if idle.is_none() && self.maintenance.check_cancelled().is_ok() {
+                    *idle = find_gdb()
+                        .and_then(|gdb| {
+                            Debugger::spawn(&gdb, &std::env::temp_dir(), &self.maintenance)
+                        })
+                        .ok();
+                }
             }
-        }
+        });
     }
 
     fn take(&self) -> Option<Debugger> {
@@ -72,6 +88,7 @@ pub(super) struct Debugger {
     breakpoints: BTreeMap<u32, Option<u32>>,
     variables: variables::VariableTable,
     globals: Option<globals::DraftGlobals>,
+    draft: Option<Arc<compilation::Draft>>,
 }
 
 impl Debugger {
@@ -88,9 +105,8 @@ impl Debugger {
             )
         })?;
         let gdb = find_gdb()?;
-        let binary = format!("solution{}", std::env::consts::EXE_SUFFIX);
-        let mut debugger = std::thread::scope(|scope| {
-            let compile = scope.spawn(|| compile_cpp(&compiler, root, &binary, active));
+        let (mut debugger, draft) = std::thread::scope(|scope| {
+            let compile = scope.spawn(|| pool.compilation.draft(&compiler, root, active));
             let cached = pool.take().and_then(|mut debugger| {
                 debugger.change_directory(root, active).ok()?;
                 Some(debugger)
@@ -98,7 +114,7 @@ impl Debugger {
             // A stale process or unsupported working directory can use a clean launch.
             let debugger = cached.map_or_else(|| Self::spawn(&gdb, root, active), Ok);
             match compile.join().expect("compile C++ debug program") {
-                Ok(()) => debugger,
+                Ok(draft) => debugger.map(|debugger| (debugger, draft)),
                 Err(error) => {
                     // Compilation has not loaded any executable into this debugger.
                     if let Ok(debugger) = debugger {
@@ -108,14 +124,15 @@ impl Debugger {
                 }
             }
         })?;
+        let binary = draft.binary();
+        debugger.draft = Some(draft);
         debugger.transport.directory = Some(root.to_owned());
         #[cfg(windows)]
         {
             // Windows can take time to start a freshly linked executable. The
             // child waits before running any draft code while GDB loads symbols.
             let inferior = std::thread::scope(|scope| {
-                let inferior =
-                    scope.spawn(|| windows_inferior::Inferior::start(root, &binary, active));
+                let inferior = scope.spawn(|| windows_inferior::Inferior::start(root, &binary, active));
                 let loaded = debugger.load_symbols(&binary, active);
                 let inferior = inferior.join().expect("start C++ debug program");
                 loaded?;
@@ -137,8 +154,8 @@ impl Debugger {
         #[cfg(windows)]
         let launch = {
             active.check_cancelled()?;
-            if let Some(inferior) = &debugger.inferior {
-                inferior.release()?;
+            if let Some(inferior) = &mut debugger.inferior {
+                inferior.release(root, active.interactive())?;
             }
             "-exec-continue"
         };
@@ -165,6 +182,7 @@ impl Debugger {
             breakpoints: BTreeMap::new(),
             variables: variables::VariableTable::default(),
             globals: None,
+            draft: None,
         };
         let deadline = Instant::now() + DEBUG_TIMEOUT;
         for setup in [
@@ -181,9 +199,12 @@ impl Debugger {
         Ok(debugger)
     }
 
-    fn load_symbols(&mut self, binary: &str, active: &ActiveDebug) -> Result<()> {
+    fn load_symbols(&mut self, binary: &Path, active: &ActiveDebug) -> Result<()> {
+        let binary = binary
+            .to_str()
+            .ok_or_else(|| DebugError::failed("The debug executable path is not UTF-8."))?;
         self.command(
-            &format!("-file-exec-and-symbols {binary}"),
+            &format!("-file-exec-and-symbols {}", mi::argument(binary)),
             Instant::now() + DEBUG_TIMEOUT,
             active,
         )?;
@@ -217,6 +238,7 @@ impl Debugger {
         self.breakpoints.clear();
         self.variables = variables::VariableTable::default();
         self.globals = None;
+        self.draft = None;
         Ok(())
     }
 
@@ -758,10 +780,10 @@ mod tests {
             stdin: String::new(),
             breakpoints: vec![9],
         };
+        let pool = Pool::default();
         std::thread::scope(|scope| {
             let worker = scope.spawn(|| {
-                let (mut session, paused) =
-                    DebugSession::start(request, &active, &Pool::default()).unwrap();
+                let (mut session, paused) = DebugSession::start(request, &active, &pool).unwrap();
                 assert_eq!(paused.location.line, Some(9));
                 let resume = DebugStepRequest {
                     session_id: active.id,

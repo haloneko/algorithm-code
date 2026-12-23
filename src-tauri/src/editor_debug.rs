@@ -322,6 +322,10 @@ impl EditorDebugState {
         Ok(active)
     }
 
+    pub(crate) fn warm_cpp_debugger(&self) {
+        self.cpp.warm();
+    }
+
     pub(crate) fn cancel_all(&self) {
         self.cpp.close();
         let detached = self.active.lock().ok().and_then(|mut slot| slot.take());
@@ -398,7 +402,7 @@ pub(crate) async fn warm_cpp_debugger(state: tauri::State<'_, EditorDebugState>)
         let state = state.inner().clone();
         tauri::async_runtime::spawn_blocking(move || {
             if state.active.lock().is_ok_and(|slot| slot.is_none()) {
-                state.cpp.warm();
+                state.warm_cpp_debugger();
             }
         })
         .await
@@ -976,25 +980,61 @@ fn check_output_size(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn compile_cpp(compiler: &Path, root: &Path, binary: &str, active: &ActiveDebug) -> Result<()> {
+fn compile_cpp(
+    compiler: &Path,
+    root: &Path,
+    binary: &str,
+    streams: &Path,
+    active: &ActiveDebug,
+) -> Result<()> {
+    let mut command = hidden_command(compiler);
+    command
+        .args([
+            "-std=gnu++17",
+            "-g",
+            "-O0",
+            "-MD",
+            "-MF",
+            "dependencies.d",
+            "-MT",
+            "debug-draft",
+            "solution.cpp",
+        ])
+        .arg(streams)
+        .args(["-o", binary]);
+    run_debug_compiler(command, root, active)
+}
+
+fn compile_cpp_streams(compiler: &Path, root: &Path, active: &ActiveDebug) -> Result<()> {
     fs::write(
         root.join("debug_streams.cpp"),
         include_str!("editor_debug/cpp_streams.cpp"),
     )?;
+    let mut command = hidden_command(compiler);
+    command.args([
+        "-std=gnu++17",
+        "-g",
+        "-O0",
+        "-MD",
+        "-MF",
+        "dependencies.d",
+        "-MT",
+        "debug-draft",
+        "-c",
+        "debug_streams.cpp",
+        "-o",
+        "debug_streams.o",
+    ]);
+    run_debug_compiler(command, root, active)
+}
+
+fn run_debug_compiler(mut command: Command, root: &Path, active: &ActiveDebug) -> Result<()> {
+    active.check_cancelled()?;
     let diagnostics = root.join("compiler.txt");
     let stderr = fs::File::create(&diagnostics)?;
     let mut process = DebugProcess(
-        hidden_command(compiler)
+        command
             .current_dir(root)
-            .args([
-                "-std=gnu++17",
-                "-g",
-                "-O0",
-                "debug_streams.cpp",
-                "solution.cpp",
-                "-o",
-                binary,
-            ])
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .stdout(Stdio::null())

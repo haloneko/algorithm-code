@@ -71,6 +71,14 @@ pub fn run() {
             }
             windowing::setup(app)
                 .inspect_err(|error| log::error!("Could not open the main window: {error}"))?;
+            #[cfg(desktop)]
+            {
+                let debugger = app
+                    .state::<editor_debug::EditorDebugState>()
+                    .inner()
+                    .clone();
+                tauri::async_runtime::spawn_blocking(move || debugger.warm_cpp_debugger());
+            }
             log::info!("Application started");
             Ok(())
         })
