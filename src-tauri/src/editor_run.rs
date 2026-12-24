@@ -31,6 +31,37 @@ static RUNNING: Mutex<()> = Mutex::new(());
 // Capture this before queuing a batch so even a stop during startup takes effect.
 static SAMPLE_CANCELLATIONS: AtomicU64 = AtomicU64::new(0);
 
+struct CppRunCache {
+    _directory: tempfile::TempDir,
+    compiler: PathBuf,
+    source: String,
+    binary: PathBuf,
+}
+
+// Reuse compiled C++ run binaries while the source and compiler stay unchanged.
+static CPP_RUN_CACHE: Mutex<Option<CppRunCache>> = Mutex::new(None);
+
+fn cached_cpp_binary(compiler: &Path, source: &str) -> Option<PathBuf> {
+    let cache = CPP_RUN_CACHE.lock().ok()?;
+    let cached = cache.as_ref()?;
+    (cached.compiler == compiler && cached.source == source && cached.binary.is_file())
+        .then(|| cached.binary.clone())
+}
+
+fn remember_cpp_binary(compiler: &Path, source: &str, binary: &Path) -> Option<PathBuf> {
+    let directory = tempfile::tempdir().ok()?;
+    let cached_binary = directory.path().join(binary.file_name()?);
+    fs::copy(binary, &cached_binary).ok()?;
+    let mut cache = CPP_RUN_CACHE.lock().ok()?;
+    *cache = Some(CppRunCache {
+        _directory: directory,
+        compiler: compiler.to_path_buf(),
+        source: source.to_owned(),
+        binary: cached_binary.clone(),
+    });
+    Some(cached_binary)
+}
+
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum RunStatus {
@@ -446,12 +477,10 @@ fn run_batch(
     let started = Instant::now();
     let directory = tempfile::tempdir()?;
     let root = directory.path();
-    let (mut compile, mut execute) = draft_commands(language, source, root, python_imports)?;
-    compile.env("LC_ALL", "C");
-    let compiled = run_process(&mut compile, root, "", COMPILE_TIMEOUT, &cancelled)?;
-    if !matches!(compiled.finish, ProcessFinish::Exited(status) if status.success()) {
-        return report(compiled.result(true, started));
-    }
+    let mut execute = match compile_draft(language, source, root, python_imports, &cancelled)? {
+        CompiledDraft::Ready { execute } => execute,
+        CompiledDraft::Failed(compiled) => return report(compiled.result(true, started)),
+    };
     let cwd = crate::editor::execution_directory(language, source_path, root);
     for input in inputs {
         let started = Instant::now();
@@ -465,13 +494,19 @@ fn run_batch(
     Ok(())
 }
 
-fn draft_commands(
+enum CompiledDraft {
+    Ready { execute: Command },
+    Failed(ProcessOutput),
+}
+
+fn compile_draft(
     language: EditorLanguage,
     source: &str,
     root: &Path,
     python_imports: Option<&str>,
-) -> Result<(Command, Command)> {
-    let commands = match language {
+    cancelled: impl Fn() -> bool,
+) -> Result<CompiledDraft> {
+    match language {
         EditorLanguage::Cpp => {
             let (name, compiler) = find_cpp().ok_or_else(|| {
                 RunError::new(
@@ -479,16 +514,31 @@ fn draft_commands(
                     "No C++ compiler found. Install g++ or clang++ on PATH.",
                 )
             })?;
+            if let Some(binary) = cached_cpp_binary(&compiler, source) {
+                return Ok(CompiledDraft::Ready {
+                    execute: hidden_command(&binary),
+                });
+            }
             fs::write(root.join("solution.cpp"), source)?;
-            let binary = format!("solution{}", env::consts::EXE_SUFFIX);
+            let binary_name = format!("solution{}", env::consts::EXE_SUFFIX);
             let mut compile = hidden_command(&compiler);
-            compile.args(["-std=gnu++17", "-O2", "solution.cpp", "-o", &binary]);
+            compile.args(["-std=gnu++17", "-O2", "solution.cpp", "-o", &binary_name]);
             compile.arg(if name == "g++" {
                 "-fdiagnostics-color=never"
             } else {
                 "-fno-color-diagnostics"
             });
-            (compile, hidden_command(&root.join(binary)))
+            compile.env("LC_ALL", "C");
+            let compiled = run_process(&mut compile, root, "", COMPILE_TIMEOUT, &cancelled)?;
+            if matches!(compiled.finish, ProcessFinish::Exited(status) if status.success()) {
+                let binary = root.join(&binary_name);
+                let binary = remember_cpp_binary(&compiler, source, &binary).unwrap_or(binary);
+                Ok(CompiledDraft::Ready {
+                    execute: hidden_command(&binary),
+                })
+            } else {
+                Ok(CompiledDraft::Failed(compiled))
+            }
         }
         EditorLanguage::Python => {
             let python = find_python().ok_or_else(|| {
@@ -503,6 +553,11 @@ fn draft_commands(
                 "-c",
                 "compile(open('solution.py', 'rb').read(), 'solution.py', 'exec')",
             ]);
+            compile.env("LC_ALL", "C");
+            let compiled = run_process(&mut compile, root, "", COMPILE_TIMEOUT, &cancelled)?;
+            if !matches!(compiled.finish, ProcessFinish::Exited(status) if status.success()) {
+                return Ok(CompiledDraft::Failed(compiled));
+            }
             let mut execute = crate::editor::python_command(&python, root);
             let script = if python_imports.is_some() {
                 "core.py"
@@ -510,10 +565,9 @@ fn draft_commands(
                 "solution.py"
             };
             execute.arg(root.join(script));
-            (compile, execute)
+            Ok(CompiledDraft::Ready { execute })
         }
-    };
-    Ok(commands)
+    }
 }
 
 fn run_interactive_draft(
@@ -526,27 +580,27 @@ fn run_interactive_draft(
     let started = Instant::now();
     let directory = tempfile::tempdir()?;
     let root = directory.path();
-    let (mut compile, execute) = draft_commands(language, source, root, None)?;
-    compile.env("LC_ALL", "C");
-    let compiled = run_process(&mut compile, root, "", COMPILE_TIMEOUT, || {
+    let execute = match compile_draft(language, source, root, None, || {
         session.cancelled.load(Ordering::SeqCst)
-    })?;
-    if !matches!(compiled.finish, ProcessFinish::Exited(status) if status.success()) {
-        let result = compiled.result(true, started);
-        if !result.stdout.is_empty() {
-            let _ = channel.send(InteractiveRunEvent::Output {
-                stream: "stdout",
-                text: result.stdout.clone(),
-            });
+    })? {
+        CompiledDraft::Ready { execute } => execute,
+        CompiledDraft::Failed(compiled) => {
+            let result = compiled.result(true, started);
+            if !result.stdout.is_empty() {
+                let _ = channel.send(InteractiveRunEvent::Output {
+                    stream: "stdout",
+                    text: result.stdout.clone(),
+                });
+            }
+            if !result.stderr.is_empty() {
+                let _ = channel.send(InteractiveRunEvent::Output {
+                    stream: "stderr",
+                    text: result.stderr.clone(),
+                });
+            }
+            return Ok(result);
         }
-        if !result.stderr.is_empty() {
-            let _ = channel.send(InteractiveRunEvent::Output {
-                stream: "stderr",
-                text: result.stderr.clone(),
-            });
-        }
-        return Ok(result);
-    }
+    };
     let cwd = crate::editor::execution_directory(language, source_path, root);
     let output = run_interactive_process(execute, cwd, session, channel)?;
     let mut result = output.result(false, started);
@@ -1007,6 +1061,17 @@ mod tests {
                 .code,
             "input_too_large"
         );
+    }
+
+    #[test]
+    fn cpp_run_cache_reuses_binary_until_source_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let compiler = Path::new("compiler");
+        let binary = directory.path().join("solution.exe");
+        fs::write(&binary, b"binary").unwrap();
+        assert_eq!(remember_cpp_binary(compiler, "source", &binary), cached_cpp_binary(compiler, "source"));
+        assert!(cached_cpp_binary(compiler, "changed").is_none());
+        assert!(cached_cpp_binary(Path::new("other"), "source").is_none());
     }
 
     #[test]
