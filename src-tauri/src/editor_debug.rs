@@ -1426,6 +1426,68 @@ mod tests {
     }
 
     #[test]
+    fn python_containers_and_simple_objects_show_their_state() {
+        if find_python().is_none() {
+            return;
+        }
+        let active = active();
+        let source = concat!(
+            "from collections import defaultdict, Counter\n",
+            "cnt = defaultdict(int)\n",
+            "cnt[7] += 2\n",
+            "scores = Counter({'a': 1})\n",
+            "scores['a'] += 3\n",
+            "class Node:\n",
+            "    def __init__(self, value, next=None):\n",
+            "        self.value = value\n",
+            "        self.next = next\n",
+            "node = Node(5)\n",
+            "node.value += 1\n",
+            "snapshot = cnt\n",
+            "print(cnt[7], scores['a'], node.value)\n",
+        );
+        let (mut session, paused) =
+            start_session(request(EditorLanguage::Python, source, &[13]), &active).unwrap();
+        assert_eq!(paused.location.line, Some(13));
+        let variables = &paused.location.scope.variables;
+        let row = |name: &str| variables.iter().find(|row| row.name == name).unwrap();
+        for (name, kind, preview, length) in [
+            ("cnt", "defaultdict", "{7: 2}", Some(1)),
+            ("scores", "Counter", "{'a': 4}", Some(1)),
+            ("node", "Node", "Node(value=6, next=None)", None),
+        ] {
+            let variable = row(name);
+            assert_eq!(variable.r#type, kind, "{name}");
+            assert_eq!(variable.value, preview, "{name}");
+            assert_eq!(variable.length, length, "{name}");
+        }
+        let cnt_children = session
+            .children(row("cnt").reference.unwrap(), &active)
+            .unwrap();
+        assert_eq!(cnt_children.len(), 1);
+        assert_eq!(cnt_children[0].name, "[7]");
+        assert_eq!(cnt_children[0].value, "2");
+        let score_children = session
+            .children(row("scores").reference.unwrap(), &active)
+            .unwrap();
+        assert_eq!(score_children.len(), 1);
+        assert_eq!(score_children[0].name, "['a']");
+        assert_eq!(score_children[0].value, "4");
+        let node_children = session
+            .children(row("node").reference.unwrap(), &active)
+            .unwrap();
+        assert_eq!(node_children[0].name, "value");
+        assert_eq!(node_children[0].value, "6");
+        assert_eq!(node_children[1].name, "next");
+        assert_eq!(node_children[1].value, "None");
+        let inline = paused.location.scope.inline_values.unwrap();
+        let inline_row = |line| inline.iter().find(|row| row.line == line).unwrap();
+        assert_eq!(inline_row(10).variables[0].value, "Node(value=5, next=None)");
+        assert_eq!(inline_row(12).variables[0].r#type, "defaultdict");
+        assert_eq!(inline_row(12).variables[0].value, "{7: 2}");
+    }
+
+    #[test]
     fn python_compares_children_first_opened_after_stepping() {
         if find_python().is_none() {
             return;

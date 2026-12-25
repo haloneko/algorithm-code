@@ -33,6 +33,28 @@ FUNCTION_KINDS = (
 )
 CONTAINER_KINDS = (list, tuple, deque, set, frozenset, dict)
 BUILTIN_MODULE_NAMES = frozenset(sys.builtin_module_names)
+
+
+def container_base(kind):
+    # Match built-in containers and their subclasses without invoking draft protocols.
+    if any(kind is builtin for builtin in CONTAINER_KINDS):
+        return kind
+    bases = TYPE_BASES(kind)
+    for builtin in CONTAINER_KINDS:
+        if any(base is builtin for base in bases):
+            return builtin
+    return None
+
+
+def container_length(value, base):
+    return base.__len__(value)
+
+
+def container_items(value, base):
+    if base is dict:
+        return dict.items(value)
+    return base.__iter__(value)
+
 # Recognize standard aliases by identity without invoking a draft object's repr.
 TYPING_ALIASES = {
     id(value): (value, f"typing.{name}")
@@ -133,10 +155,23 @@ def value_preview(value, depth=0):
         return f"<module {name!r} (built-in)>" if name in BUILTIN_MODULE_NAMES else f"<module {name!r}>"
     if is_class(kind):
         return "".join(("<class ", TYPE_NAME(value), ">"))
-    if not any(kind is builtin for builtin in CONTAINER_KINDS):
+    base = container_base(kind)
+    if base is None:
         alias = TYPING_ALIASES.get(id(value))
         if alias is not None:
             return alias[1]
+        fields = []
+        if depth < 2:
+            try:
+                for index, (name, item) in enumerate(child_items(value) or ()):
+                    if index == 8:
+                        fields.append("…")
+                        break
+                    fields.append(f"{name}={value_preview(item, depth + 1)}")
+            except Exception:
+                fields = []
+        if fields:
+            return f"{TYPE_NAME(kind)}({', '.join(fields)})"
         return "".join(("<", TYPE_NAME(kind), ">"))
     left, right = {
         list: ("[", "]"),
@@ -145,30 +180,34 @@ def value_preview(value, depth=0):
         set: ("{", "}"),
         frozenset: ("frozenset({", "})"),
         dict: ("{", "}"),
-    }[kind]
-    if depth >= 2 and value:
-        return left + "…" + ("," if kind is tuple and len(value) == 1 else "") + right
+    }[base]
+    length = container_length(value, base)
+    if depth >= 2 and length:
+        return left + "…" + ("," if base is tuple and length == 1 else "") + right
     parts = []
-    for index, item in enumerate(value.items() if kind is dict else value):
+    for index, item in enumerate(container_items(value, base)):
         if index == 8:
             parts.append("…")
             break
-        if kind is dict:
+        if base is dict:
             key, item = item
             parts.append(value_preview(key, depth + 1) + ": " + value_preview(item, depth + 1))
         else:
             parts.append(value_preview(item, depth + 1))
-    if (kind is set or kind is frozenset) and not parts:
+    if (base is set or base is frozenset) and not parts:
         return f"{TYPE_NAME(kind)}()"
-    return left + ", ".join(parts) + ("," if kind is tuple and len(value) == 1 else "") + right
+    return left + ", ".join(parts) + ("," if base is tuple and length == 1 else "") + right
 
 
 def child_items(value):
     kind = type(value)
-    if kind is dict:
-        return ((f"[{value_preview(key, 1)}]", item) for key, item in value.items())
-    if any(kind is builtin for builtin in (list, tuple, deque, set, frozenset)):
-        return ((f"[{index}]", item) for index, item in enumerate(value))
+    base = container_base(kind)
+    if base is not None:
+        return (
+            ((f"[{value_preview(key, 1)}]", item) for key, item in dict.items(value))
+            if base is dict
+            else ((f"[{index}]", item) for index, item in enumerate(container_items(value, base)))
+        )
     if kind is types.ModuleType:
         return ((name, item) for name, item in MODULE_FIELDS(value).items() if type(name) is str)
     if kind is types.FunctionType:
@@ -242,14 +281,20 @@ def watch_value(frame, expression):
             index = read(node.slice)
             if type(index) not in (int, str, bytes, bool, float):
                 raise ValueError
-            if type(value) is dict:
-                return next(v for k, v in value.items() if type(k) in (int, str, bytes, bool, float) and k == index)
-            if type(value) in (list, tuple, deque, str, bytes, range):
+            base = container_base(type(value))
+            if base is dict:
+                return next(v for k, v in dict.items(value) if type(k) in (int, str, bytes, bool, float) and k == index)
+            if base is list or base is tuple:
+                return base.__getitem__(value, index)
+            if type(value) in (deque, str, bytes, range):
                 return value[index]
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "len":
             if len(node.args) == 1 and not node.keywords:
                 value = read(node.args[0])
-                if type(value) in (list, tuple, deque, str, bytes, dict, set, frozenset, range):
+                base = container_base(type(value))
+                if base is not None:
+                    return container_length(value, base)
+                if type(value) in (str, bytes, range):
                     return len(value)
         if isinstance(node, ast.UnaryOp):
             return WATCH_OPERATORS[type(node.op)](scalar(node.operand))
@@ -364,9 +409,11 @@ class Variables:
 
     def page(self, value, namespace, attributes, offset):
         kind = type(value)
-        if not namespace and not attributes and (kind is list or kind is tuple):
-            end = min(offset + MAX_ROWS, len(value))
-            return [(f"[{i}]", value[i]) for i in range(offset, end)], end < len(value)
+        base = container_base(kind)
+        if not namespace and not attributes and (base is list or base is tuple):
+            length = container_length(value, base)
+            end = min(offset + MAX_ROWS, length)
+            return [(f"[{i}]", base.__getitem__(value, i)) for i in range(offset, end)], end < length
 
         # Keep one lookahead item and the original iterator for each open
         # mapping or set. An out-of-order request can restart at its offset.
@@ -423,9 +470,10 @@ class Variables:
             try:
                 kind = type(value)
                 row["type"] = limit_wire_text(TYPE_NAME(kind), MAX_LABEL_TEXT)
-                container = any(kind is builtin for builtin in CONTAINER_KINDS)
+                base = container_base(kind)
+                container = base is not None
                 if container:
-                    row["length"] = len(value)
+                    row["length"] = container_length(value, base)
                 if namespace:
                     group = namespace_group(name, value)
                     if group is not None:
