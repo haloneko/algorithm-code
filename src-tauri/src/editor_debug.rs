@@ -1482,9 +1482,54 @@ mod tests {
         assert_eq!(node_children[1].value, "None");
         let inline = paused.location.scope.inline_values.unwrap();
         let inline_row = |line| inline.iter().find(|row| row.line == line).unwrap();
+        assert_eq!(inline_row(3).variables[0].value, "{7: 2}");
+        assert_eq!(inline_row(5).variables[0].value, "{'a': 4}");
         assert_eq!(inline_row(10).variables[0].value, "Node(value=5, next=None)");
+        assert_eq!(inline_row(11).variables[0].value, "Node(value=6, next=None)");
         assert_eq!(inline_row(12).variables[0].r#type, "defaultdict");
         assert_eq!(inline_row(12).variables[0].value, "{7: 2}");
+    }
+
+    #[test]
+    fn python_inline_mutations_freeze_receiver_state() {
+        if find_python().is_none() {
+            return;
+        }
+        let active = active();
+        let source = concat!(
+            "from collections import Counter, defaultdict\n",
+            "class Box:\n",
+            "    __slots__ = ('counts', 'unset')\n",
+            "    def __repr__(self): raise AssertionError()\n",
+            "    def bump(self): self.counts.update('a')\n",
+            "box = Box()\n",
+            "box.counts = Counter()\n",
+            "box.bump()\n",
+            "box.counts.update('ab')\n",
+            "box.counts.get('a')\n",
+            "groups = defaultdict(list)\n",
+            "groups[1]\n",
+            "groups[1].append(3)\n",
+            "del groups[1]\n",
+            "pass\n",
+        );
+        let (_, paused) =
+            start_session(request(EditorLanguage::Python, source, &[15]), &active).unwrap();
+        let rows = paused.location.scope.inline_values.unwrap();
+        let row = |line| rows.iter().find(|row| row.line == line);
+        for (line, name, value) in [
+            (7, "box", "Box(counts={})"),
+            (8, "box", "Box(counts={'a': 1})"),
+            (9, "box", "Box(counts={'a': 2, 'b': 1})"),
+            (12, "groups", "{1: []}"),
+            (13, "groups", "{1: [3]}"),
+            (14, "groups", "{}"),
+        ] {
+            let variable = &row(line).unwrap().variables[0];
+            assert_eq!(variable.name, name);
+            assert_eq!(variable.value, value);
+        }
+        assert!(row(10).is_none());
     }
 
     #[test]
