@@ -89,6 +89,8 @@ export const cppCompletionCatalog = {
   },
 };
 
+const dictMethods = ["get", "items", "keys", "values", "update", "setdefault", "pop", "popitem", "clear", "copy", "fromkeys"];
+
 export const pythonCompletionCatalog = {
   keywords: [
     "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
@@ -100,7 +102,10 @@ export const pythonCompletionCatalog = {
   iterableFunctions: ["range", "enumerate", "zip", "reversed", "sorted", "iter", "map", "filter"],
   methods: {
     list: ["append", "extend", "pop", "sort", "reverse", "clear", "copy", "count", "index", "insert", "remove"],
-    dict: ["get", "items", "keys", "values", "update", "setdefault", "pop", "popitem", "clear", "copy", "fromkeys"],
+    dict: dictMethods,
+    defaultdict: dictMethods,
+    Counter: ["most_common", "elements", "subtract", "total", ...dictMethods.filter(name => name !== "fromkeys")],
+    deque: ["append", "appendleft", "pop", "popleft", "extend", "extendleft", "rotate", "clear", "copy", "count", "index", "insert", "remove", "reverse"],
     set: ["add", "discard", "remove", "update", "union", "intersection", "difference", "symmetric_difference", "copy", "clear", "pop",
       "difference_update", "intersection_update", "isdisjoint", "issubset", "issuperset", "symmetric_difference_update"],
     str: ["split", "join", "strip", "startswith", "endswith", "replace", "find", "count", "lower", "upper", "isdigit",

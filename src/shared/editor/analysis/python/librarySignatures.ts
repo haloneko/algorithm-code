@@ -1,3 +1,34 @@
+import type { PythonType } from "./symbols";
+
+// Store names, not shared mutable container state. Each call produces a fresh type.
+const results = new Map<string, string | readonly [string, string]>();
+function returns(type: string | readonly [string, string], ...paths: string[]) {
+  for (const path of paths) results.set(path, type);
+}
+returns("str", "input", "builtins.input", "sys.stdin.read", "sys.stdin.readline", "bytes.decode",
+  "str.strip", "str.rstrip", "str.lstrip", "str.join", "str.replace", "str.lower", "str.upper",
+  "str.casefold", "str.capitalize", "str.title", "str.swapcase", "str.format", "str.format_map",
+  "str.removeprefix", "str.removesuffix", "str.translate", "str.center", "str.expandtabs", "str.ljust", "str.rjust", "str.zfill");
+returns("bytes", "sys.stdin.buffer.read", "sys.stdin.buffer.readline", "str.encode", "bytes.strip", "bytes.join");
+returns(["list", "str"], "str.split", "str.rsplit", "str.splitlines", "sys.stdin.readlines");
+returns(["list", "bytes"], "bytes.split", "sys.stdin.buffer.readlines");
+returns("list", "sorted", "Counter.most_common", "heapq.nlargest", "heapq.nsmallest");
+returns("int", "len", "str.find", "str.rfind", "str.index", "str.rindex", "str.count", "list.count", "list.index",
+  "math.gcd", "math.lcm", "math.comb", "math.isqrt", "bisect.bisect_left", "bisect.bisect_right");
+returns("float", "math.sqrt");
+const collections = ["defaultdict", "Counter", "deque"];
+for (const name of collections) {
+  returns(name, name, "collections." + name);
+}
+
+export function libraryResult(path: string): PythonType | undefined {
+  const result = results.get(path);
+  if (!result) return;
+  if (typeof result === "string") return { typeName: result, detail: result };
+  const [typeName, element] = result;
+  return { typeName, detail: typeName + "[" + element + "]", elementType: { typeName: element, detail: element } };
+}
+
 // Commas separate parameters. Keep / and * so keyword completion respects
 // positional-only and keyword-only arguments, just as it does for project code.
 const signatures = new Map(Object.entries({
@@ -44,6 +75,7 @@ const signatures = new Map(Object.entries({
   "collections.deque": "iterable=(), maxlen=None",
   "collections.Counter": "iterable=None, /, **kwargs",
   "collections.defaultdict": "default_factory=None, /, **kwargs",
+  "Counter.most_common": "n=None",
   "heapq.heappush": "heap, item, /",
   "heapq.heappop": "heap, /",
   "heapq.heapify": "heap, /",
@@ -67,6 +99,8 @@ const signatures = new Map(Object.entries({
 }));
 
 export function libraryParameters(path: string, multiple: boolean) {
+  if (collections.includes(path)) path = "collections." + path;
+  path = path.replace(/^(defaultdict|Counter)\.(get|pop|setdefault)$/, "dict.$2");
   const signature = path === "range" ? (multiple ? "start, stop, step=1, /" : "stop, /") : signatures.get(path);
   if (!signature) return;
   const parts = signature.split(", ");

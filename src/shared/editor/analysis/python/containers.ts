@@ -34,6 +34,7 @@ export function containerResult(state: EditorState, call: SyntaxNode, resolve: R
   if (method === "copy" && !args.length) {
     if (target.items) return { ...target, items: target.items.slice() };
     if (target.values) return { ...target, values: new Map(target.values) };
+    if (["list", "dict", "set", "Counter", "defaultdict", "deque"].includes(target.typeName ?? "")) return { ...target };
   }
   const key = args.length ? resolve(args[0])?.constant : undefined;
   if (target.values && key !== undefined && method !== "copy") {
@@ -43,6 +44,7 @@ export function containerResult(state: EditorState, call: SyntaxNode, resolve: R
     if (!args.length) return target.items.at(-1);
     if (typeof key === "number") return target.items.at(key);
   }
+  if (method === "pop" && target.typeName === "list") return target.elementType;
 }
 
 // For a dynamic index only keep information shared by every possible element.
@@ -98,9 +100,9 @@ export function literalValue(state: EditorState, node: SyntaxNode, resolve: Reso
 
 export function indexedValue(node: SyntaxNode, receiver: PythonType, resolve: Resolve) {
   const index = node.getChild("[")?.nextSibling;
-  if (!index || !receiver.typeName || !["list", "tuple", "dict", "str"].includes(receiver.typeName)) return;
+  if (!index || !receiver.typeName || !["list", "tuple", "dict", "defaultdict", "str"].includes(receiver.typeName)) return;
   if (node.getChild(":")) {
-    if (receiver.typeName === "dict") return;
+    if (receiver.typeName === "dict" || receiver.typeName === "defaultdict") return;
     const slice: PythonType = { typeName: receiver.typeName, detail: receiver.detail, elementType: receiver.elementType };
     const colon = node.getChild(":")!;
     if (receiver.items && node.getChildren(":").length === 1 && colon.nextSibling) {
