@@ -161,8 +161,17 @@ function TreeNode({ entry, depth, revision, selection, root = false }: {
     }
   }
 
-  const openBackgroundMenu = useEffectEvent((event: MouseEvent) => {
-    if (event.target !== event.currentTarget || anchor.current?.closest("[inert]")) return;
+  const handleBackground = useEffectEvent((event: MouseEvent) => {
+    const button = anchor.current;
+    if (!button || button.closest("[inert]") || event.target !== event.currentTarget) return;
+    if (event.type === "mousedown") {
+      if (event.button !== 0) return;
+      // Keep shortcuts on the root without toggling the folder or scrolling.
+      event.preventDefault();
+      button.focus({ preventScroll: true });
+      selection.select(path);
+      return;
+    }
     event.preventDefault();
     openMenu(event.clientX, event.clientY, true);
   });
@@ -170,8 +179,12 @@ function TreeNode({ entry, depth, revision, selection, root = false }: {
     if (!root || !windowsShell) return;
     const viewport = anchor.current?.closest<HTMLElement>(".scroll-area__viewport");
     if (!viewport) return;
-    viewport.addEventListener("contextmenu", openBackgroundMenu);
-    return () => viewport.removeEventListener("contextmenu", openBackgroundMenu);
+    viewport.addEventListener("mousedown", handleBackground);
+    viewport.addEventListener("contextmenu", handleBackground);
+    return () => {
+      viewport.removeEventListener("mousedown", handleBackground);
+      viewport.removeEventListener("contextmenu", handleBackground);
+    };
   }, [root, editing]);
 
   const runShortcut = useEffectEvent(shell);
@@ -187,7 +200,8 @@ function TreeNode({ entry, depth, revision, selection, root = false }: {
         onSave={name => files.editFolderFile(entry, { action: "rename", name })} /> :
       <button type="button" ref={anchor} title={path} className={isDirectory ? "file-tree__folder-toggle" : undefined}
         aria-expanded={isDirectory ? expanded : undefined} aria-current={selection.path === path || undefined}
-        onClick={() => {
+        onClick={event => {
+          event.currentTarget.focus({ preventScroll: true });
           selection.select(path);
           if (isDirectory) setExpanded(value => !value);
           else void files.openPath(path);
@@ -208,6 +222,10 @@ function TreeNode({ entry, depth, revision, selection, root = false }: {
       </button>}
     {error && <div className="workbench-sidebar__status" role="alert">{error}</div>}
     {menu && <ContextMenu {...menu} anchor={menu.background ? null : anchor.current} label={name}
+      editorShortcuts={windowsShell ? fileClipboardCommands(root, action => {
+        setMenu(undefined);
+        void shell(action);
+      }) : undefined}
       entries={[
         ...(isDirectory ? [
           { id: "create", label: t("fileNew"), run: files.busy ? undefined : () => start("create") },
