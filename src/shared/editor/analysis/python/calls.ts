@@ -2,7 +2,7 @@ import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import { pythonAnalysis } from "./index";
-import { libraryParameters } from "./librarySignatures";
+import { libraryParameters, libraryResult } from "./librarySignatures";
 import { annotation, hasDecorator, textOf } from "./symbols";
 
 // Only direct commas separate arguments. Nested calls, defaults and type hints have their own children.
@@ -77,13 +77,16 @@ export function pythonCallAt(state: EditorState, pos: number) {
   const label = callee.getChild("PropertyName") ?? callee;
   const name = textOf(state, label);
   let params: ReturnType<typeof callParameters> | undefined;
+  let result = constructor ? undefined : signature?.result;
   if (signature) {
     const bound = signature.bound && (receiver?.kind !== "class" || hasDecorator(state, signature.params.parent!, "classmethod"));
     params = callParameters(state, signature.params, bound);
   } else {
-    const path = symbol?.importPath ?? (!symbol && callee.name === "VariableName" ? name
-      : !symbol && receiver?.typeName && !analysis.membersOf(receiver) ? receiver.typeName + "." + name : undefined);
-    if (path) params = libraryParameters(path, !!args.getChild(","));
+    const path = analysis.libraryPath(callee, symbol, receiver);
+    if (path) {
+      params = libraryParameters(path, !!args.getChild(","));
+      result = libraryResult(path)?.detail;
+    }
   }
   if (!params) return;
   const used = new Set<string>();
@@ -114,7 +117,7 @@ export function pythonCallAt(state: EditorState, pos: number) {
     ? params.find((param) => param.name === currentKey) ?? params.find((param) => param.text.startsWith("**"))
     : !afterKeyword && next?.name && !used.has(next.name) ? next : keywords[0];
   return {
-    name, params, active, result: constructor ? undefined : signature?.result,
+    name, params, active, result,
     anchor: Math.max(label.from, state.doc.lineAt(pos).from), argumentFrom,
     keywords: currentKey ? [] : keywords,
   };

@@ -25,23 +25,20 @@ pub(super) struct Inferior {
     process: DebugProcess,
     directory: PathBuf,
     main_thread: Option<OwnedHandle>,
+    main_thread_id: u32,
     io_pending: bool,
     writing: Option<thread::JoinHandle<io::Result<ChildStdin>>>,
 }
 
 impl Inferior {
-    pub(super) fn start(root: &Path, binary: &str, active: &ActiveDebug) -> Result<Self> {
+    pub(super) fn start(root: &Path, binary: &Path, active: &ActiveDebug) -> Result<Self> {
         active.check_cancelled()?;
-        let mut command = hidden_command(&root.join(binary));
-        if active.interactive() {
-            command
-                .env("ALGORITHM_CODE_DEBUG_INPUT", "1")
-                .stdin(Stdio::piped());
-        } else {
-            command
-                .env_remove("ALGORITHM_CODE_DEBUG_INPUT")
-                .stdin(Stdio::null());
-        }
+        let ready = root.join("debug-ready");
+        let start = root.join("debug-start");
+        let _ = fs::remove_file(&ready);
+        let _ = fs::remove_file(&start);
+        let mut command = hidden_command(binary);
+        command.stdin(Stdio::piped());
         let process = command
             .current_dir(root)
             .env("ALGORITHM_CODE_DEBUG_WAIT", "1")
@@ -55,10 +52,10 @@ impl Inferior {
             process: DebugProcess(process),
             directory: root.to_owned(),
             main_thread: None,
+            main_thread_id: 0,
             io_pending: false,
             writing: None,
         };
-        let ready = root.join("debug-ready");
         let deadline = Instant::now() + DEBUG_TIMEOUT;
         loop {
             active.check_cancelled()?;
@@ -71,20 +68,7 @@ impl Inferior {
                 .ok()
                 .and_then(|line| line.trim().parse().ok())
             {
-                if active.interactive() {
-                    const THREAD_QUERY_INFORMATION: u32 = 0x0040;
-                    // The child writes its thread ID before entering the startup gate.
-                    let handle = unsafe { OpenThread(THREAD_QUERY_INFORMATION, 0, id) };
-                    if handle.is_null() {
-                        return Err(io::Error::last_os_error().into());
-                    }
-                    // OpenThread returned a new owned handle with query-only access.
-                    let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
-                    if unsafe { GetProcessIdOfThread(handle.as_raw_handle()) } != inferior.id() {
-                        return Err(DebugError::failed("Invalid C++ debug thread."));
-                    }
-                    inferior.main_thread = Some(handle);
-                }
+                inferior.main_thread_id = id;
                 return Ok(inferior);
             }
             if Instant::now() >= deadline {
@@ -99,8 +83,28 @@ impl Inferior {
         self.process.0.id()
     }
 
-    pub(super) fn release(&self) -> Result<()> {
-        fs::write(self.directory.join("debug-start"), b"")?;
+    pub(super) fn release(&mut self, directory: &Path, interactive: bool) -> Result<()> {
+        if interactive {
+            const THREAD_QUERY_INFORMATION: u32 = 0x0040;
+            let handle = unsafe { OpenThread(THREAD_QUERY_INFORMATION, 0, self.main_thread_id) };
+            if handle.is_null() {
+                return Err(io::Error::last_os_error().into());
+            }
+            // OpenThread returned a new owned handle with query-only access.
+            let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+            if unsafe { GetProcessIdOfThread(handle.as_raw_handle()) } != self.id() {
+                return Err(DebugError::failed("Invalid C++ debug thread."));
+            }
+            self.main_thread = Some(handle);
+        }
+        let directory = directory
+            .to_str()
+            .ok_or_else(|| DebugError::failed("The debug directory is not a UTF-8 path."))?;
+        fs::write(
+            self.directory.join("debug-start"),
+            format!("{}\n{}\n", if interactive { '1' } else { '0' }, directory),
+        )?;
+        self.directory = directory.into();
         Ok(())
     }
 

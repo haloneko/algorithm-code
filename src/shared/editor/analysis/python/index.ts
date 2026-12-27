@@ -3,6 +3,7 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import { pythonCompletionCatalog } from "../../completion/catalog";
+import { libraryResult } from "./librarySignatures";
 import {
   annotation, definition, functionSymbol, hasDecorator, literalType, parameters, pythonImportBindings,
   pythonStatements, textOf, type PythonSymbol,
@@ -44,7 +45,7 @@ class PythonAnalysis {
       if (owner?.name === "ForStatement") {
         const iterable = owner.getChild("in")?.nextSibling;
         const sequence = iterable && !owner.getChild(",") ? this.resolve(iterable) : undefined;
-        const element = sequence?.typeName === "dict" ? undefined : sequence?.elementType;
+        const element = ["dict", "defaultdict", "Counter"].includes(sequence?.typeName ?? "") ? undefined : sequence?.elementType;
         for (let target = owner.firstChild; target && target.name !== "in"; target = target.nextSibling) {
           if (target.name === "VariableName") {
             this.bindings.set(textOf(state, target), { ...element, kind: "variable" });
@@ -160,6 +161,14 @@ class PythonAnalysis {
     return { kind: "variable" };
   }
 
+  libraryPath(first: SyntaxNode, callee?: PythonSymbol, receiver?: PythonSymbol) {
+    if (callee) return callee.importPath;
+    if (first.name === "VariableName") return textOf(this.state, first);
+    if (receiver?.typeName && !this.membersOf(receiver) && first.lastChild?.name === "PropertyName") {
+      return receiver.typeName + "." + textOf(this.state, first.lastChild);
+    }
+  }
+
   resolve(node: SyntaxNode, locals?: Bindings): PythonSymbol | undefined {
     if (node.name === "VariableName") {
       const name = textOf(this.state, node);
@@ -188,8 +197,22 @@ class PythonAnalysis {
           if (name === "list") return { ...instance(name), items: [] };
           if (name === "dict") return { ...instance(name), values: new Map() };
         }
-        if (Object.hasOwn(pythonCompletionCatalog.methods, name)) return instance(name);
       }
+      const path = this.libraryPath(first, callee, receiver);
+      const result = path && libraryResult(path);
+      if (result) {
+        if (result.typeName === "defaultdict") {
+          const factory = node.getChild("ArgList")?.firstChild?.nextSibling;
+          if (factory?.name === "VariableName") {
+            const binding = this.resolve(factory, locals);
+            const name = textOf(this.state, factory);
+            if (binding?.kind === "class" && binding.typeName) result.elementType = instance(binding.typeName);
+            else if (!binding && Object.hasOwn(pythonCompletionCatalog.methods, name)) result.elementType = instance(name);
+          }
+        }
+        return { ...result, kind: "variable" };
+      }
+      if (path && Object.hasOwn(pythonCompletionCatalog.methods, path)) return instance(path);
     }
     if (node.name === "MemberExpression" && first) {
       const receiver = this.resolve(first, locals);

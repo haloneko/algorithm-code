@@ -55,6 +55,40 @@ test("A failed copy cancels pending paste without blocking the next shortcut", a
   assert.equal(await commands["editor.paste"](), "paste");
 });
 
+test("File shortcuts follow focus into a context menu and leave rename inputs alone", async t => {
+  const [{ installKeybindings, registerShortcutScope }] = await loadModules("/src/shared/keybindings.ts");
+  const previous = globalThis.Element;
+  globalThis.Element = class { matches() { return false; } };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.Element;
+    else globalThis.Element = previous;
+  });
+  const document = new EventTarget();
+  t.after(installKeybindings(document));
+  const menu = new Element(), item = new Element(), input = new Element(), root = new Element();
+  menu.matches = input.matches = () => true;
+  const calls = [];
+  const register = (element, isRoot) => registerShortcutScope(element, "editor",
+    fileClipboardCommands(isRoot, action => calls.push(action)));
+  t.after(register(root, true));
+  const close = register(menu, false);
+  function press(key, ...path) {
+    const event = Object.assign(new Event("keydown", { cancelable: true }), {
+      key, ctrlKey: true, getModifierState: () => false, composedPath: () => [...path, document],
+    });
+    document.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+  assert.equal(press("c", item, menu), true);
+  close();
+  assert.equal(press("v", item, menu), false);
+  assert.equal(press("v", root), true);
+  assert.equal(press("c", root), false);
+  assert.equal(press("v", input, root), false);
+  assert.equal(press("c", input, root), false);
+  assert.deepEqual(calls, ["copy", "paste"]);
+});
+
 test("The file tree handles every discrete V press without releasing Ctrl", async t => {
   const [{ installKeybindings, registerShortcutScope }] = await loadModules("/src/shared/keybindings.ts");
   const previous = globalThis.Element;

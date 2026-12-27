@@ -70,6 +70,48 @@ test("Python resolves self, constructors, annotations and chained expressions", 
   assert.ok((await complete(model + "box.read('x').")).some(({ label }) => label === "split"));
 });
 
+test("Python follows input and stream return types through assignments and chains", async () => {
+  for (const [source, method] of [
+    ["input().sp", "split"],
+    ["s = input('n: ')\ns.", "strip"],
+    ["input().strip().split().", "append"],
+    ["words = input().split()\nwords[0].", "upper"],
+    ["input().split().pop().", "strip"],
+    ["import sys\ninput = sys.stdin.readline\ninput().", "split"],
+    ["from sys import stdin as stream\nstream.buffer.read().split()[0].", "decode"],
+    ["def read():\n    return input().split()\nread()[0].", "lower"],
+  ]) {
+    assert.ok((await complete(source)).some(item => item.label === method), source);
+  }
+  assert.equal(callAtCursor("input(|)").result, "str");
+  assert.equal(callAtCursor("input().split(|)").result, "list[str]");
+});
+
+test("Python resolves collections constructors, factory values and inherited dictionary signatures", async () => {
+  for (const [source, method] of [
+    ["cnt = defaultdict()\ncnt.ge", "get"],
+    ["from collections import defaultdict\ncnt = defaultdict(int)\ncnt.", "items"],
+    ["import collections as c\ng = c.defaultdict(list)\ng[1].", "append"],
+    ["from collections import defaultdict as DD\nDD(set)[0].", "add"],
+    ["from collections import Counter as C\ncnt = C(input())\ncnt.", "most_common"],
+    ["import collections\ncollections.Counter().copy().", "get"],
+    ["from collections import deque\nq = deque()\nq.", "popleft"],
+  ]) {
+    assert.ok((await complete(source)).some(item => item.label === method), source);
+  }
+  assert.equal(callAtCursor("cnt = defaultdict()\ncnt.get('a', |)").active.name, "default");
+});
+
+test("Python respects shadowed library names and unknown returns", async () => {
+  for (const source of ["def f(input):\n    input().", "input = unknown\ninput().",
+    "from other import defaultdict\ndefaultdict().", "input().split().append('x')."]) {
+    assert.deepEqual(await complete(source), [], source);
+  }
+  const items = await complete("def input():\n    return []\ninput().");
+  assert.ok(items.some(item => item.label === "append"));
+  assert.ok(!items.some(item => item.label === "split"));
+});
+
 test("Python infers list elements in loops and subscripts and keeps the list type for slices", async () => {
   for (const expression of [
     "def process(boxes: list[Box]):\n    for item in boxes:\n        item.",

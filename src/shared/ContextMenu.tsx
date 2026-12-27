@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
-import { commands, shortcutFor, type TitledCommandId } from "./commands";
-import { formatShortcut } from "./keybindings";
+import { commands, shortcutFor, type CommandHandlers, type TitledCommandId } from "./commands";
+import { formatShortcut, registerShortcutScope } from "./keybindings";
 import { useSettings } from "./settings";
 import { ScrollArea } from "./ui/ScrollArea";
 import { useMenuMotion } from "./ui/useMenuMotion";
@@ -28,14 +28,19 @@ interface ContextMenuProps {
   label: string;
   entries: readonly MenuEntry[];
   anchor?: HTMLElement | null;
+  editorShortcuts?: CommandHandlers<"editor">;
   onDismiss: (restoreFocus: boolean) => void;
 }
 
-export function ContextMenu({ x, y, label, entries, anchor, onDismiss }: ContextMenuProps) {
+export function ContextMenu({ x, y, label, entries, anchor, editorShortcuts, onDismiss }: ContextMenuProps) {
   const menu = useRef<HTMLDivElement>(null);
   const menuRef = useMenuMotion(menu);
   const [keyboardNavigation, setKeyboardNavigation] = useState(false);
   const { settings } = useSettings();
+
+  useLayoutEffect(() => {
+    if (menu.current && editorShortcuts) return registerShortcutScope(menu.current, "editor", editorShortcuts);
+  }, [editorShortcuts]);
 
   useLayoutEffect(() => {
     const element = menu.current;

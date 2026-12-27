@@ -322,6 +322,10 @@ impl EditorDebugState {
         Ok(active)
     }
 
+    pub(crate) fn warm_cpp_debugger(&self) {
+        self.cpp.warm();
+    }
+
     pub(crate) fn cancel_all(&self) {
         self.cpp.close();
         let detached = self.active.lock().ok().and_then(|mut slot| slot.take());
@@ -398,7 +402,7 @@ pub(crate) async fn warm_cpp_debugger(state: tauri::State<'_, EditorDebugState>)
         let state = state.inner().clone();
         tauri::async_runtime::spawn_blocking(move || {
             if state.active.lock().is_ok_and(|slot| slot.is_none()) {
-                state.cpp.warm();
+                state.warm_cpp_debugger();
             }
         })
         .await
@@ -976,25 +980,61 @@ fn check_output_size(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn compile_cpp(compiler: &Path, root: &Path, binary: &str, active: &ActiveDebug) -> Result<()> {
+fn compile_cpp(
+    compiler: &Path,
+    root: &Path,
+    binary: &str,
+    streams: &Path,
+    active: &ActiveDebug,
+) -> Result<()> {
+    let mut command = hidden_command(compiler);
+    command
+        .args([
+            "-std=gnu++17",
+            "-g",
+            "-O0",
+            "-MD",
+            "-MF",
+            "dependencies.d",
+            "-MT",
+            "debug-draft",
+            "solution.cpp",
+        ])
+        .arg(streams)
+        .args(["-o", binary]);
+    run_debug_compiler(command, root, active)
+}
+
+fn compile_cpp_streams(compiler: &Path, root: &Path, active: &ActiveDebug) -> Result<()> {
     fs::write(
         root.join("debug_streams.cpp"),
         include_str!("editor_debug/cpp_streams.cpp"),
     )?;
+    let mut command = hidden_command(compiler);
+    command.args([
+        "-std=gnu++17",
+        "-g",
+        "-O0",
+        "-MD",
+        "-MF",
+        "dependencies.d",
+        "-MT",
+        "debug-draft",
+        "-c",
+        "debug_streams.cpp",
+        "-o",
+        "debug_streams.o",
+    ]);
+    run_debug_compiler(command, root, active)
+}
+
+fn run_debug_compiler(mut command: Command, root: &Path, active: &ActiveDebug) -> Result<()> {
+    active.check_cancelled()?;
     let diagnostics = root.join("compiler.txt");
     let stderr = fs::File::create(&diagnostics)?;
     let mut process = DebugProcess(
-        hidden_command(compiler)
+        command
             .current_dir(root)
-            .args([
-                "-std=gnu++17",
-                "-g",
-                "-O0",
-                "debug_streams.cpp",
-                "solution.cpp",
-                "-o",
-                binary,
-            ])
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -1383,6 +1423,113 @@ mod tests {
             attribute.name == "append"
                 && matches!(attribute.group, Some(DebugVariableGroup::Function))
         }));
+    }
+
+    #[test]
+    fn python_containers_and_simple_objects_show_their_state() {
+        if find_python().is_none() {
+            return;
+        }
+        let active = active();
+        let source = concat!(
+            "from collections import defaultdict, Counter\n",
+            "cnt = defaultdict(int)\n",
+            "cnt[7] += 2\n",
+            "scores = Counter({'a': 1})\n",
+            "scores['a'] += 3\n",
+            "class Node:\n",
+            "    def __init__(self, value, next=None):\n",
+            "        self.value = value\n",
+            "        self.next = next\n",
+            "node = Node(5)\n",
+            "node.value += 1\n",
+            "snapshot = cnt\n",
+            "print(cnt[7], scores['a'], node.value)\n",
+        );
+        let (mut session, paused) =
+            start_session(request(EditorLanguage::Python, source, &[13]), &active).unwrap();
+        assert_eq!(paused.location.line, Some(13));
+        let variables = &paused.location.scope.variables;
+        let row = |name: &str| variables.iter().find(|row| row.name == name).unwrap();
+        for (name, kind, preview, length) in [
+            ("cnt", "defaultdict", "{7: 2}", Some(1)),
+            ("scores", "Counter", "{'a': 4}", Some(1)),
+            ("node", "Node", "Node(value=6, next=None)", None),
+        ] {
+            let variable = row(name);
+            assert_eq!(variable.r#type, kind, "{name}");
+            assert_eq!(variable.value, preview, "{name}");
+            assert_eq!(variable.length, length, "{name}");
+        }
+        let cnt_children = session
+            .children(row("cnt").reference.unwrap(), &active)
+            .unwrap();
+        assert_eq!(cnt_children.len(), 1);
+        assert_eq!(cnt_children[0].name, "[7]");
+        assert_eq!(cnt_children[0].value, "2");
+        let score_children = session
+            .children(row("scores").reference.unwrap(), &active)
+            .unwrap();
+        assert_eq!(score_children.len(), 1);
+        assert_eq!(score_children[0].name, "['a']");
+        assert_eq!(score_children[0].value, "4");
+        let node_children = session
+            .children(row("node").reference.unwrap(), &active)
+            .unwrap();
+        assert_eq!(node_children[0].name, "value");
+        assert_eq!(node_children[0].value, "6");
+        assert_eq!(node_children[1].name, "next");
+        assert_eq!(node_children[1].value, "None");
+        let inline = paused.location.scope.inline_values.unwrap();
+        let inline_row = |line| inline.iter().find(|row| row.line == line).unwrap();
+        assert_eq!(inline_row(3).variables[0].value, "{7: 2}");
+        assert_eq!(inline_row(5).variables[0].value, "{'a': 4}");
+        assert_eq!(inline_row(10).variables[0].value, "Node(value=5, next=None)");
+        assert_eq!(inline_row(11).variables[0].value, "Node(value=6, next=None)");
+        assert_eq!(inline_row(12).variables[0].r#type, "defaultdict");
+        assert_eq!(inline_row(12).variables[0].value, "{7: 2}");
+    }
+
+    #[test]
+    fn python_inline_mutations_freeze_receiver_state() {
+        if find_python().is_none() {
+            return;
+        }
+        let active = active();
+        let source = concat!(
+            "from collections import Counter, defaultdict\n",
+            "class Box:\n",
+            "    __slots__ = ('counts', 'unset')\n",
+            "    def __repr__(self): raise AssertionError()\n",
+            "    def bump(self): self.counts.update('a')\n",
+            "box = Box()\n",
+            "box.counts = Counter()\n",
+            "box.bump()\n",
+            "box.counts.update('ab')\n",
+            "box.counts.get('a')\n",
+            "groups = defaultdict(list)\n",
+            "groups[1]\n",
+            "groups[1].append(3)\n",
+            "del groups[1]\n",
+            "pass\n",
+        );
+        let (_, paused) =
+            start_session(request(EditorLanguage::Python, source, &[15]), &active).unwrap();
+        let rows = paused.location.scope.inline_values.unwrap();
+        let row = |line| rows.iter().find(|row| row.line == line);
+        for (line, name, value) in [
+            (7, "box", "Box(counts={})"),
+            (8, "box", "Box(counts={'a': 1})"),
+            (9, "box", "Box(counts={'a': 2, 'b': 1})"),
+            (12, "groups", "{1: []}"),
+            (13, "groups", "{1: [3]}"),
+            (14, "groups", "{}"),
+        ] {
+            let variable = &row(line).unwrap().variables[0];
+            assert_eq!(variable.name, name);
+            assert_eq!(variable.value, value);
+        }
+        assert!(row(10).is_none());
     }
 
     #[test]

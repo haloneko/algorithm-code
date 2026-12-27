@@ -4,7 +4,7 @@
 <h1 align="center">Algorithm Code</h1>
 <p align="center">面向算法练习和程序设计竞赛的 C++ / Python 桌面编辑器。</p>
 <p align="center">
-  <strong>v0.2.0</strong>
+  <strong>v0.3.0</strong>
   · <a href="https://github.com/haloneko/algorithm-code/releases/latest">下载应用</a>
   · <a href="#使用">使用</a>
   · <a href="#开发">开发</a>
