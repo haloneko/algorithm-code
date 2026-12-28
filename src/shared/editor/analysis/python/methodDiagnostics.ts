@@ -14,17 +14,33 @@ for (const name of ["list", "tuple", "dict", "set", "str"] as const) {
   methods.set(name, new Set(pythonCompletionCatalog.methods[name]));
 }
 
+function placeholderList(state: EditorState, node: SyntaxNode) {
+  if (node.name === "BinaryExpression" && node.firstChild?.nextSibling?.name === "ArithOp" &&
+      textOf(state, node.firstChild.nextSibling) === "*" && node.lastChild) {
+    node = node.firstChild.name === "ArrayExpression" ? node.firstChild : node.lastChild;
+  }
+  if (node.name === "ArrayComprehensionExpression") return node.firstChild?.nextSibling?.name === "None";
+  if (node.name !== "ArrayExpression") return false;
+  const elements = node.getChildren("Expression");
+  return elements.length > 0 && elements.every(element => element.name === "None");
+}
+
 export function analyzePythonMethods(state: EditorState, locale: Locale = fallbackLocale) {
   const results: Diagnostic[] = [];
   const listValues = new Map<number, number>();
-  const analysis = { diagnostics: results, listValues };
+  const listWrites = new Map<number, number>();
+  const analysis = { diagnostics: results, listValues, listWrites };
   if (state.doc.length > 256 * 1024) return analysis;
   const tree = ensureSyntaxTree(state, state.doc.length, 8);
   if (!tree) return analysis;
 
+  // Carry only list origins into control-flow bodies, never into a new function or class.
+  const origins = new Map<number, { placeholders: Set<string>; annotated: Set<string> }>();
   function checkBlock(block: SyntaxNode) {
     const bindings = new Map<string, PythonType>();
-    const annotated = new Set<string>();
+    const inherited = origins.get(block.from);
+    const annotated = new Set(inherited?.annotated);
+    const placeholders = new Set(inherited?.placeholders);
     const inferredLists = new Set<string>();
     for (const param of block.parent?.getChild("ParamList")?.getChildren("VariableName") ?? []) {
       if (param.nextSibling?.name === "TypeDef") annotated.add(textOf(state, param));
@@ -47,6 +63,17 @@ export function analyzePythonMethods(state: EditorState, locale: Locale = fallba
       // Keep inference local to straight-line code. Branches, loops and nested
       // definitions can rebind names or introduce new scopes.
       if (!["AssignStatement", "UpdateStatement", "DeleteStatement", "ExpressionStatement", "ReturnStatement", "AssertStatement"].includes(statement.name)) {
+        if (["ForStatement", "WhileStatement", "IfStatement", "TryStatement", "WithStatement"].includes(statement.name)) {
+          const names = new Set(placeholders);
+          if (statement.name === "ForStatement") {
+            for (let part = statement.firstChild; part && part.name !== "in"; part = part.nextSibling) {
+              if (part.name === "VariableName") names.delete(textOf(state, part));
+            }
+          }
+          for (const body of statement.getChildren("Body")) {
+            origins.set(body.from, { placeholders: names, annotated: new Set(annotated) });
+          }
+        }
         bindings.clear();
         continue;
       }
@@ -88,7 +115,10 @@ export function analyzePythonMethods(state: EditorState, locale: Locale = fallba
       const updated = updateContainer(state, statement, typeOf);
       if (statement.name === "DeleteStatement") {
         const deleted = statement.getChild("del")?.nextSibling;
-        if (deleted?.name === "VariableName") bindings.delete(textOf(state, deleted));
+        if (deleted?.name === "VariableName") {
+          bindings.delete(textOf(state, deleted));
+          placeholders.delete(textOf(state, deleted));
+        }
         continue;
       }
       if (statement.name !== "AssignStatement" && statement.name !== "UpdateStatement") continue;
@@ -106,16 +136,32 @@ export function analyzePythonMethods(state: EditorState, locale: Locale = fallba
       if (target?.name === "VariableName" && target.nextSibling?.name === "TypeDef") {
         const name = textOf(state, target);
         annotated.add(name);
+        placeholders.delete(name);
         inferredLists.delete(name);
         if (!op) continue;
       }
-      if (target?.name === "MemberExpression" && target.nextSibling?.name === "AssignOp" && !value?.nextSibling) continue;
+      if (target?.name === "MemberExpression" && target.nextSibling?.name === "AssignOp") {
+        if (target.firstChild?.name === "VariableName" && target.lastChild?.name === "]" &&
+            !target.getChild(":") && !target.getChild(",") && placeholders.has(textOf(state, target.firstChild))) {
+          listWrites.set(target.from, target.to);
+        }
+        if (!value?.nextSibling) continue;
+      }
       if (target?.name !== "VariableName" || !value || value.nextSibling || statement.getChild(",")) {
+        for (let part = target; part && part.name !== "AssignOp"; part = part.nextSibling) {
+          if (part.name === "VariableName") placeholders.delete(textOf(state, part));
+        }
         bindings.clear();
         continue;
       }
       const type = updated ?? typeOf(value);
       const name = textOf(state, target);
+      if (!annotated.has(name) && (placeholderList(state, value) ||
+          (value.name === "VariableName" && placeholders.has(textOf(state, value))))) {
+        placeholders.add(name);
+      } else {
+        placeholders.delete(name);
+      }
       if (!annotated.has(name) && (value.name === "ArrayExpression" || value.name === "ArrayComprehensionExpression" ||
           (value.name === "VariableName" && inferredLists.has(textOf(state, value))))) {
         inferredLists.add(name);
