@@ -5,7 +5,7 @@ import { languageForFileName, type CodeLanguage } from "./codeLanguages";
 import { cleanFiles, watchOpenFiles } from "./fileRefresh";
 import { createFileTreeQueue, type FileShellAction } from "./fileTreeClipboard";
 import { useSettings } from "./settings";
-import { flushPendingWrites } from "./pendingWrites";
+import { WorkspaceSession } from "./workspaceSession";
 import { t } from "../i18n";
 import { notifyDeletedDocument, openWorkspaceTarget } from "../workspace/navigation";
 
@@ -27,6 +27,7 @@ export interface DocumentState {
 }
 
 interface FileSessionContext {
+  session: WorkspaceSession;
   documents: Record<string, DocumentState>;
   activeId: string;
   folder?: FolderEntry;
@@ -90,7 +91,13 @@ function reveal(id: string) {
 }
 
 export function FileSessionProvider({ children }: PropsWithChildren) {
-  const { settings } = useSettings();
+  const { settings, loadFailed } = useSettings();
+  const desktop = isTauri() && getCurrentWindow().label === "main";
+  const [session, setSession] = useState(() => new WorkspaceSession());
+  const currentSession = useRef(session);
+  const [ready, setReady] = useState(!desktop);
+  const startup = useRef<Promise<void> | undefined>(undefined);
+  const closing = useRef(false);
   const defaultLanguage = settings?.editorDefaultLanguage;
   const [documents, setDocumentsState] = useState<Record<string, DocumentState>>(() => ({
     "doc-1": draft("doc-1", defaultLanguage),
@@ -109,6 +116,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
   function updateDocuments(update: (current: Record<string, DocumentState>) => Record<string, DocumentState>) {
     const next = update(documentsRef.current);
     documentsRef.current = next;
+    if (ready || currentSession.current !== session) currentSession.current.updateDocuments(next);
     setDocumentsState(next);
   }
 
@@ -130,14 +138,46 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
       ? { ...current, [id]: { ...current[id], error } } : current);
   }
 
+  async function restoreWorkspace(path: string | undefined, last: boolean, restore: boolean) {
+    const loaded = await WorkspaceSession.load(path, last, restore, name => t("fileRecovered", { name }));
+    // Include edits that arrived while the next workspace was reading from disk.
+    if (ready) await currentSession.current.flush();
+    const first = Object.keys(loaded.documents)[0];
+    if (!first) loaded.documents["doc-1"] = draft("doc-1", defaultLanguage);
+    nextId.current = Math.max(2, loaded.nextId);
+    initialLanguageSynced.current = true;
+    currentSession.current = loaded.session;
+    updateDocuments(() => loaded.documents);
+    activate(first ?? "doc-1");
+    setFolder(loaded.session.folder);
+    setSession(loaded.session);
+    setFolderRevision(value => value + 1);
+  }
+
   useEffect(() => {
-    if (!isTauri()) return;
-    let active = true;
-    void invoke<FolderEntry | null>("current_folder").then((next) => {
-      if (active) setFolder(next ?? undefined);
-    }).catch((cause) => { if (active) setError(activeIdRef.current, message(cause)); });
-    return () => { active = false; };
-  }, []);
+    if (!desktop || startup.current || (!settings && !loadFailed)) return;
+    startup.current = (async () => {
+      const paths = await invoke<string[]>("take_pending_open_paths");
+      const opened: NativeFile[] = [];
+      let root: string | undefined;
+      let failure: unknown;
+      for (const path of paths) {
+        try {
+          const result = await invoke<OpenedPath>("open_external_path", { path });
+          if (result.kind === "folder") root = result.entry.path;
+          else opened.push(result.entry);
+        } catch (cause) { failure = cause; }
+      }
+      await restoreWorkspace(root, !root && !opened.length, !!root || settings?.restoreWorkspace !== "off");
+      for (const file of opened) openDocument(file);
+      if (opened.length) currentSession.current.selectOnOpen = activeIdRef.current;
+      if (failure) setError(activeIdRef.current, message(failure));
+    })().catch(cause => {
+      setError(activeIdRef.current, message(cause));
+      currentSession.current.disableWrites();
+      currentSession.current.updateDocuments(documentsRef.current);
+    }).finally(() => setReady(true));
+  }, [desktop, settings, loadFailed]);
 
   useEffect(() => {
     if (!defaultLanguage || initialLanguageSynced.current) return;
@@ -151,16 +191,25 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
   }, [defaultLanguage]);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!desktop) return;
     let unlisten: (() => void) | undefined;
     let active = true;
     void getCurrentWindow().onCloseRequested(async (event) => {
-      if (Object.values(documentsRef.current).some((doc) => doc.text !== doc.saved) &&
-        !window.confirm(t("fileConfirmClose"))) return event.preventDefault();
-      await flushPendingWrites();
+      event.preventDefault();
+      if (closing.current) return;
+      closing.current = true;
+      try {
+        await startup.current;
+        await externalOpenQueue.current;
+        await currentSession.current.flush("close");
+        await getCurrentWindow().destroy();
+      } catch (error) {
+        closing.current = false;
+        window.alert(t("workspaceSaveFailed") + "\n" + message(error));
+      }
     }).then((stop) => { if (active) unlisten = stop; else stop(); });
     return () => { active = false; unlisten?.(); };
-  }, []);
+  }, [desktop]);
 
   function closeDocuments(ids: string[]) {
     if (ids.some((id) => {
@@ -215,9 +264,23 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
   }
 
   function updateFolder(next?: FolderEntry) {
+    currentSession.current.folder = next;
     setFolder(next);
     setFolderRevision((value) => value + 1);
     setError(activeIdRef.current);
+  }
+
+  async function switchFolder(next?: FolderEntry) {
+    const previous = currentSession.current;
+    if (next?.path === previous.folder?.path) return;
+    try {
+      await restoreWorkspace(next?.path, false, true);
+      previous.disableWrites();
+    } catch (error) {
+      if (previous.folder) await invoke("open_external_path", { path: previous.folder.path });
+      else await invoke("close_folder");
+      throw error;
+    }
   }
 
   function queueExternalPaths(paths: string[]) {
@@ -231,7 +294,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
             if (opened.kind === "file") {
               openDocument(opened.entry);
             } else {
-              updateFolder(opened.entry);
+              await switchFolder(opened.entry);
             }
           } catch (cause) { setError(activeIdRef.current, message(cause)); }
         }
@@ -240,7 +303,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
   }
 
   useEffect(() => {
-    if (!isTauri() || getCurrentWindow().label !== "main") return;
+    if (!desktop || !ready) return;
     const nativeWindow = getCurrentWindow();
     let active = true;
     let stops: (() => void)[] = [];
@@ -264,7 +327,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
       }
     });
     return () => { active = false; stops.forEach((stop) => stop()); };
-  }, []);
+  }, [desktop, ready]);
 
   async function openFile() {
     if (!isTauri() || busy) return;
@@ -281,7 +344,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     setBusy(true);
     try {
       const next = await invoke<FolderEntry | null>("open_folder");
-      if (next) updateFolder(next);
+      if (next) await switchFolder(next);
     } catch (cause) { setError(activeIdRef.current, message(cause)); }
     finally { setBusy(false); }
   }
@@ -291,7 +354,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     setBusy(true);
     try {
       await invoke<void>("close_folder");
-      updateFolder(undefined);
+      await switchFolder(undefined);
     } catch (cause) { setError(activeIdRef.current, message(cause)); }
     finally { setBusy(false); }
   }
@@ -432,7 +495,8 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
     finally { setBusy(false); }
   }
 
-  return <Context value={{ documents, activeId, folder, folderRevision, busy,
+  if (!ready) return null;
+  return <Context value={{ session, documents, activeId, folder, folderRevision, busy,
     activate, closeDocuments, setText, newFile, openFile, openFolder, closeFolder, editFolderFile, fileShellAction, openPath, openTemplate, findOpenPath, saveFile }}>{children}</Context>;
 }
 
@@ -442,6 +506,8 @@ export function useFileSession(id?: string) {
   const doc = context.documents[id ?? context.activeId] ?? draft("doc-0");
   const lineSeparator = useMemo(() => doc.saved?.match(/\r\n?|\n/)?.[0], [doc.saved]);
   return {
+    session: context.session,
+    documentIds: Object.keys(context.documents),
     id: doc.id,
     activeId: context.activeId,
     name: documentName(doc),

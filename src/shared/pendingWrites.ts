@@ -7,32 +7,47 @@ interface PendingWrite {
 const pending = new Map<string, PendingWrite>();
 
 // Coalesce typing bursts and never start two writes to the same file at once.
-export function scheduleWrite(key: string, write: () => Promise<void>) {
+export function scheduleWrite(key: string, write: () => Promise<void>, interval?: number) {
   const item = pending.get(key) ?? {};
   pending.set(key, item);
-  clearTimeout(item.timer);
   item.next = write;
-  item.timer = setTimeout(() => void flushWrite(key), 250);
+  // Workspace changes share a fixed window. Sample edits still debounce on input.
+  if (interval !== undefined && item.timer !== undefined) return;
+  clearTimeout(item.timer);
+  item.timer = setTimeout(() => {
+    item.timer = undefined;
+    void runWrite(key, item);
+  }, interval ?? 250);
 }
 
-export async function flushWrite(key: string) {
-  const item = pending.get(key);
-  if (!item) return;
-  clearTimeout(item.timer);
+async function runWrite(key: string, item: PendingWrite) {
   if (item.running) return item.running;
-  item.running = (async () => {
+  const first = item.next;
+  item.next = undefined;
+  item.running = Promise.resolve().then(async () => {
     try {
-      while (item.next) {
+      await first?.();
+      while (item.next && item.timer === undefined) {
         const write = item.next;
         item.next = undefined;
         await write();
       }
     } finally {
-      clearTimeout(item.timer);
-      pending.delete(key);
+      item.running = undefined;
+      if (!item.next) pending.delete(key);
     }
-  })();
+  });
   return item.running;
+}
+
+export async function flushWrite(key: string) {
+  const item = pending.get(key);
+  if (!item) return;
+  do {
+    clearTimeout(item.timer);
+    item.timer = undefined;
+    await runWrite(key, item);
+  } while (item.next);
 }
 
 export async function flushPendingWrites() {

@@ -50,6 +50,13 @@ const RULES: &[(&str, Rule)] = &[
     ("uiLanguage", Rule::UiLanguage),
     ("keybindings", Rule::Keybindings),
     (
+        "restoreWorkspace",
+        Rule::Choice {
+            default: "on",
+            alternatives: &[&["off"]],
+        },
+    ),
+    (
         "uiFont",
         Rule::Choice {
             default: "system",

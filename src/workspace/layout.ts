@@ -102,6 +102,52 @@ export const initialLayout: Layout = {
   targets: new Map(),
 };
 
+export function restoreFileLayout(saved: Pick<Layout, "root" | "focused"> | undefined, documents: string[], active?: string) {
+  const available = new Map(documents.map(document => {
+    const target = { id: "file-editor", params: { document } };
+    return [workspaceTabId(target), target] as const;
+  }));
+  const targets = new Map<string, WorkspaceTarget>();
+  let firstPane: PaneId | null = null;
+  let restoredFocus: PaneId | null = null;
+  let nextPaneId = 0;
+  function restore(node: PaneNode | null, depth: number): PaneNode | null {
+    if (!node || depth > 64) return null;
+    if (node.kind === "pane" && Array.isArray(node.tabs)) {
+      const tabs = node.tabs.filter(id => {
+        const target = available.get(id);
+        if (!target || targets.has(id)) return false;
+        targets.set(id, target);
+        return true;
+      });
+      if (!tabs.length) return null;
+      const id = `pane-${nextPaneId++}` as const;
+      firstPane ??= id;
+      if (node.id === saved?.focused) restoredFocus = id;
+      return { kind: "pane", id, tabs, active: tabs.includes(node.active) ? node.active : tabs[0] };
+    }
+    if (node.kind !== "split" || !Array.isArray(node.children)) return null;
+    const children = node.children.flatMap(child => {
+      const nested = restore(child?.node, depth + 1);
+      if (!nested) return [];
+      const weight = Number.isFinite(child.weight) && child.weight > 0 ? child.weight : 1;
+      return [{ node: nested, weight }];
+    });
+    if (children.length < 2) return children[0]?.node ?? null;
+    return { kind: "split", id: `split-${nextPaneId++}`, axis: node.axis === "vertical" ? "vertical" : "horizontal", children };
+  }
+  const root = restore(saved?.root ?? null, 0);
+  const focused = restoredFocus ?? firstPane;
+  let layout: Layout = { root, focused, nextPaneId, targets };
+  for (const [tabId, target] of available) {
+    if (!targets.has(tabId)) layout = workspaceReducer(layout, { type: "open", tabId, target });
+  }
+  if (active && documents.includes(active)) {
+    layout = workspaceReducer(layout, { type: "select", tabId: workspaceTabId({ id: "file-editor", params: { document: active } }) });
+  }
+  return layout;
+}
+
 function createPane(nextPaneId: number, tabId: string): Pane {
   return { kind: "pane", id: `pane-${nextPaneId}`, tabs: [tabId], active: tabId };
 }

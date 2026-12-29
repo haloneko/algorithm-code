@@ -97,7 +97,18 @@ function TreeNode({ entry, depth, revision, selection, root = false }: {
   const [menu, setMenu] = useState<{ x: number; y: number; background: boolean; canPaste: boolean }>();
   const [editing, setEditing] = useState<"create" | "createFolder" | "rename">();
   const [error, setError] = useState("");
-  const [expanded, setExpanded] = useState(root);
+  const key = files.session.pathKey(path);
+  const [expanded, setExpanded] = useState(() => files.session.ui.expanded?.includes(key) ?? root);
+  useLayoutEffect(() => {
+    if (!isDirectory) return;
+    const { session } = files;
+    const paths = new Set(session.ui.expanded);
+    if (paths.has(key) === expanded) return;
+    if (expanded) paths.add(key);
+    else paths.delete(key);
+    session.ui.expanded = [...paths];
+    session.changed();
+  }, [files.session, key, expanded, isDirectory]);
   const [entries, setEntries] = useState<FolderEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");

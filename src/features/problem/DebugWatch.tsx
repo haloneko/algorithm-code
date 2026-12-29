@@ -5,18 +5,17 @@ import { Input } from "../../shared/ui/Fields";
 import { SidebarPane } from "../../workspace/SidebarPane";
 import { canLoadDebugVariables, type LocalDebug } from "./localDebug";
 import { valueKind } from "./variableValue";
+import { useFileSession } from "../../shared/fileSession";
 
 const limit = 32;
-const drafts = new Map<string, string[]>();
-
 function readExpressions(key: string, saved: boolean): string[] {
-  if (!saved) return drafts.get(key) ?? [];
+  if (!saved) return [];
   try {
     const data: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
     if (Array.isArray(data)) return [...new Set(data.filter((v): v is string =>
       typeof v === "string" && !!v.trim() && v.length <= 256 && !/[\x00-\x1f\x7f]/.test(v)))].slice(0, limit);
   } catch { /* Storage may be unavailable. */ }
-  return drafts.get(key) ?? [];
+  return [];
 }
 
 type Results = {
@@ -26,7 +25,10 @@ type Results = {
 
 export function DebugWatch({ state, holdPause }: { state: LocalDebug; holdPause: boolean }) {
   const key = "debug.watch:" + (state.watchPath || state.problemId);
-  const [expressions, setExpressions] = useState(() => readExpressions(key, !!state.watchPath));
+  const { session: workspace } = useFileSession();
+  const documentId = state.problemId.slice("file-editor:".length);
+  const [expressions, setExpressions] = useState(() =>
+    workspace.editor(documentId).watches ?? readExpressions(key, !!state.watchPath));
   const [editing, setEditing] = useState<number>();
   const [collapsed, setCollapsed] = useState(false);
   const [result, setResult] = useState<Results>();
@@ -56,15 +58,7 @@ export function DebugWatch({ state, holdPause }: { state: LocalDebug; holdPause:
   function save(next: string[]) {
     setEditing(undefined);
     setExpressions(next);
-    if (state.watchPath) {
-      try {
-        if (next.length) localStorage.setItem(key, JSON.stringify(next));
-        else localStorage.removeItem(key);
-        return;
-      } catch { /* Keep the expressions for this window. */ }
-    }
-    if (next.length) drafts.set(key, next);
-    else drafts.delete(key);
+    workspace.updateEditor(documentId, { watches: next });
   }
 
   function input(index: number) {

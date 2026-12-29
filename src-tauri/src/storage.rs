@@ -35,12 +35,21 @@ impl Storage {
     }
 
     pub fn write(&self, file: &str, value: &impl Serialize) -> io::Result<()> {
-        fs::create_dir_all(&self.directory)?;
-        let mut temporary = tempfile::NamedTempFile::new_in(&self.directory)?;
+        let path = self.directory.join(file);
+        let parent = path.parent().ok_or_else(|| io::Error::other("Invalid storage path"))?;
+        fs::create_dir_all(parent)?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
         serde_json::to_writer(temporary.as_file_mut(), value).map_err(io::Error::other)?;
         temporary.as_file().sync_all()?;
-        temporary.persist(self.directory.join(file))?;
+        temporary.persist(path)?;
         Ok(())
+    }
+
+    pub fn remove(&self, file: &str) -> io::Result<()> {
+        match fs::remove_file(self.directory.join(file)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
 }
 

@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 pub(crate) mod watch;
+pub(crate) mod workspace;
 #[cfg(windows)]
 mod windows_shell;
 
@@ -432,7 +433,7 @@ pub(crate) async fn open_file_path(
     .map_err(|error| error.to_string())?
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize, serde::Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FileDocument {
     name: String,

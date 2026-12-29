@@ -16,7 +16,7 @@ import { ScrollArea } from "../shared/ui/ScrollArea";
 import { Scrollbar } from "../shared/ui/Scrollbar";
 import { registerTabCommands } from "../shared/ui/tabCommands";
 import {
-  closePaneTabs, collectWorkspaceFrames, initialLayout, previewBounds, workspaceReducer, workspaceTabId,
+  closePaneTabs, collectWorkspaceFrames, restoreFileLayout, previewBounds, workspaceReducer, workspaceTabId,
   type LayoutAction, type Pane, type PaneBounds, type PaneFrame, type PaneId, type PaneSize, type TabCloseScope,
   type WorkspaceTarget,
 } from "./layout";
@@ -290,7 +290,9 @@ function PaneToolbar({ frame, number, targets, dispatch, drag, onOpenTabMenu, ed
 
 export function Workbench() {
   const files = useFileSession();
-  const [layout, rawDispatch] = useReducer(workspaceReducer, initialLayout);
+  const { session } = files;
+  const [layout, rawDispatch] = useReducer(workspaceReducer, files, initial =>
+    restoreFileLayout(initial.session.ui.layout, initial.documentIds, initial.session.selectOnOpen));
   const [editorActions, setEditorActionsState] = useState<Record<string, EditorActions>>({});
   const [editorStatus, setEditorStatusState] = useState<Record<string, EditorStatus>>({});
   const terminal = useTerminal();
@@ -327,12 +329,8 @@ export function Workbench() {
       return next;
     });
   }, []);
-  useLayoutEffect(() => {
-    const target = { id: "file-editor", params: { document: "doc-1" } };
-    rawDispatch({ type: "open", tabId: workspaceTabId(target), target });
-  }, []);
-
-  const [sidebarSection, setSidebarSection] = useState<string | undefined>(workspaceSections[0]?.id);
+  const [sidebarSection, setSidebarSection] = useState<string | undefined>(() =>
+    workspaceSections.find(section => section.id === session.ui.sidebarSection)?.id ?? workspaceSections[0]?.id);
   const [tabMenu, setTabMenu] = useState<TabMenuAnchor | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<PaneSize>({ width: 0, height: 0 });
@@ -411,7 +409,15 @@ export function Workbench() {
     previewBounds(layout, action, size, bounds), [layout, size]);
   const drag = useTabDrag(dispatchDrag, frameByPane, previewSplit, hitWorkbenchTab);
   const sidebar = useContext(WorkspaceSidebar);
-  const sidebarResize = useSidebarResize(sidebar.visible);
+  const sidebarResize = useSidebarResize(sidebar.visible, session.ui.sidebarWidth);
+  useLayoutEffect(() => {
+    session.ui.layout = { root: layout.root, focused: layout.focused };
+    session.selectOnOpen = undefined;
+    session.ui.sidebarSection = sidebarSection;
+    session.ui.sidebarWidth = sidebarResize.preferredWidth;
+    session.ui.sidebarVisible = sidebar.visible;
+    session.changed();
+  }, [session, layout, sidebarSection, sidebarResize.preferredWidth, sidebar.visible]);
   const tabMenuPane = tabMenu ? frameByPane.get(tabMenu.pane)?.pane : undefined;
 
   function openSidebar(id: string) {

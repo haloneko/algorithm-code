@@ -4,7 +4,7 @@ import { t } from "../../../i18n";
 import { loadTemplates, openTemplateFolder } from "../../../shared/editor/templates";
 import { codeLanguageOptions } from "../../../shared/codeLanguages";
 import { getFontOptions } from "../../../shared/fonts";
-import { Select } from "../../../shared/ui/Fields";
+import { Select, Switch } from "../../../shared/ui/Fields";
 import { NumberSetting } from "../NumberSetting";
 import type { SettingsSectionProps } from "../view";
 
@@ -76,6 +76,11 @@ export default function EditorSection({ settings, saving, saveChanges }: Setting
 
   return (
     <>
+      <div className="settings-row">
+        <label htmlFor="settings-restore-workspace">{t("restoreWorkspace")}</label>
+        <Switch id="settings-restore-workspace" checked={settings.restoreWorkspace === "on"} disabled={saving}
+          onChange={event => void saveChanges({ restoreWorkspace: event.target.checked ? "on" : "off" })} />
+      </div>
       <div className="settings-row">
         <label id="settings-editor-language-label" htmlFor="settings-editor-language">
           {t("editorDefaultLanguage")}

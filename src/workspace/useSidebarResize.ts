@@ -16,10 +16,10 @@ function inlineDirection(element: HTMLElement) {
   return getComputedStyle(element).direction === "rtl" ? -1 : 1;
 }
 
-export function useSidebarResize(visible: boolean) {
+export function useSidebarResize(visible: boolean, initialWidth = defaultWidth) {
   const workbench = useRef<HTMLElement>(null);
   const drag = useRef<SidebarDrag | null>(null);
-  const [preferredWidth, setPreferredWidth] = useState(defaultWidth);
+  const [preferredWidth, setPreferredWidth] = useState(initialWidth);
   const [maxWidth, setMaxWidth] = useState(maximumWidth);
   const [resizing, setResizing] = useState(false);
   const minWidth = Math.min(minimumWidth, maxWidth);
@@ -92,5 +92,5 @@ export function useSidebarResize(visible: boolean) {
     event.preventDefault();
   }
 
-  return { workbench, width, minWidth, maxWidth, resizing, start, track, stop, handleKeyDown };
+  return { workbench, width, preferredWidth, minWidth, maxWidth, resizing, start, track, stop, handleKeyDown };
 }

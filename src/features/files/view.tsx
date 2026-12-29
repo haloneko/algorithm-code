@@ -2,7 +2,7 @@ import { closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirro
 import { indentWithTab } from "@codemirror/commands";
 import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
 import { lintKeymap } from "@codemirror/lint";
-import { Compartment, EditorState, Transaction } from "@codemirror/state";
+import { Compartment, EditorState, Text, Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -10,6 +10,7 @@ import { locale, t } from "../../i18n";
 import { useClipboardMenu } from "../../shared/ClipboardMenu";
 import { editorKeymap, shortcutFor } from "../../shared/commands";
 import { refreshEditor } from "../../shared/editor/documentChanges";
+import { restoreBreakpoints, saveBreakpoints } from "../../shared/editor/drafts/breakpoints";
 import { canFormat, formatDocument } from "../../shared/editor/formatDocument";
 import { useSettings } from "../../shared/settings";
 import { overtype, overtypeExtension } from "../../shared/editor/overtype";
@@ -69,6 +70,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   const mount = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<EditorView>();
   const breakpoints = useRef<readonly number[]>([]);
+  const [pendingBreakpoints, setPendingBreakpoints] = useState(0);
   const runToCursor = useCallback((pos?: number) => {
     const current = debuggerRef.current?.state;
     if (!view || view !== editor.current || current?.problemId !== debugId) return;
@@ -108,17 +110,25 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
 
   useLayoutEffect(() => {
     if (!mount.current) return;
-    breakpoints.current = [];
-    setPosition(initialPosition);
+    const { session } = filesRef.current;
+    const saved = session.editor(documentId);
+    const doc = Text.of(filesRef.current.text.split(/\r\n?|\n/));
+    const restored = restoreBreakpoints(doc, saved.breakpoints ?? []);
+    breakpoints.current = restored.lines;
+    setPendingBreakpoints(restored.pending.length);
+    const cursor = Math.min(doc.length, Math.floor(saved.cursor ?? 0));
+    const line = doc.lineAt(cursor);
+    setPosition({ ...initialPosition, line: line.number, column: cursor - line.from + 1 });
     const syntax = filesRef.current.templateLanguage ?? filesRef.current.language;
     const instance = new EditorView({ parent: mount.current, state: EditorState.create({
-      doc: filesRef.current.text,
+      doc,
+      selection: { anchor: cursor },
       extensions: [
         codeEditorSurfaceExtensions, overtypeExtension,
         ...(syntax ? [codeLanguageExtensions(syntax), codeEditorFolding()] : []),
         codeSyntaxHighlighting,
         codeEditorContent(t("fileEditor")), breakpointGutter.of([]),
-        breakpointLines, debugLine, debugValues.of([]), debugInlineValues,
+        breakpointLines.init(() => restored.lines), debugLine, debugValues.of([]), debugInlineValues,
         indentOnInput(), indentUnit.of("    "), bracketMatching(), closeBrackets(), codeAutocomplete,
         keymap.of([...closeBracketsKeymap, ...completionKeymap, ...editorKeymap, ...lintKeymap, indentWithTab]),
         codeDiagnostics(filesRef.current.language),
@@ -129,10 +139,21 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
             filesRef.current.setText(doc.sliceString(0, doc.length, filesRef.current.lineSeparator));
           }
           const currentBreakpoints = update.state.field(breakpointLines);
-          if (currentBreakpoints !== update.startState.field(breakpointLines)) breakpoints.current = currentBreakpoints;
+          const changed = currentBreakpoints !== update.startState.field(breakpointLines);
+          if (changed) breakpoints.current = currentBreakpoints;
+          if (changed || (update.docChanged && currentBreakpoints.length)) {
+            if (changed && !update.docChanged) {
+              restored.pending.length = 0;
+              setPendingBreakpoints(0);
+            }
+            session.updateEditor(documentId, {
+              breakpoints: [...saveBreakpoints(update.state.doc, currentBreakpoints), ...restored.pending],
+            });
+          }
           const overwriting = update.state.field(overtype);
           if (update.docChanged || update.selectionSet || overwriting !== update.startState.field(overtype)) {
             const head = update.state.selection.main.head;
+            session.updateEditor(documentId, { cursor: head });
             const line = update.state.doc.lineAt(head);
             setPosition({ line: line.number, column: head - line.from + 1,
               cursors: update.state.selection.ranges.length, overtype: overwriting });
@@ -142,8 +163,23 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
     }) });
     editor.current = instance;
     setView(instance);
-    return () => { editor.current = null; setView(undefined); instance.destroy(); };
-  }, [files.revision, files.language, files.templateLanguage, breakpointGutter, debugValues]);
+    const scroll = instance.scrollDOM;
+    const rememberScroll = () => session.updateEditor(documentId, { scrollTop: scroll.scrollTop, scrollLeft: scroll.scrollLeft });
+    const observer = new ResizeObserver(() => {
+      if (!scroll.clientHeight) return;
+      observer.disconnect();
+      if (saved.scrollTop != null) scroll.scrollTo(saved.scrollLeft ?? 0, saved.scrollTop);
+      scroll.addEventListener("scroll", rememberScroll, { passive: true });
+    });
+    observer.observe(scroll);
+    return () => {
+      observer.disconnect();
+      scroll.removeEventListener("scroll", rememberScroll);
+      editor.current = null;
+      setView(undefined);
+      instance.destroy();
+    };
+  }, [documentId, files.revision, files.language, files.templateLanguage, breakpointGutter, debugValues]);
 
   useLayoutEffect(() => {
     // Keep the running debugger's source snapshot until the session ends.
@@ -218,6 +254,7 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
 
   return <section className="file-editor-view workbench-page" aria-label={t("fileEditor")}>
     <EditorPathBar path={files.path} name={files.name} folderPath={files.folder?.path} />
+    {pendingBreakpoints > 0 && <div role="status">{t("breakpointsPending", { count: pendingBreakpoints })}</div>}
     <div className="file-editor-view__editor" onContextMenu={clipboard.onContextMenu}
       onMouseDown={(event) => {
         if (event.button !== 2 || !(event.target instanceof Node) || !view?.contentDOM.contains(event.target)) return;
