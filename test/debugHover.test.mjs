@@ -2,6 +2,22 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EditorState } from "@codemirror/state";
 import { loadModules } from "./loadModules.mjs";
+import { variableTooltipLayout } from "../src/features/problem/variableTooltip.ts";
+
+test("Sidebar previews open to the right of the pointer and leave the downward path clear", () => {
+  const area = { left: 4, right: 720, top: 120, bottom: 420 };
+  for (const x of [76, 170, 296]) {
+    const below = variableTooltipLayout(area, { x, y: 160 });
+    assert.equal(below.left, x + 6);
+    assert.equal(below.top, 166);
+    assert.equal(below.maxHeight, 100);
+    assert.equal(below.maxWidth, Math.min(480, area.right - below.left));
+  }
+  const above = variableTooltipLayout(area, { x: 170, y: 410 });
+  assert.equal(above.bottom, 404);
+  assert.equal(above.left, 176);
+  assert.equal(variableTooltipLayout({ ...area, bottom: 180 }, { x: 170, y: 160 }), undefined);
+});
 
 const [{ debugValueAt }, { codeLanguageExtensions }] = await loadModules(
   "/src/features/problem/debugHover.ts", "/src/shared/editor/languageSupport.ts",

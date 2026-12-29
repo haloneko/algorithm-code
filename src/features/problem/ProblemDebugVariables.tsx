@@ -12,6 +12,7 @@ import { SidebarPane } from "../../workspace/SidebarPane";
 import { debugVariableScope } from "./debugScopes";
 import { canLoadDebugVariables, debugSourceTarget, type DebugVariable, type LocalDebug } from "./localDebug";
 import { readVariablePages } from "./variablePages";
+import { variableTooltipLayout } from "./variableTooltip";
 import { valueKind } from "./variableValue";
 import { useDelayedBusy } from "./useDelayedBusy";
 import { isGraphContainer } from "./visualization/graphData";
@@ -345,6 +346,8 @@ function VariableChildren({ reference, attributesReference, expanded, context, g
 
 interface VariableHover {
   anchor: HTMLElement;
+  x: number;
+  y: number;
   revision: number;
   scope: string;
   text: string;
@@ -357,36 +360,39 @@ function VariableTooltip({ hover, close, hold, dismissSoon }: {
   dismissSoon(): void;
 }) {
   const tooltip = useRef<HTMLDivElement>(null);
-  const hoverBridge = useRef<HTMLDivElement>(null);
   const id = useId();
 
   useLayoutEffect(() => {
     const popup = tooltip.current;
-    const bridge = hoverBridge.current;
-    if (!popup || !bridge) return;
+    if (!popup) return;
     const { anchor } = hover;
-    const view = anchor.ownerDocument.documentElement;
-    const rect = anchor.getBoundingClientRect();
-    const inset = 8;
-    const gap = 4;
-    const below = view.clientHeight - rect.bottom - gap - inset;
-    const above = rect.top - gap - inset;
-    const preferBelow = below >= popup.offsetHeight || below >= above;
-    popup.style.maxBlockSize = `${Math.max(0, preferBelow ? below : above)}px`;
-    const left = Math.max(inset, Math.min(rect.left, view.clientWidth - popup.offsetWidth - inset));
-    popup.style.left = `${left}px`;
-    popup.style.top = `${preferBelow ? rect.bottom + gap : rect.top - gap - popup.offsetHeight}px`;
-    popup.style.transformOrigin = preferBelow ? "left top" : "left bottom";
-
-    const bridgeLeft = Math.max(0, Math.min(rect.left, left));
-    const bridgeRight = Math.min(view.clientWidth, Math.max(rect.right, left + popup.offsetWidth));
-    bridge.style.left = `${bridgeLeft}px`;
-    bridge.style.top = `${preferBelow ? rect.bottom : rect.top - gap}px`;
-    bridge.style.width = `${bridgeRight - bridgeLeft}px`;
-    bridge.style.height = `${gap}px`;
+    const viewport = anchor.closest(".scroll-area__viewport");
+    const windowBounds = anchor.ownerDocument.documentElement;
+    if (!viewport) return close();
+    const position = () => {
+      const pane = viewport.getBoundingClientRect();
+      const layout = variableTooltipLayout({
+        left: 4,
+        right: windowBounds.clientWidth - 4,
+        top: Math.max(pane.top, 0),
+        bottom: Math.min(pane.bottom, windowBounds.clientHeight),
+      }, hover);
+      if (!layout) return close();
+      popup.style.maxInlineSize = `${layout.maxWidth}px`;
+      popup.style.maxBlockSize = `${layout.maxHeight}px`;
+      popup.style.left = `${layout.left}px`;
+      popup.style.top = layout.top === undefined ? "" : `${layout.top}px`;
+      popup.style.bottom = layout.bottom === undefined ? "" : `${windowBounds.clientHeight - layout.bottom}px`;
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(viewport);
     anchor.setAttribute("aria-describedby", id);
-    return () => anchor.removeAttribute("aria-describedby");
-  }, [hover, id]);
+    return () => {
+      observer.disconnect();
+      anchor.removeAttribute("aria-describedby");
+    };
+  }, [hover, id, close]);
 
   useEffect(() => {
     const view = hover.anchor.ownerDocument.defaultView;
@@ -394,26 +400,19 @@ function VariableTooltip({ hover, close, hold, dismissSoon }: {
     function closeOnScroll(event: Event) {
       if (!(event.target instanceof Node && tooltip.current?.contains(event.target))) close();
     }
-    function closeOnEscape(event: KeyboardEvent) { if (event.key === "Escape") close(); }
     view.addEventListener("scroll", closeOnScroll, true);
     view.addEventListener("resize", close);
-    view.addEventListener("keydown", closeOnEscape);
     return () => {
       view.removeEventListener("scroll", closeOnScroll, true);
       view.removeEventListener("resize", close);
-      view.removeEventListener("keydown", closeOnEscape);
     };
   }, [hover, close]);
 
   return createPortal(
-    <>
-      <div ref={hoverBridge} className="problem-debug-variable-tooltip-bridge" aria-hidden="true"
-        onPointerEnter={hold} onPointerLeave={dismissSoon} />
-      <ScrollArea ref={tooltip} id={id} className="floating-surface problem-debug-variable-tooltip" orientation="vertical"
-        role="tooltip" onPointerEnter={hold} onPointerLeave={dismissSoon}>
-        <pre data-selectable>{hover.text}</pre>
-      </ScrollArea>
-    </>,
+    <ScrollArea ref={tooltip} id={id} className="floating-surface problem-debug-variable-tooltip" orientation="vertical"
+      role="tooltip" onPointerEnter={hold} onPointerLeave={dismissSoon}>
+      <pre data-selectable>{hover.text}</pre>
+    </ScrollArea>,
     hover.anchor.ownerDocument.body,
   );
 }
@@ -431,38 +430,86 @@ export function ProblemDebugVariables({ state, busy }: { state: LocalDebug; busy
   const [hover, setHover] = useState<VariableHover>();
   const [menu, setMenu] = useState<VariableMenu>();
   const timer = useRef<number | undefined>(undefined);
+  const pointer = useRef<HTMLElement | null>(null);
+  const position = useRef({ x: 0, y: 0 });
+  const locked = useRef(false);
+  const overTooltip = useRef(false);
   const hold = useCallback(() => window.clearTimeout(timer.current), []);
-  const close = useCallback(() => { hold(); setHover(undefined); }, [hold]);
+  const close = useCallback(() => {
+    hold();
+    locked.current = overTooltip.current = false;
+    setHover(undefined);
+  }, [hold]);
   const dismissSoon = useCallback(() => {
     hold();
-    timer.current = window.setTimeout(close, 140);
+    if (!locked.current) timer.current = window.setTimeout(close, 140);
   }, [close, hold]);
-  useEffect(() => hold, [hold]);
-  useEffect(() => { setMenu(undefined); }, [revision, scope, canInspect]);
+  useEffect(() => {
+    close();
+    setMenu(undefined);
+  }, [revision, scope, canInspect, close]);
 
-  function startHover(event: PointerEvent<HTMLDivElement>) {
-    if (menu || event.pointerType === "touch" || !(event.target instanceof HTMLElement)) return;
-    const anchor = event.target.closest<HTMLElement>("[data-variable-text]");
-    if (!anchor) return;
-    if (hover?.anchor === anchor && hover.revision === revision && hover.scope === scope) {
+  function showPreview(anchor: HTMLElement, alt: boolean) {
+    if (menu || locked.current) return;
+    if (hover?.anchor === anchor) {
       hold();
+      locked.current = alt;
       return;
     }
     close();
     const value = anchor.textContent ?? "";
-    const type = anchor.dataset.variableType;
-    if (!anchor.dataset.variableChange && !type && !/[\r\n]/.test(value) && anchor.scrollWidth <= anchor.clientWidth) return;
-    timer.current = window.setTimeout(() => {
-      const rect = anchor.getBoundingClientRect();
-      if (anchor.isConnected && rect.bottom > 0 && rect.top < anchor.ownerDocument.documentElement.clientHeight) {
-        const text = anchor.dataset.variableChange ?? [anchor.textContent, anchor.dataset.variableType].filter(Boolean).join("\n");
-        setHover({ anchor, revision, scope, text });
-      }
-    }, 300);
+    const preview = anchor.firstElementChild;
+    const truncated = preview && preview.scrollWidth > preview.clientWidth;
+    if (!alt && !anchor.dataset.variableChange && !/[\r\n]/.test(value) && !truncated) return;
+    const open = () => {
+      if (!anchor.isConnected || !anchor.matches(":hover")) return;
+      const text = anchor.dataset.variableChange ?? [anchor.textContent, anchor.dataset.variableType].filter(Boolean).join("\n");
+      locked.current = alt;
+      setHover({ anchor, revision, scope, text, ...position.current });
+    };
+    if (alt) open();
+    else timer.current = window.setTimeout(open, 300);
+  }
+
+  const handleAlt = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key === "Escape") return close();
+    if (event.key !== "Alt" || event.repeat) return;
+    if (event.type === "keydown") {
+      if (hover) {
+        hold();
+        locked.current = true;
+      } else if (pointer.current) showPreview(pointer.current, true);
+    } else {
+      locked.current = false;
+      if (!overTooltip.current && pointer.current !== hover?.anchor) dismissSoon();
+    }
+  });
+  useEffect(() => {
+    window.addEventListener("keydown", handleAlt);
+    window.addEventListener("keyup", handleAlt);
+    window.addEventListener("blur", close);
+    return () => {
+      hold();
+      window.removeEventListener("keydown", handleAlt);
+      window.removeEventListener("keyup", handleAlt);
+      window.removeEventListener("blur", close);
+    };
+  }, [hold, close]);
+
+  function startHover(event: PointerEvent<HTMLDivElement>) {
+    if (event.pointerType === "touch" || !(event.target instanceof HTMLElement)) return;
+    const anchor = event.target.closest<HTMLElement>("[data-variable-text]");
+    if (!anchor) return;
+    position.current = { x: event.clientX, y: event.clientY };
+    if (pointer.current === anchor) return;
+    pointer.current = anchor;
+    showPreview(anchor, event.altKey);
   }
 
   function endHover(event: PointerEvent<HTMLDivElement>) {
-    if (event.target instanceof HTMLElement && event.target.closest("[data-variable-text]")) dismissSoon();
+    if (!pointer.current || (event.relatedTarget instanceof Node && pointer.current.contains(event.relatedTarget))) return;
+    pointer.current = null;
+    dismissSoon();
   }
 
   const context: VariableContext = {
@@ -486,7 +533,8 @@ export function ProblemDebugVariables({ state, busy }: { state: LocalDebug; busy
           <Icon name="collapseAll" size={14} />
         </button>
       }>
-      <div className="problem-debug-variable__scopes" onPointerOver={startHover} onPointerOut={endHover}>
+      <div className="problem-debug-variable__scopes" onPointerOver={startHover} onPointerOut={endHover}
+        onPointerMove={event => { position.current = { x: event.clientX, y: event.clientY }; }}>
         <ScopeGroup label={t("problemDebugVariableLocals")} expanded={localsOpen} id={`${controls}-locals`}
           toggle={() => { close(); setLocalsOpen(!localsOpen); }}>
           {variables && <PagedVariableList key={scope} grouped variables={variables} context={{ ...context, canInspect: context.canInspect && localsOpen }} />}
@@ -501,7 +549,9 @@ export function ProblemDebugVariables({ state, busy }: { state: LocalDebug; busy
         )}
       </div>
       {hover?.revision === revision && hover.scope === scope && hover.anchor.isConnected && (
-        <VariableTooltip hover={hover} close={close} hold={hold} dismissSoon={dismissSoon} />
+        <VariableTooltip hover={hover} close={close}
+          hold={() => { overTooltip.current = true; hold(); }}
+          dismissSoon={() => { overTooltip.current = false; dismissSoon(); }} />
       )}
       {menu && canInspect && <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} label={t("debugGraphInterpret")}
         entries={graphFormats.map(({ value, menuKey }) => ({
