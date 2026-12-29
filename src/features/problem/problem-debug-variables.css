@@ -168,14 +168,16 @@
   cursor: default;
 }
 
-.problem-debug-variable-tooltip,
-.problem-debug-variable-tooltip-bridge {
+.problem-debug-variable-tooltip {
   position: fixed;
   z-index: 10;
+  inline-size: max-content;
+  overflow: clip;
+  animation: none;
 }
 
-.problem-debug-variable-tooltip {
-  max-inline-size: min(480px, calc(100vw - 16px));
+.problem-debug-variable-tooltip > .scroll-area__viewport {
+  overscroll-behavior: contain;
 }
 
 .problem-debug-variable-tooltip pre {
