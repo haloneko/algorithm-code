@@ -13,10 +13,28 @@ export async function checkPython(doc: Text, locale?: Locale): Promise<LspDiagno
 }
 
 export function pythonDiagnostics(doc: Text, items: LspDiagnostic[], builtins?: ReadonlySet<string>, locale?: Locale,
-  listValues?: ReadonlyMap<number, number>): Diagnostic[] {
+  listValues?: ReadonlyMap<number, number>, listWrites?: ReadonlyMap<number, number>): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
+  // Pyright puts both diagnostics on the subscript. Drop the overload error
+  // only when the same target also has a None placeholder value mismatch.
+  const placeholderErrors = new Set<number>();
+  const valueErrors = new Set<LspDiagnostic>();
+  if (listWrites?.size) {
+    for (const item of items) {
+      if (item.code !== "reportArgumentType" || !item.message.includes("__setitem__") ||
+          !/["“「]value["”」]/.test(item.message) || !/["“「]None["”」]/.test(item.message)) continue;
+      const { from, to } = visibleRange(doc, item.range);
+      if (listWrites.get(from) === to) {
+        placeholderErrors.add(from);
+        valueErrors.add(item);
+      }
+    }
+  }
   for (const item of items) {
     const { from, to } = visibleRange(doc, item.range);
+    if (valueErrors.has(item)) continue;
+    if (item.code === "reportCallIssue" && placeholderErrors.has(from) && listWrites?.get(from) === to &&
+        item.message.includes("__setitem__")) continue;
     if (item.code === "reportArgumentType" && listValues?.get(from) === to) continue;
     const name = doc.sliceString(from, to);
     if ((item.code === "F821" || item.code === "reportUndefinedVariable") && builtins?.has(name)) continue;

@@ -35,7 +35,7 @@ export function pythonLintSource() {
     const { environment } = view.state.field(diagnosticOptions);
     const analysis = analyzePythonMethods(view.state, locale);
     const diagnostics = items === null ? localSyntax(view)
-      : pythonDiagnostics(doc, items, environment?.pythonBuiltins, locale, analysis.listValues);
+      : pythonDiagnostics(doc, items, environment?.pythonBuiltins, locale, analysis.listValues, analysis.listWrites);
     if (diagnostics.length >= 64) return diagnostics;
     const methods = analysis.diagnostics
       .filter(method => !diagnostics.some(d => d.from < method.to && method.from < d.to));

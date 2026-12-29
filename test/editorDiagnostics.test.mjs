@@ -250,6 +250,31 @@ test("Inferred Python lists accept mixed values without hiding other Pyright err
   assert.equal(view.state.sliceDoc(results[0].from, results[0].to), '"bad"');
 });
 
+test("Pyright accepts filling None placeholders in loops but keeps invalid indices and explicit types", async t => {
+  const lines = [
+    "def solve():", "    n=int(input())", "    nums=[None]*n", "    for _ in range(n):",
+    "        curr,l,r=input().split()", "        l=int(l)-1;r=int(r)-1", "        nums[_]=(curr,l,r)",
+    '        nums["a"]=2', "    fixed: list[None] = [None]*n", "    for i in range(n):",
+    "        fixed[i]=1", "    nums = other", "    nums[0]=1",
+    "    a = [None for i in range(n)]", "    a[0]=1", "    b = n * [None]", "    b[0]=1",
+  ];
+  const view = editor(lines.join("\n"));
+  function errors(line, key = false) {
+    const start = lines[line].search(/\S/);
+    const end = lines[line].indexOf("]") + 1;
+    return [
+      item(line, start, end, "reportCallIssue", "“__setitem__”的重载与提供的参数不匹配"),
+      item(line, start, end, "reportArgumentType", key
+        ? 'Argument cannot be assigned to parameter "key" in function "__setitem__"'
+        : line === 6 ? "无法将“tuple[str, int, int]”类型的参数分配给函数“__setitem__”中类型为“None”的参数“value”"
+        : 'Argument cannot be assigned to parameter "value" of type "None" in function "__setitem__"'),
+    ].map(error => ({ ...error, source: "Pyright" }));
+  }
+  bridge(t, () => [...errors(6), ...errors(7, true), ...errors(10), ...errors(12), ...errors(14), ...errors(16).reverse()]);
+  const results = await pythonLintSource()(view);
+  assert.deepEqual(results.map(d => view.state.doc.lineAt(d.from).number - 1), [7, 7, 10, 10, 12, 12]);
+});
+
 test("Pyright switches language on an unchanged document and preserves multiline details", async (t) => {
   const view = editor("solve()");
   const lint = pythonLintSource();
