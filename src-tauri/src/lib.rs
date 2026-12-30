@@ -85,6 +85,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             file_document::new_file,
             file_document::current_folder,
+            file_document::workspace::load_workspace,
+            file_document::workspace::save_workspace,
             file_document::open_folder,
             file_document::close_folder,
             file_document::read_directory,

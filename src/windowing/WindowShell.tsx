@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { registerShortcutScope, registerWindowShortcuts } from "../shared/keybindings";
 import { useSettings } from "../shared/settings";
+import { useFileSession } from "../shared/fileSession";
 import { locale, t } from "../i18n";
 import { useLanguagePreference } from "../i18n/languagePreference";
 import { StatusMessage } from "../shared/StatusMessage";
@@ -15,7 +16,11 @@ export function WindowShell() {
   const { settings } = useSettings();
   useLanguagePreference(settings?.uiLanguage);
   const [configuration, setConfiguration] = useState<"ready" | "failed">();
-  const [sidebarVisible, setSidebarVisible] = useState(true);
+  const { session } = useFileSession();
+  const [sidebarVisible, setSidebarVisible] = useState(session.ui.sidebarVisible ?? true);
+  useLayoutEffect(() => {
+    setSidebarVisible(session.ui.sidebarVisible ?? true);
+  }, [session]);
   const [fullscreenFailed, setFullscreenFailed] = useState(false);
   const fullscreenInFlight = useRef(false);
   const Page = currentWindow?.Page;
@@ -92,7 +97,8 @@ export function WindowShell() {
       />
       <div className="window-content">
         {Page ? (
-          <WorkspaceSidebar.Provider value={{ visible: sidebarVisible, show: () => setSidebarVisible(true), toggle: toggleSidebar }}>
+          <WorkspaceSidebar.Provider key={session.folder?.path ?? "standalone"}
+            value={{ visible: sidebarVisible, show: () => setSidebarVisible(true), toggle: toggleSidebar }}>
             <Page />
           </WorkspaceSidebar.Provider>
         ) : (
