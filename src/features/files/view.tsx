@@ -17,15 +17,16 @@ import { overtype, overtypeExtension } from "../../shared/editor/overtype";
 import { codeDiagnostics, setDiagnosticOptions } from "../../shared/editor/diagnostics";
 import { codeLanguageExtensions, codeAutocomplete } from "../../shared/editor/languageSupport";
 import { useFileSession } from "../../shared/fileSession";
-import { codeEditorBreakpointGutter, breakpointLines, debugLine, showDebugLine } from "../../shared/ui/codeEditorDebug";
+import { codeEditorBreakpointGutter, breakpointLines, debugLine, exceptionLine, showDebugLine } from "../../shared/ui/codeEditorDebug";
 import { codeSyntaxHighlighting } from "../../shared/ui/codeEditorTheme";
 import { codeEditorFolding } from "../../shared/ui/codeEditorFolding";
 import { CodeEditorSurface, codeEditorContent, codeEditorSurfaceExtensions } from "../../shared/ui/CodeEditorSurface";
 import { EditorActionsContext } from "./editorActions";
 import { editorClipboardTarget, registerMenuEditor } from "./editorMenu";
 import { cursorTarget } from "./runToCursor";
+import { useSampleFault } from "../samples/sampleFiles";
 import { EditorPathBar } from "./EditorPathBar";
-import { canLoadDebugVariables, isDebugActive, ProblemDebugContext, type DebugSample, type DebugSampleRefresh } from "../problem/localDebug";
+import { canLoadDebugVariables, isDebugActive, isExceptionStop, ProblemDebugContext, type DebugSample, type DebugSampleRefresh } from "../problem/localDebug";
 import { debugHover } from "../problem/debugHover";
 import { assignmentTargets, debugInlineValues, setInlineValues } from "../problem/debugInlineValues";
 import { useDelayedBusy } from "../problem/useDelayedBusy";
@@ -66,6 +67,9 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
   const showRunning = useDelayedBusy(resuming);
   const keepPosition = resuming && !showRunning;
   const pausedLine = debug?.status === "paused" && !debug.stopping ? debug.line ?? undefined : undefined;
+  const sampleFault = useSampleFault(documentId, files.textVersion);
+  const failure = debugging ? undefined : sampleFault;
+  const faultLine = debug && isExceptionStop(debug) && !debug.stopping ? debug.frames?.[0]?.line : failure?.line;
   const editor = useRef<EditorView | null>(null);
   const mount = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<EditorView>();
@@ -128,12 +132,16 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
         ...(syntax ? [codeLanguageExtensions(syntax), codeEditorFolding()] : []),
         codeSyntaxHighlighting,
         codeEditorContent(t("fileEditor")), breakpointGutter.of([]),
-        breakpointLines.init(() => restored.lines), debugLine, debugValues.of([]), debugInlineValues,
+        breakpointLines.init(() => restored.lines), debugLine, exceptionLine, debugValues.of([]), debugInlineValues,
         indentOnInput(), indentUnit.of("    "), bracketMatching(), closeBrackets(), codeAutocomplete,
         keymap.of([...closeBracketsKeymap, ...completionKeymap, ...editorKeymap, ...lintKeymap, indentWithTab]),
         codeDiagnostics(filesRef.current.language),
         EditorView.updateListener.of((update) => {
           if (update.transactions.some(tr => tr.docChanged && !tr.annotation(Transaction.remote))) {
+            const workspace = debuggerRef.current;
+            if (workspace?.state?.problemId === debugId && isExceptionStop(workspace.state)) {
+              workspace.release(debugId);
+            }
             // Undoing back to a CRLF file must restore its clean state.
             const { doc } = update.state;
             filesRef.current.setText(doc.sliceString(0, doc.length, filesRef.current.lineSeparator));
@@ -215,8 +223,9 @@ export default function FileEditorView({ params }: WorkspaceViewProps) {
 
   useLayoutEffect(() => {
     if (!view || keepPosition) return;
-    showDebugLine(view, pausedLine, debug?.sourceRevealKey !== undefined && debug.sourceRevealKey === debug.revealKey);
-  }, [view, keepPosition, pausedLine, debug?.sourceRevealKey, debug?.revealKey]);
+    const reveal = debug?.sourceRevealKey !== undefined && debug.sourceRevealKey === debug.revealKey;
+    showDebugLine(view, pausedLine ?? failure?.line, reveal || !!failure, faultLine);
+  }, [view, keepPosition, pausedLine, faultLine, failure, debug?.sourceRevealKey, debug?.revealKey]);
 
   useEffect(() => {
     debuggerRef.current?.release(debugId);

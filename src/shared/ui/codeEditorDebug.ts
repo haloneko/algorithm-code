@@ -26,29 +26,36 @@ export const breakpointLines = StateField.define<readonly number[]>({
   },
 });
 
-const currentLine = Decoration.line({ class: "cm-debug-current-line" });
+function lineHighlight(setLine: typeof setDebugLine, className: string) {
+  const decoration = Decoration.line({ class: className });
+  return StateField.define<number | undefined>({
+    create: () => undefined,
+    update(line, transaction) {
+      if (transaction.docChanged) line = undefined;
+      for (const effect of transaction.effects) {
+        if (effect.is(setLine)) line = effect.value;
+      }
+      return line;
+    },
+    provide: (field) => EditorView.decorations.compute([field, "doc"], (state) => {
+      const line = state.field(field);
+      return line === undefined ? Decoration.none : Decoration.set(decoration.range(state.doc.line(line).from));
+    }),
+  });
+}
 
-export const debugLine = StateField.define<number | undefined>({
-  create: () => undefined,
-  update(line, transaction) {
-    if (transaction.docChanged) line = undefined;
-    for (const effect of transaction.effects) {
-      if (effect.is(setDebugLine)) line = effect.value;
-    }
-    return line;
-  },
-  provide: (field) => EditorView.decorations.compute([field, "doc"], (state) => {
-    const line = state.field(field);
-    return line === undefined ? Decoration.none : Decoration.set(currentLine.range(state.doc.line(line).from));
-  }),
-});
+const setExceptionLine = StateEffect.define<number | undefined>();
+export const debugLine = lineHighlight(setDebugLine, "cm-debug-current-line");
+export const exceptionLine = lineHighlight(setExceptionLine, "cm-debug-exception-line");
 
-export function showDebugLine(view: EditorView, requested: number | undefined, reveal: boolean) {
+export function showDebugLine(view: EditorView, requested: number | undefined, reveal: boolean, fault?: number) {
   const { doc } = view.state;
   const line = requested && requested > 0 && requested <= doc.lines ? requested : undefined;
   const changed = view.state.field(debugLine) !== line;
-  if (!changed && !reveal) return;
+  const exception = fault && fault > 0 && fault <= doc.lines ? fault : undefined;
   const effects: StateEffect<unknown>[] = changed ? [setDebugLine.of(line)] : [];
+  if (view.state.field(exceptionLine) !== exception) effects.push(setExceptionLine.of(exception));
+  if (!effects.length && !reveal) return;
   if (line !== undefined) {
     const pos = doc.line(line).from;
     // Unfold all enclosing ranges, keeping unrelated folds intact.
@@ -72,6 +79,7 @@ class DebugGutterMarker extends GutterMarker {
 
 const breakpointMarker = new DebugGutterMarker("cm-debug-breakpoint");
 const pausedMarker = new DebugGutterMarker("cm-debug-paused");
+const exceptionMarker = new DebugGutterMarker("cm-debug-exception");
 
 function toggleBreakpointAt(view: EditorView, position: number) {
   view.dispatch({ effects: toggleBreakpointLine.of(view.state.doc.lineAt(position).number) });
@@ -90,9 +98,13 @@ export function codeEditorBreakpointGutter(hint: string, shortcut: string | null
     })),
     lineNumberMarkers.compute([breakpointLines, "doc"], (state) =>
       RangeSet.of(state.field(breakpointLines).map(line => breakpointMarker.range(state.doc.line(line).from)), true)),
-    gutterLineClass.compute([debugLine, "doc"], (state) => {
+    gutterLineClass.compute([debugLine, exceptionLine, "doc"], (state) => {
       const active = state.field(debugLine);
-      return active === undefined ? RangeSet.empty : RangeSet.of(pausedMarker.range(state.doc.line(active).from));
+      const fault = state.field(exceptionLine);
+      const markers = [];
+      if (active !== undefined) markers.push(pausedMarker.range(state.doc.line(active).from));
+      if (fault !== undefined) markers.push(exceptionMarker.range(state.doc.line(fault).from));
+      return RangeSet.of(markers, true);
     }),
     lineNumbers({
       domEventHandlers: {

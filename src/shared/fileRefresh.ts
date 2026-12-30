@@ -4,6 +4,11 @@ import type { DocumentState, NativeFile } from "./fileSession";
 type Documents = Record<string, DocumentState>;
 type Update = (current: Documents) => Documents;
 
+export function updateDocumentText(doc: DocumentState, text: string): DocumentState {
+  if (doc.text === text) return doc;
+  return { ...doc, text, textVersion: (doc.textVersion ?? 0) + 1 };
+}
+
 export function cleanFiles(documents: Documents) {
   return Object.values(documents).flatMap(doc => doc.file && doc.text === doc.saved ? [doc.file] : []);
 }
@@ -20,7 +25,7 @@ export function applyFileChanges(snapshot: Documents, current: Documents, change
     const content = doc.templateLanguage ? file.content.replace(/^\uFEFF/, "") : file.content;
     if (file.version === doc.file.version && content === doc.text) continue;
     if (next === current) next = { ...current };
-    next[doc.id] = { ...doc, file: { ...file, content }, text: content, saved: content };
+    next[doc.id] = { ...updateDocumentText(doc, content), file: { ...file, content }, saved: content };
   }
   return next;
 }

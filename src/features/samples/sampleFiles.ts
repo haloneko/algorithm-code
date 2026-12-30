@@ -10,6 +10,7 @@ interface FileSamples {
   selected?: string;
   suites: Record<string, Sample[]>;
   revision: number;
+  fault?: { textVersion: number; line: number };
   loadError?: string;
   saveError?: string;
 }
@@ -108,6 +109,19 @@ export function SampleFilesProvider({ children }: PropsWithChildren) {
   }, [files, file]);
 
   return createElement(SampleFilesContext, { value: { files, setFiles, scheduled } }, children);
+}
+
+export function useSampleFault(documentId: string, textVersion: number) {
+  const context = useContext(SampleFilesContext);
+  const fault = context?.files[documentId]?.fault;
+  const setFiles = context?.setFiles;
+  useEffect(() => {
+    if (!fault || fault.textVersion === textVersion) return;
+    setFiles?.(current => current[documentId]?.fault === fault
+      ? { ...current, [documentId]: { ...current[documentId], fault: undefined } }
+      : current);
+  }, [documentId, textVersion, fault, setFiles]);
+  return fault?.textVersion === textVersion ? fault : undefined;
 }
 
 export function useSampleFiles(file: ReturnType<typeof useFileSession>) {

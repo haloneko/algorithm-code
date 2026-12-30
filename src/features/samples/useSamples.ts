@@ -2,11 +2,11 @@ import { useContext, useDeferredValue, useEffect, useMemo, useRef, useState } fr
 import { t } from "../../i18n";
 import { useFileSession } from "../../shared/fileSession";
 import { ExecutionPanelContext } from "../../workspace/executionPanelContext";
-import { isDebugActive, ProblemDebugContext, type DebugSample } from "../problem/localDebug";
+import { isDebugActive, isExceptionStop, ProblemDebugContext, type DebugSample } from "../problem/localDebug";
 import { runErrorCode, stopSamples } from "../problem/localRun";
 import { coreInput, coreProgram, coreResult, defaultEntry, findEntries } from "./core";
 import type { SampleMode } from "./SampleModes";
-import { firstSample, recordResult, type Sample, type SampleResult } from "./samples";
+import { firstSample, pythonFailureLine, recordResult, type Sample, type SampleResult } from "./samples";
 import { useSampleFiles } from "./sampleFiles";
 import { rememberDebugSource } from "./debugSamplePreference";
 
@@ -51,14 +51,15 @@ export function useSamples() {
       const previous = group.suites[key] ?? initial;
       const rows = change(previous);
       if (rows === previous) return group;
-      return { ...group, suites: { ...group.suites, [key]: rows } };
+      return { ...group, fault: persist ? undefined : group.fault, suites: { ...group.suites, [key]: rows } };
     }, persist);
   }
 
   async function run(sample?: Sample, action: "run" | "debug" = "run") {
-    const { language, text } = file;
+    const { language, text, textVersion } = file;
     if (!canRun || !language) return;
     setStopError(undefined);
+    changeFile(group => ({ ...group, fault: undefined }), false);
     const inputs: string[] = [];
     let firstDebugArgs: string[] | undefined;
     const rows: Sample[] = samples.map((row) => {
@@ -75,12 +76,20 @@ export function useSamples() {
     update(() => rows, false);
     if (!inputs.length) return;
     let received = 0;
+    let revealed = false;
     let last: SampleResult = { status: "failed" };
     try {
       const program: Omit<DebugSample, "stdin"> = entry ? coreProgram(language, text, entry) : { source: text };
-      const finish = (result: SampleResult) => {
+      const finish = (result: SampleResult, faultLine?: number) => {
         received++;
         const output = program.marker ? coreResult(result, program.marker) : result;
+        if (!revealed && action === "run" && output.status === "runtime_error") {
+          const line = language === "python" ? pythonFailureLine(output.stderr ?? "", text) : faultLine;
+          if (line !== undefined && line > 0 && line <= text.split("\n").length) {
+            changeFile(group => ({ ...group, fault: { textVersion, line } }), false);
+            revealed = true;
+          }
+        }
         last = output;
         update((rows) => recordResult(rows, output), false);
       };
@@ -99,7 +108,8 @@ export function useSamples() {
           return;
         }
       } else {
-        await execution.runSamples(language, program.source, inputs, finish, program.pythonImports, file.path);
+        await execution.runSamples(language, program.source, inputs, (result) => finish(result, result.faultLine),
+          program.pythonImports, file.path);
       }
     } catch (error) {
       const detail = error && typeof error === "object" && "message" in error ? String(error.message) : runErrorCode(error);
@@ -111,6 +121,13 @@ export function useSamples() {
   const session = debug?.state;
   useEffect(() => {
     const pending = pendingDebug.current;
+    if (pending && session?.launchId === pending.sessionId && isExceptionStop(session)) {
+      pendingDebug.current = undefined;
+      pending.finish({
+        status: "runtime_error", stdout: session.stdout, stderr: session.stderr || session.exception,
+      });
+      return;
+    }
     if (!pending || (session?.launchId === pending.sessionId && isDebugActive(session))) return;
     pendingDebug.current = undefined;
     if (session?.launchId !== pending.sessionId) {

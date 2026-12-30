@@ -22,6 +22,8 @@ for (const language of ["python", "cpp"]) {
     const doc = language === "python" ? "a=1\n\n # note\nprint(a)" : "int a=1;\n/* note */\n // note\na++;";
     const state = EditorState.create({ doc, selection: { anchor: doc.length }, extensions: codeLanguageExtensions(language) });
     const debug = { language, status: "paused" };
+    assert.equal(cursorTarget(state, { ...debug, reason: "exception" }, []), undefined);
+    assert.equal(cursorTarget(state, { ...debug, reason: "signal" }, []), undefined);
     assert.equal(cursorTarget(state, debug, []), 4);
     assert.equal(cursorTarget(state, debug, [], 0), 1);
     for (const line of [2, 3]) assert.equal(cursorTarget(state, debug, [], state.doc.line(line).from), undefined);

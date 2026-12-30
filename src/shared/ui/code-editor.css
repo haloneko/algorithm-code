@@ -420,6 +420,20 @@
   background-color: var(--debug-current-line-background);
 }
 
+.code-editor__surface .cm-editor .cm-line.cm-debug-exception-line,
+.code-editor__surface[data-line-highlight="all"] .cm-gutters .cm-gutterElement.cm-debug-exception {
+  background-color: color-mix(in srgb, var(--error-color) 20%, transparent);
+}
+
+.code-editor__surface .cm-gutters .cm-gutterElement.cm-debug-exception {
+  color: var(--error-color);
+  --debug-position-color: var(--error-color);
+}
+
+.code-editor__surface:not([data-line-highlight="all"]) .cm-line.cm-debug-exception-line {
+  background-clip: content-box;
+}
+
 .code-editor__surface .cm-scroller {
   scrollbar-width: none;
 }

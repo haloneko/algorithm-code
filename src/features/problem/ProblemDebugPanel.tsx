@@ -88,7 +88,9 @@ export function ProblemDebugPanel() {
   const state = debug?.state;
   const launch = debug?.launch;
   const titleId = useId();
-  const { holdPause, transient, text } = useDebugFeedback(state);
+  const { holdPause, transient, text } = useDebugFeedback(
+    state?.reason === "exception" || state?.reason === "signal" ? { ...state, reason: undefined } : state,
+  );
   if (!state) return (
     <section className="problem-debug" aria-labelledby={titleId} data-status="idle">
       <header className="problem-debug__header"><h2 id={titleId}>{t("problemDebugSidebar")}</h2></header>

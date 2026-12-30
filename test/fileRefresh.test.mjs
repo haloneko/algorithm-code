@@ -4,7 +4,7 @@ import { history, undoDepth } from "@codemirror/commands";
 import { EditorState, Transaction } from "@codemirror/state";
 import { loadModules } from "./loadModules.mjs";
 
-const [{ cleanFiles, applyFileChanges }, { refreshEditor }, { breakpointLines, setBreakpointLines }] =
+const [{ cleanFiles, applyFileChanges, updateDocumentText }, { refreshEditor }, { breakpointLines, setBreakpointLines }] =
   await loadModules("/src/shared/fileRefresh.ts", "/src/shared/editor/documentChanges.ts",
     "/src/shared/ui/codeEditorDebug.ts");
 
@@ -22,8 +22,18 @@ test("Only clean, file-backed tabs refresh, including background tabs", () => {
   assert.equal(next.a, a);
   assert.equal(next.dirty, dirty);
   assert.equal(next.draft, documents.draft);
-  assert.deepEqual(next.b, { ...b, file: changed(b), text: "new", saved: "new" });
+  assert.deepEqual(next.b, { ...b, file: changed(b), text: "new", textVersion: 1, saved: "new" });
   assert.equal(applyFileChanges(next, next, [changed(b)]), next);
+});
+
+test("Typing and undo invalidate the original sample location even when the text matches again", () => {
+  const original = doc("a");
+  const edited = updateDocumentText(original, original.text + "\n");
+  const undone = updateDocumentText(edited, original.text);
+  assert.equal(edited.textVersion, 1);
+  assert.equal(undone.textVersion, 2);
+  assert.equal(undone.text, original.text);
+  assert.equal(updateDocumentText(undone, undone.text), undone);
 });
 
 test("Pending disk reads cannot overwrite typing, saves, moves, or reopened documents", () => {

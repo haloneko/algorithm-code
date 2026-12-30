@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from "react";
 import { languageForFileName, type CodeLanguage } from "./codeLanguages";
-import { cleanFiles, watchOpenFiles } from "./fileRefresh";
+import { cleanFiles, updateDocumentText, watchOpenFiles } from "./fileRefresh";
 import { createFileTreeQueue, type FileShellAction } from "./fileTreeClipboard";
 import { useSettings } from "./settings";
 import { WorkspaceSession } from "./workspaceSession";
@@ -20,6 +20,7 @@ export interface DocumentState {
   file?: NativeFile;
   detachedName?: string;
   text: string;
+  textVersion?: number;
   saved: string | undefined;
   draftLanguage: CodeLanguage;
   templateLanguage?: CodeLanguage;
@@ -230,7 +231,7 @@ export function FileSessionProvider({ children }: PropsWithChildren) {
 
   function setText(id: string, text: string) {
     updateDocuments((current) => current[id]
-      ? { ...current, [id]: { ...current[id], text } } : current);
+      ? { ...current, [id]: updateDocumentText(current[id], text) } : current);
   }
 
   async function newFile(language = defaultLanguage, text?: string) {
@@ -515,6 +516,7 @@ export function useFileSession(id?: string) {
     folder: context.folder,
     folderRevision: context.folderRevision,
     text: doc.text,
+    textVersion: doc.textVersion ?? 0,
     lineSeparator,
     language: documentLanguage(doc),
     templateLanguage: doc.templateLanguage,
