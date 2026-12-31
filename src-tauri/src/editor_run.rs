@@ -22,6 +22,8 @@ use crate::editor::{
 use serde::Serialize;
 use tauri::{ipc::Channel, State};
 
+mod cpp_fault;
+
 const MAX_INPUT_BYTES: usize = 256 * 1024;
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const COMPILE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -38,22 +40,27 @@ struct CppRunCache {
     binary: PathBuf,
 }
 
-// Reuse compiled C++ run binaries while the source and compiler stay unchanged.
-static CPP_RUN_CACHE: Mutex<Option<CppRunCache>> = Mutex::new(None);
+// Switching between the terminal and CPH should keep both build variants warm.
+static CPP_RUN_CACHE: Mutex<[Option<CppRunCache>; 2]> = Mutex::new([None, None]);
 
-fn cached_cpp_binary(compiler: &Path, source: &str) -> Option<PathBuf> {
+fn cached_cpp_binary(compiler: &Path, source: &str, capture_faults: bool) -> Option<PathBuf> {
     let cache = CPP_RUN_CACHE.lock().ok()?;
-    let cached = cache.as_ref()?;
+    let cached = cache[usize::from(capture_faults)].as_ref()?;
     (cached.compiler == compiler && cached.source == source && cached.binary.is_file())
         .then(|| cached.binary.clone())
 }
 
-fn remember_cpp_binary(compiler: &Path, source: &str, binary: &Path) -> Option<PathBuf> {
+fn remember_cpp_binary(
+    compiler: &Path,
+    source: &str,
+    binary: &Path,
+    capture_faults: bool,
+) -> Option<PathBuf> {
     let directory = tempfile::tempdir().ok()?;
     let cached_binary = directory.path().join(binary.file_name()?);
     fs::copy(binary, &cached_binary).ok()?;
     let mut cache = CPP_RUN_CACHE.lock().ok()?;
-    *cache = Some(CppRunCache {
+    cache[usize::from(capture_faults)] = Some(CppRunCache {
         _directory: directory,
         compiler: compiler.to_path_buf(),
         source: source.to_owned(),
@@ -78,6 +85,8 @@ enum RunStatus {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RunResult {
     status: RunStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fault_line: Option<u32>,
     stdout: String,
     stderr: String,
     duration_ms: u64,
@@ -477,16 +486,36 @@ fn run_batch(
     let started = Instant::now();
     let directory = tempfile::tempdir()?;
     let root = directory.path();
-    let mut execute = match compile_draft(language, source, root, python_imports, &cancelled)? {
+    let symbolizer = (language == EditorLanguage::Cpp)
+        .then(cpp_fault::symbolizer)
+        .flatten();
+    let mut execute = match compile_draft(
+        language,
+        source,
+        root,
+        python_imports,
+        symbolizer.is_some(),
+        &cancelled,
+    )? {
         CompiledDraft::Ready { execute } => execute,
         CompiledDraft::Failed(compiled) => return report(compiled.result(true, started)),
     };
     let cwd = crate::editor::execution_directory(language, source_path, root);
     for input in inputs {
+        if symbolizer.is_some() {
+            cpp_fault::clear(root)?;
+        }
         let started = Instant::now();
         let output = run_process(&mut execute, cwd, input.as_ref(), RUN_TIMEOUT, &cancelled)?;
         let stopped = matches!(output.finish, ProcessFinish::Stopped);
-        report(output.result(false, started))?;
+        let mut result = output.result(false, started);
+        if let Some(tool) = &symbolizer {
+            if result.status == RunStatus::RuntimeError {
+                result.fault_line =
+                    cpp_fault::locate(tool, Path::new(execute.get_program()), root, &cancelled);
+            }
+        }
+        report(result)?;
         if stopped {
             break;
         }
@@ -504,6 +533,7 @@ fn compile_draft(
     source: &str,
     root: &Path,
     python_imports: Option<&str>,
+    capture_faults: bool,
     cancelled: impl Fn() -> bool,
 ) -> Result<CompiledDraft> {
     match language {
@@ -514,7 +544,7 @@ fn compile_draft(
                     "No C++ compiler found. Install g++ or clang++ on PATH.",
                 )
             })?;
-            if let Some(binary) = cached_cpp_binary(&compiler, source) {
+            if let Some(binary) = cached_cpp_binary(&compiler, source, capture_faults) {
                 return Ok(CompiledDraft::Ready {
                     execute: hidden_command(&binary),
                 });
@@ -523,6 +553,7 @@ fn compile_draft(
             let binary_name = format!("solution{}", env::consts::EXE_SUFFIX);
             let mut compile = hidden_command(&compiler);
             compile.args(["-std=gnu++17", "-O2", "solution.cpp", "-o", &binary_name]);
+            let linked = capture_faults && cpp_fault::link(&mut compile, &compiler, &cancelled)?;
             compile.arg(if name == "g++" {
                 "-fdiagnostics-color=never"
             } else {
@@ -532,7 +563,8 @@ fn compile_draft(
             let compiled = run_process(&mut compile, root, "", COMPILE_TIMEOUT, &cancelled)?;
             if matches!(compiled.finish, ProcessFinish::Exited(status) if status.success()) {
                 let binary = root.join(&binary_name);
-                let binary = remember_cpp_binary(&compiler, source, &binary).unwrap_or(binary);
+                let binary =
+                    remember_cpp_binary(&compiler, source, &binary, linked).unwrap_or(binary);
                 Ok(CompiledDraft::Ready {
                     execute: hidden_command(&binary),
                 })
@@ -580,7 +612,7 @@ fn run_interactive_draft(
     let started = Instant::now();
     let directory = tempfile::tempdir()?;
     let root = directory.path();
-    let execute = match compile_draft(language, source, root, None, || {
+    let execute = match compile_draft(language, source, root, None, false, || {
         session.cancelled.load(Ordering::SeqCst)
     })? {
         CompiledDraft::Ready { execute } => execute,
@@ -649,6 +681,7 @@ impl ProcessOutput {
         };
         RunResult {
             status,
+            fault_line: None,
             stdout: String::from_utf8_lossy(&self.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&self.stderr).into_owned(),
             duration_ms: started.elapsed().as_millis() as u64,
@@ -1069,9 +1102,56 @@ mod tests {
         let compiler = Path::new("compiler");
         let binary = directory.path().join("solution.exe");
         fs::write(&binary, b"binary").unwrap();
-        assert_eq!(remember_cpp_binary(compiler, "source", &binary), cached_cpp_binary(compiler, "source"));
-        assert!(cached_cpp_binary(compiler, "changed").is_none());
-        assert!(cached_cpp_binary(Path::new("other"), "source").is_none());
+        assert_eq!(
+            remember_cpp_binary(compiler, "source", &binary, false),
+            cached_cpp_binary(compiler, "source", false)
+        );
+        assert!(cached_cpp_binary(compiler, "source", true).is_none());
+        let sample = remember_cpp_binary(compiler, "source", &binary, true).unwrap();
+        assert_eq!(cached_cpp_binary(compiler, "source", true), Some(sample));
+        assert!(cached_cpp_binary(compiler, "source", false).is_some());
+        assert!(cached_cpp_binary(compiler, "changed", false).is_none());
+        assert!(cached_cpp_binary(Path::new("other"), "source", false).is_none());
+    }
+
+    #[test]
+    #[ignore = "requires a local C++ toolchain and addr2line"]
+    fn cpp_sample_fault_is_local_to_the_failing_input() {
+        assert!(cpp_fault::symbolizer().is_some());
+        let source = concat!(
+            "#include <vector>\n",
+            "#include <iostream>\n",
+            "int readValue(const std::vector<int>& nums, int index) {\n",
+            "    return nums.at(index);\n",
+            "}\n",
+            "int main() {\n",
+            "    int index; std::cin >> index;\n",
+            "    if (index < 0) return 1;\n",
+            "    std::cout << readValue({10, 20, 30}, index);\n",
+            "}\n",
+        );
+        let mut results = Vec::new();
+        run_batch(
+            EditorLanguage::Cpp,
+            source,
+            None,
+            None,
+            &["3", "-1", "1"],
+            || false,
+            |result| {
+                results.push(result);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(results[0].status, RunStatus::RuntimeError);
+        assert_eq!(results[0].fault_line, Some(4), "{:?}", results[0]);
+        assert!(results[0].stderr.contains("out_of_range"));
+        assert_eq!(results[1].status, RunStatus::RuntimeError);
+        assert_eq!(results[1].fault_line, None);
+        assert_eq!(results[2].status, RunStatus::Success);
+        assert_eq!(results[2].stdout, "20");
+        assert_eq!(results[2].fault_line, None);
     }
 
     #[test]

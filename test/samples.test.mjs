@@ -2,8 +2,25 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadModules } from "./loadModules.mjs";
 
-const [{ firstSample, isPending, recordResult, sampleVerdict, summarizeSamples }, { coreInput, coreResult, defaultEntry, findEntries }] =
+const [{ firstSample, isPending, pythonFailureLine, recordResult, sampleVerdict, summarizeSamples }, { coreInput, coreResult, defaultEntry, findEntries }] =
   await loadModules("/src/features/samples/samples.ts", "/src/features/samples/core/index.ts");
+
+test("Sample failures locate the innermost user line of the final Python traceback", () => {
+  const stderr = [
+    "Traceback (most recent call last):",
+    '  File "solution.py", line 1, in caught',
+    "ValueError",
+    "Traceback (most recent call last):",
+    '  File "C:\\draft\\core.py", line 29, in <module>',
+    '  File "C:\\draft\\solution.py", line 11, in <module>',
+    '  File "C:\\draft\\solution.py", line 4, in solve',
+    '  File "C:\\draft\\solution.py", line 2, in divide',
+    '  File "/lib/helper.py", line 1, in library',
+    "ZeroDivisionError: division by zero",
+  ].join("\r\n");
+  assert.equal(pythonFailureLine(stderr, "a\nb\nc\nd"), 2);
+  assert.equal(pythonFailureLine('  File "solution.py", line 2, in fake', "a\nb"), undefined);
+});
 
 function judge(stdout, expected, status = "success") {
   return sampleVerdict({ ...firstSample, expected, result: { status, stdout } });

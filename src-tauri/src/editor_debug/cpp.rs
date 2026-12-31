@@ -86,6 +86,8 @@ pub(super) struct Debugger {
     inferior: Option<windows_inferior::Inferior>,
     token: u32,
     breakpoints: BTreeMap<u32, Option<u32>>,
+    terminate_breakpoint: Option<u32>,
+    terminating: bool,
     variables: variables::VariableTable,
     globals: Option<globals::DraftGlobals>,
     draft: Option<Arc<compilation::Draft>>,
@@ -147,6 +149,12 @@ impl Debugger {
         debugger.load_symbols(&binary, active)?;
         let deadline = Instant::now() + DEBUG_TIMEOUT;
         debugger.set_breakpoints(breakpoints, deadline, active)?;
+        // Stop before abort unwinds the process, leaving caught throws alone.
+        let terminate = debugger.exchange("-break-insert -f std::terminate", deadline, active)?;
+        debugger.terminate_breakpoint = terminate
+            .values
+            .get("bkpt")
+            .and_then(|bp| bp.number("number"));
         let at_entry = debugger.breakpoints.values().all(Option::is_none);
         if at_entry {
             debugger.command("-break-insert -t main", deadline, active)?;
@@ -180,6 +188,8 @@ impl Debugger {
             inferior: None,
             token: 0,
             breakpoints: BTreeMap::new(),
+            terminate_breakpoint: None,
+            terminating: false,
             variables: variables::VariableTable::default(),
             globals: None,
             draft: None,
@@ -236,6 +246,8 @@ impl Debugger {
         self.command("-file-exec-and-symbols", deadline, active)?;
         self.change_directory(&std::env::temp_dir(), active)?;
         self.breakpoints.clear();
+        self.terminate_breakpoint = None;
+        self.terminating = false;
         self.variables = variables::VariableTable::default();
         self.globals = None;
         self.draft = None;
@@ -250,6 +262,11 @@ impl Debugger {
     ) -> Result<DebugLocation> {
         let deadline = Instant::now() + DEBUG_TIMEOUT;
         self.clear_variables(deadline, active)?;
+        if self.terminating {
+            // Continuing into abort would report the same exception again as SIGABRT.
+            self.command("-interpreter-exec console \"kill\"", deadline, active)?;
+            return Ok(DebugLocation::finished(DebugReason::Exception));
+        }
         self.set_breakpoints(breakpoints, deadline, active)?;
         let command = match action {
             DebugAction::Continue => "-exec-continue",
@@ -403,6 +420,12 @@ impl Debugger {
                 };
                 return Ok(DebugLocation::finished(reason));
             }
+            Some("breakpoint-hit")
+                if self.terminate_breakpoint.is_some()
+                    && stopped.number("bkptno") == self.terminate_breakpoint =>
+            {
+                DebugReason::Exception
+            }
             Some("breakpoint-hit") if entry => DebugReason::Entry,
             Some("breakpoint-hit") => DebugReason::Breakpoint,
             Some("signal-received") => DebugReason::Signal,
@@ -418,10 +441,24 @@ impl Debugger {
             Ok::<_, DebugError>((frames, scope))
         })()
         .map_err(|error| error.with_phase(DebugPhase::Inspection))?;
+        self.terminating = matches!(reason, DebugReason::Exception);
+        let exception =
+            match reason {
+                DebugReason::Exception => Some("std::terminate()".to_owned()),
+                DebugReason::Signal => stopped.string("signal-name").map(|name| {
+                    match stopped.string("signal-meaning") {
+                        Some(meaning) => format!("{name} ({meaning})"),
+                        None => name.to_owned(),
+                    }
+                }),
+                _ => None,
+            };
         Ok(DebugLocation {
             status: DebugStatus::Paused,
             reason,
-            line: draft_line(stopped.get("frame")),
+            exception,
+            line: draft_line(stopped.get("frame"))
+                .or_else(|| frames.first().map(|frame| frame.line)),
             frames,
             scope,
         })

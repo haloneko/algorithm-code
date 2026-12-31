@@ -15,7 +15,7 @@ for (const [language, doc, sibling] of [
   test(language + " reveals nested execution lines without clearing unrelated folds or breakpoints", () => {
     const view = {
       state: EditorState.create({ doc, extensions: [codeLanguageExtensions(language), codeEditorFolding(),
-        debug.debugLine, debug.breakpointLines, EditorState.readOnly.of(true)] }),
+        debug.debugLine, debug.exceptionLine, debug.breakpointLines, EditorState.readOnly.of(true)] }),
       dispatch(spec) { view.state = view.state.update(spec).state; },
       lineBlockAt: () => ({top: 0, bottom: 20}),
       scrollDOM: {scrollTop: 0, clientHeight: 200},
@@ -34,6 +34,12 @@ for (const [language, doc, sibling] of [
     assert.equal(folds.size, 1);
     assert.equal(view.state.doc.lineAt(folds.iter().from).number, sibling);
     assert.equal(view.state.field(debug.debugLine), 3);
+    debug.showDebugLine(view, 3, true, 3);
+    debug.showDebugLine(view, sibling, true, 3);
+    assert.equal(view.state.field(debug.debugLine), sibling);
+    assert.equal(view.state.field(debug.exceptionLine), 3);
+    debug.showDebugLine(view, undefined, false);
+    assert.equal(view.state.field(debug.exceptionLine), undefined);
     assert.deepEqual(view.state.field(debug.breakpointLines), [3]);
     assert.equal(view.state.doc.toString(), doc);
   });

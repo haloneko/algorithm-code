@@ -53,6 +53,7 @@ interface DebugOutput {
 interface DebugSnapshot extends DebugFrameVariables, DebugOutput {
   status: "paused" | "finished";
   reason: string;
+  exception?: string;
   line: number | null;
   frames: DebugFrame[];
 }
@@ -69,6 +70,7 @@ interface DebugSession {
   sourceRevealKey?: number;
   variableRevision: number;
   reason?: string;
+  exception?: string;
   line?: number | null;
   frames?: readonly DebugFrame[];
   variables?: readonly DebugVariable[];
@@ -160,6 +162,10 @@ export function canLoadDebugVariables(session: DebugSession) {
   return session.status === "paused" && !session.inspecting && !session.stopping;
 }
 
+export function isExceptionStop(session: Pick<DebugSession, "status" | "reason">) {
+  return session.status === "paused" && (session.reason === "exception" || session.reason === "signal");
+}
+
 export function debugSourceTarget(problemId: string) {
   return { id: "file-editor", params: { document: problemId.slice("file-editor:".length) } };
 }
@@ -218,33 +224,36 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
     // out of the last user frame should finish the call instead of revealing it.
     const lines = current.sourceLines;
     const frames = lines ? snapshot.frames.filter((frame) => frame.line <= lines) : snapshot.frames;
-    if (paused && lines && snapshot.line && snapshot.line > lines) {
+    const fault = isExceptionStop(snapshot);
+    const outsideSource = lines !== undefined && snapshot.line !== null && snapshot.line > lines;
+    if (paused && outsideSource && !fault) {
       void runCommand(sessionId, () => step(sessionId, "continue"));
       return;
     }
     replace({
       ...current,
       ...snapshot,
+      exception: snapshot.exception,
       frames,
       inlineValues: snapshot.inlineValues ?? (paused ? launch.current?.steps?.pause(
-        frames, snapshot.variables, snapshot.reason !== "signal" && (action === "stepOver" || action === "stepInto" || action === "stepOut"),
+        frames, snapshot.variables, !fault && (action === "stepOver" || action === "stepInto" || action === "stepOut"),
       ) : undefined),
       waitingForInput: false,
       resuming: false,
-      line: snapshot.line ?? frames[0]?.line ?? null,
+      line: (outsideSource ? null : snapshot.line) ?? frames[0]?.line ?? null,
       globalsReference: snapshot.globalsReference,
       selectedFrame: frames[0]?.id,
       revealKey: current.revealKey + Number(paused),
       variableRevision: current.variableRevision + Number(paused),
     });
-    if (paused) onReveal(current.problemId, current.launchId);
+    if (paused) onReveal(current.problemId, fault ? undefined : current.launchId);
   }
 
   const fail = useCallback((sessionId: number, error: unknown) => {
     const current = active.current;
     if (!current || current.sessionId !== sessionId || current.stopping) return;
     replace({ ...current, ...debugError(error), status: "failed", waitingForInput: false,
-      line: null, frames: [], variables: [], globalsReference: undefined });
+      line: null, exception: undefined, frames: [], variables: [], globalsReference: undefined });
     void invoke("debug_stop", { sessionId }).catch(() => {});
   }, [replace]);
 
@@ -358,6 +367,7 @@ export function useLocalDebug(onStart: () => void, onReveal: (problemId: string,
       return;
     }
     if (!canLoadDebugVariables(current) || current.readingVariables) return;
+    if (isExceptionStop(current) && action !== "continue") return;
     const { sessionId } = current;
     replace({ ...current, status: "running", resuming: true, line: null, error: undefined, errorDetail: undefined, errorPhase: undefined });
     void runCommand(sessionId, () => step(sessionId, action), action);

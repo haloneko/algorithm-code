@@ -1,10 +1,10 @@
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
-import { canLoadDebugVariables, type LocalDebug } from "../problem/localDebug";
+import { canLoadDebugVariables, isExceptionStop, type LocalDebug } from "../problem/localDebug";
 
 export function cursorTarget(state: EditorState, debug: LocalDebug, breakpoints: readonly number[],
   pos = state.selection.main.head) {
-  if (!canLoadDebugVariables(debug) || debug.readingVariables) return;
+  if (!canLoadDebugVariables(debug) || debug.readingVariables || isExceptionStop(debug)) return;
   const line = state.doc.lineAt(pos);
   // Keep the backend's 256-breakpoint limit, including the one-shot target.
   if (breakpoints.length >= 256 && !breakpoints.includes(line.number)) return;

@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { Icon, type IconName } from "../../shared/Icon";
 import { actionLabels } from "./debugLabels";
-import { canLoadDebugVariables, type DebugAction, type LocalDebug } from "./localDebug";
+import { canLoadDebugVariables, isExceptionStop, type DebugAction, type LocalDebug } from "./localDebug";
 import { useDebugFeedback } from "./useDebugFeedback";
 import "./debug-toolbar.css";
 
@@ -14,7 +14,8 @@ export function DebugToolbar({ state }: { state: LocalDebug }) {
   const bar = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const { transient } = useDebugFeedback(state);
-  const paused = canLoadDebugVariables(state) && !state.readingVariables;
+  const canResume = (action: DebugAction) => canLoadDebugVariables(state) && !state.readingVariables &&
+    (action === "continue" || !isExceptionStop(state));
 
   function begin(event: PointerEvent<HTMLDivElement>) {
     if (!bar.current || event.button !== 0 || !event.isPrimary) return;
@@ -41,7 +42,7 @@ export function DebugToolbar({ state }: { state: LocalDebug }) {
         }} />
       {steps.map(action => (
         <button key={action} type="button" title={t(actionLabels[action])} aria-label={t(actionLabels[action])}
-          aria-disabled={!paused || undefined} onClick={() => { if (paused) state.action(action); }}>
+          aria-disabled={!canResume(action) || undefined} onClick={() => { if (canResume(action)) state.action(action); }}>
           <Icon name={icons[action]} size={18} />
         </button>
       ))}

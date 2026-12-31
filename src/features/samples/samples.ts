@@ -17,6 +17,26 @@ export interface SampleResult {
   durationMs?: number;
 }
 
+// Locate the innermost user frame in the final traceback, skipping the generated driver.
+export function pythonFailureLine(stderr: string, source: string) {
+  const lines = source.split("\n").length;
+  let location: number | undefined;
+  let traceback = false;
+  for (const row of stderr.split(/\r?\n/)) {
+    if (row === "Traceback (most recent call last):") {
+      traceback = true;
+      location = undefined;
+      continue;
+    }
+    if (!traceback) continue;
+    const match = /^  File "(?:.*[\\/])?solution\.py", line (\d+), in .+$/.exec(row);
+    if (!match) continue;
+    const line = Number(match[1]);
+    if (line > 0 && line <= lines) location = line;
+  }
+  return location;
+}
+
 export const firstSample: Sample = { id: 1, input: "", expected: "" };
 
 export function isPending({ result }: Sample) {

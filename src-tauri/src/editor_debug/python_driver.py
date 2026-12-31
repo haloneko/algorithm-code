@@ -721,31 +721,52 @@ class Debugger(bdb.Bdb):
         caller = frame
         while caller is not None and len(stack) < 64:
             if self.in_draft(caller):
-                stack.append(caller)
+                stack.append((caller, caller.f_lineno))
             caller = caller.f_back
-        self.respond({
+        self.pause(stack, reason)
+
+    def pause_exception(self, error):
+        # The traceback keeps the original frames and fault lines after unwinding.
+        stack = []
+        trace = error.__traceback__
+        while trace is not None:
+            if self.in_draft(trace.tb_frame):
+                stack.append((trace.tb_frame, trace.tb_lineno))
+            trace = trace.tb_next
+        if stack:
+            detail = "".join(traceback.format_exception_only(error)).strip()
+            self.pause(stack[-64:][::-1], "exception", limit_wire_text(detail, 2048))
+
+    def pause(self, stack, reason, exception=None):
+        frame, location = stack[0]
+        snapshot = {
             "status": "paused",
             "reason": reason,
-            "line": frame.f_lineno,
+            "line": location,
             "frames": [
-                {"id": index, "name": limit_wire_text(caller.f_code.co_name, MAX_LABEL_TEXT), "line": caller.f_lineno}
-                for index, caller in enumerate(stack)
+                {"id": index, "name": limit_wire_text(caller.f_code.co_name, MAX_LABEL_TEXT), "line": line}
+                for index, (caller, line) in enumerate(stack)
             ],
             **self.frame_variables(frame),
-        })
+        }
+        if exception is not None:
+            snapshot["exception"] = exception
+        self.respond(snapshot)
         for line in self.commands:
             request = json.loads(line)
             if "watch" in request:
-                selected = stack[request["frame"]]
+                selected = stack[request["frame"]][0]
                 self.respond([watch_value(selected, expr) for expr in request["watch"]])
                 continue
             if "frame" in request:
-                self.respond(self.frame_variables(stack[request["frame"]]))
+                self.respond(self.frame_variables(stack[request["frame"]][0]))
                 continue
             if "reference" in request:
                 self.respond(self.variables.children(request["reference"]))
                 continue
             self.variables.reset()
+            if exception is not None:
+                return
             self.set_breakpoints(request["breakpoints"])
             action = request["action"]
             if action == "stepInto":
@@ -808,9 +829,11 @@ def main():
     except SystemExit as error:
         if error.code not in (None, 0):
             print(error.code, file=sys.stderr)
+            debugger.pause_exception(error)
             reason = "exception"
     except BaseException as error:
         traceback.print_exception(type(error), error, error.__traceback__.tb_next.tb_next)
+        debugger.pause_exception(error)
         reason = "exception"
     debugger.respond({"status": "finished", "reason": reason, "line": None, "frames": [], "variables": []})
 

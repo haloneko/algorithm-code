@@ -15,6 +15,7 @@ export const runStatus = {
 
 export interface RunResult {
   status: RunStatus;
+  faultLine?: number;
   stdout: string;
   stderr: string;
   durationMs: number;

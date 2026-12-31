@@ -270,6 +270,8 @@ enum DebugReason {
 struct DebugLocation {
     status: DebugStatus,
     reason: DebugReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exception: Option<String>,
     line: Option<u32>,
     frames: Vec<DebugFrame>,
     #[serde(flatten)]
@@ -281,6 +283,7 @@ impl DebugLocation {
         Self {
             status: DebugStatus::Finished,
             reason,
+            exception: None,
             line: None,
             frames: Vec::new(),
             scope: DebugFrameVariables::default(),
@@ -1926,6 +1929,135 @@ mod tests {
         let source =
             "def f(x):\n    y = x + 1\n    return y * 2\n\nn = int(input())\nr = f(n)\nprint(r)\n";
         inspect_and_run(request(EditorLanguage::Python, source, &[3]), 3, 6, 7);
+    }
+
+    #[test]
+    fn python_exception_keeps_failing_frame_and_callers_until_continue() {
+        if find_python().is_none() {
+            return;
+        }
+        let active = active();
+        let source = concat!(
+            "def divide(n):\n",
+            "    values = [n, 0]\n",
+            "    return values[0] // values[1]\n",
+            "def solve():\n",
+            "    total = 17\n",
+            "    return divide(total)\n",
+            "try:\n",
+            "    divide(1)\n",
+            "except ZeroDivisionError:\n",
+            "    solve()\n",
+        );
+        let (mut session, _) =
+            start_session(request(EditorLanguage::Python, source, &[]), &active).unwrap();
+        let resume = DebugStepRequest {
+            session_id: 1,
+            action: DebugAction::Continue,
+            breakpoints: vec![],
+        };
+        let paused = session.step(&resume, &active).unwrap();
+        assert!(matches!(paused.location.status, DebugStatus::Paused));
+        assert!(matches!(paused.location.reason, DebugReason::Exception));
+        assert_eq!(paused.location.line, Some(3));
+        assert!(paused
+            .location
+            .exception
+            .unwrap()
+            .contains("ZeroDivisionError"));
+        assert_eq!(
+            paused
+                .location
+                .frames
+                .iter()
+                .map(|frame| frame.line)
+                .collect::<Vec<_>>(),
+            [3, 6, 10]
+        );
+        let reference = variable_reference(&paused.location.scope.variables, "values");
+        assert_eq!(session.children(reference, &active).unwrap()[0].value, "17");
+        let caller = session.inspect(1, false, &active).unwrap();
+        assert!(caller
+            .variables
+            .iter()
+            .any(|row| row.name == "total" && row.value == "17"));
+        let finished = session.step(&resume, &active).unwrap();
+        assert!(matches!(finished.location.status, DebugStatus::Finished));
+        assert!(matches!(finished.location.reason, DebugReason::Exception));
+    }
+
+    #[test]
+    #[ignore = "requires an installed GDB and OS permission to debug a child process"]
+    fn cpp_exception_stops_in_draft_before_termination() {
+        let _gdb = GDB_TEST.lock().unwrap();
+        let active = active();
+        let source = "void fail(int n) {\n    throw n;\n}\nint main() {\n    try { fail(1); } catch (int) {}\n    fail(7);\n}\n";
+        let (mut session, _) =
+            start_session(request(EditorLanguage::Cpp, source, &[]), &active).unwrap();
+        let paused = session
+            .step(
+                &DebugStepRequest {
+                    session_id: 1,
+                    action: DebugAction::Continue,
+                    breakpoints: vec![],
+                },
+                &active,
+            )
+            .unwrap();
+        assert!(
+            matches!(paused.location.status, DebugStatus::Paused),
+            "{}",
+            paused.stderr
+        );
+        assert!(matches!(
+            paused.location.reason,
+            DebugReason::Exception | DebugReason::Signal
+        ));
+        assert_eq!(paused.location.line, Some(2));
+        assert_eq!(paused.location.frames[1].line, 6);
+        assert!(paused
+            .location
+            .scope
+            .variables
+            .iter()
+            .any(|row| row.name == "n" && row.value == "7"));
+        let finished = session
+            .step(
+                &DebugStepRequest {
+                    session_id: 1,
+                    action: DebugAction::Continue,
+                    breakpoints: vec![],
+                },
+                &active,
+            )
+            .unwrap();
+        assert!(matches!(finished.location.status, DebugStatus::Finished));
+        assert!(matches!(finished.location.reason, DebugReason::Exception));
+    }
+
+    #[test]
+    #[ignore = "requires an installed GDB and OS permission to debug a child process"]
+    fn cpp_signal_keeps_the_crash_line_and_stack() {
+        let _gdb = GDB_TEST.lock().unwrap();
+        let active = active();
+        let source = "int divide(int n) {\n    volatile int zero = 0;\n    return n / zero;\n}\nint main() {\n    return divide(17);\n}\n";
+        let (mut session, _) =
+            start_session(request(EditorLanguage::Cpp, source, &[]), &active).unwrap();
+        let paused = session
+            .step(
+                &DebugStepRequest {
+                    session_id: 1,
+                    action: DebugAction::Continue,
+                    breakpoints: vec![],
+                },
+                &active,
+            )
+            .unwrap();
+        assert!(matches!(paused.location.status, DebugStatus::Paused));
+        assert!(matches!(paused.location.reason, DebugReason::Signal));
+        assert_eq!(paused.location.line, Some(3));
+        assert_eq!(paused.location.frames[1].line, 6);
+        assert!(paused.location.exception.is_some());
     }
 
     #[test]
