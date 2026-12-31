@@ -174,10 +174,14 @@ export function vertexStates(nodes: readonly number[], rows: readonly DebugVaria
     const text = row.value.trim();
     if (/^(true|false)$/i.test(text)) {
       values.set(id, Number(text.toLowerCase() === "true"));
-    } else {
-      if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text) || !Number.isFinite(Number(text))) return;
+    } else if (/^[+-]?inf(?:inity)?$/i.test(text)) {
       boolean = false;
-      values.set(id, Number(text));
+      values.set(id, text.startsWith("-") ? -Infinity : Infinity);
+    } else {
+      const number = Number(text);
+      if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text) || !Number.isFinite(number)) return;
+      boolean = false;
+      values.set(id, number);
     }
   }
   return { values, boolean };
@@ -196,6 +200,8 @@ export function statePalette(states: VertexStates | undefined, overrides: GraphO
 }
 
 export function stateLabel(code: number, boolean: boolean) {
+  if (code === Infinity) return "inf";
+  if (code === -Infinity) return "-inf";
   return boolean ? (code ? "True" : "False") : String(code);
 }
 

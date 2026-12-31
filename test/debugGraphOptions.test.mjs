@@ -52,8 +52,25 @@ test("Colors follow state values across steps and index the array by vertex ID",
   assert.equal(stateTextColor("#000000"), "#ffffff");
 });
 
+test("Infinite distances remain numeric vertex states and keep their colors across steps", () => {
+  const rows = list([0, "inf", "inf", "-inf", 2.5]).map(row => ({ ...row, type: "float" }));
+  const states = vertexStates([0, 1, 2, 3, 4], rows);
+  assert.equal(states.boolean, false);
+  assert.deepEqual([...states.values.values()], [0, Infinity, Infinity, -Infinity, 2.5]);
+  assert.equal(stateLabel(states.values.get(1), states.boolean), "inf");
+  assert.equal(stateLabel(states.values.get(3), states.boolean), "-inf");
+  const colors = statePalette(states, new Map([[Infinity, "#224466"]]));
+  assert.deepEqual([...colors.keys()], [-Infinity, 2.5, Infinity]);
+  assert.equal(colors.get(Infinity), "#224466");
+  const next = vertexStates([0, 1, 2, 3, 4], list([0, 7, "+INF", "-Infinity", 2.5]));
+  assert.equal(next.values.get(1), 7);
+  assert.equal(next.values.get(2), Infinity);
+  assert.equal(next.values.get(3), -Infinity);
+  assert.equal(statePalette(next, new Map()).get(-Infinity), colors.get(-Infinity));
+});
+
 test("Invalid state data cannot color vertices or masquerade as a zero", () => {
-  for (const value of ["", "'1'", "nan", "0xff", "…", "[0]"]) {
+  for (const value of ["", "'1'", "'inf'", "nan", "1e999", "0xff", "…", "[0]"]) {
     assert.equal(vertexStates([0], list([value])), undefined);
   }
   assert.equal(vertexStates([0], [{ ...list([0])[0], reference: 3 }]), undefined);
