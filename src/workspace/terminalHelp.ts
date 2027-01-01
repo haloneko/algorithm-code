@@ -1,6 +1,7 @@
 import { actionLabels } from "../features/problem/debugLabels";
-import { commands } from "./terminalCommands";
+import { commandNames, commands } from "./terminalCommands";
 
-export const terminalHelp = Object.entries(commands).map(([name, entry]) => ({
-  name, label: "label" in entry ? entry.label : actionLabels[entry.action],
-}));
+export const terminalHelp = commandNames.map(name => {
+  const entry = commands[name];
+  return { name, label: "label" in entry ? entry.label : actionLabels[entry.action] };
+});

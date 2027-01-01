@@ -5,10 +5,10 @@ import { Icon } from "../shared/Icon";
 import { ScrollArea } from "../shared/ui/ScrollArea";
 import type { EditorActions } from "../features/files/editorActions";
 import { useDebugFeedback } from "../features/problem/useDebugFeedback";
-import { canLoadDebugVariables, isDebugActive, ProblemDebugContext } from "../features/problem/localDebug";
+import { canLoadDebugVariables, isDebugActive, isExceptionStop, ProblemDebugContext } from "../features/problem/localDebug";
 import { runErrorCode } from "../features/problem/localRun";
 import { terminalClipboardTarget } from "./terminalClipboard";
-import { commands, terminalCommand } from "./terminalCommands";
+import { commands, terminalCommand, terminalCompletion } from "./terminalCommands";
 import { terminalHelp } from "./terminalHelp";
 import { multilineText, terminalPaste } from "./terminalPaste";
 import { TerminalPasteDialog } from "./TerminalPasteDialog";
@@ -37,15 +37,23 @@ export function ExecutionPanel({ terminal, editor }: Props) {
   const viewport = useRef<HTMLDivElement>(null);
   const focusRequest = useRef<number>(undefined);
   const recall = useRef<{ index: number; draft: string } | null>(null);
+  const [completion, setCompletion] = useState<ReturnType<typeof terminalCompletion>>();
+  const commandContext = {
+    canRun: !active && !!editor && !editor.disabled,
+    paused,
+    canStep: paused && !isExceptionStop(debug),
+  };
+  const matches = mode === "command" ? completion?.matches ?? [] : [];
   const [paste, setPaste] = useState<{ text: string; start: number; end: number }>();
   const pending = useRef<(ReturnType<typeof terminalPaste> & { inputOnly?: boolean }) | null>(null);
   const clipboard = useClipboardMenu(() => input.current ?? panel.current, (origin) =>
     viewport.current ? terminalClipboardTarget(origin, viewport.current, input.current, (text) => {
       if (!previewPaste(text) && input.current) applyPaste(terminalPaste(text, false, input.current));
-    }) : undefined, viewport);
+    }, () => setCompletion(undefined)) : undefined, viewport);
 
   useLayoutEffect(() => {
     recall.current = null;
+    setCompletion(undefined);
     const requested = focusRequest.current !== terminal.focus;
     focusRequest.current = terminal.focus;
     // Removing a focused input leaves focus on the body. Preserve keyboard
@@ -58,7 +66,7 @@ export function ExecutionPanel({ terminal, editor }: Props) {
 
   useLayoutEffect(() => {
     if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
-  }, [output, promptMode, terminal.focus]);
+  }, [output, promptMode, terminal.focus, matches.length]);
 
   function stop() {
     if (program) terminal.stop();
@@ -123,6 +131,7 @@ export function ExecutionPanel({ terminal, editor }: Props) {
     const field = input.current;
     if (!field || field.readOnly) return;
     recall.current = null;
+    setCompletion(undefined);
     if (stdin && lines) {
       // Each debug input request gets a fresh field, possibly after a breakpoint.
       if (debugging && draft) pending.current = { lines: "", draft, caret, inputOnly: true };
@@ -163,11 +172,23 @@ export function ExecutionPanel({ terminal, editor }: Props) {
     const field = input.current;
     if (field?.selectionStart !== field?.selectionEnd || !window.getSelection()?.isCollapsed) return;
     event.preventDefault();
+    setCompletion(undefined);
     if (active) stop();
     else if (field) {
       field.value = "";
       recall.current = null;
     }
+  }
+
+  function complete(next: ReturnType<typeof terminalCompletion>) {
+    const field = input.current;
+    if (!field || field.readOnly || mode !== "command") return;
+    if (field.value !== next.value) {
+      field.value = next.value;
+      field.setSelectionRange(next.value.length, next.value.length);
+    }
+    recall.current = null;
+    setCompletion(next);
   }
 
   function handleKey(event: KeyboardEvent<HTMLInputElement>) {
@@ -180,6 +201,21 @@ export function ExecutionPanel({ terminal, editor }: Props) {
     if (stdin && event.ctrlKey && event.key.toLowerCase() === "d") {
       event.preventDefault();
       void sendInput(null);
+      return;
+    }
+    if (mode === "command" && event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (field.selectionStart !== field.value.length || field.selectionEnd !== field.value.length) {
+        setCompletion(undefined);
+        return;
+      }
+      complete(terminalCompletion(field.value, commandContext, completion?.value));
+      return;
+    }
+    setCompletion(undefined);
+    if (event.key === "Escape" && matches.length) {
+      event.preventDefault();
       return;
     }
     if (mode === "command" && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
@@ -224,11 +260,20 @@ export function ExecutionPanel({ terminal, editor }: Props) {
       onClick={() => { if (window.getSelection()?.isCollapsed) input.current?.focus(); }}>
       <pre data-selectable>
         {output.map(({ stream, text }, index) => <span key={index} data-stream={stream}>{text}</span>)}
+        {matches.length > 0 && <span className="workbench-terminal__suggestions" aria-live="polite">
+          {terminalHelp.filter(({ name }) => matches.includes(name)).map(({ name, label }) => (
+            <button type="button" key={name} tabIndex={-1} onMouseDown={event => event.preventDefault()}
+              onClick={() => complete({ value: name, matches: [] })}>
+              <span>{name}</span><span>{t(label)}</span>
+            </button>
+          ))}
+        </span>}
         {promptMode !== "busy" && <span className="workbench-terminal__line">
           <span className="workbench-terminal__prompt" aria-hidden="true">{stdin ? "stdin" : paused || holdPause ? "debug" : ""}› </span>
           <input key={promptMode} ref={input} readOnly={mode === "busy"} className="workbench-terminal__editor" spellCheck={false}
             autoComplete="off" autoCapitalize="off" aria-label={t(stdin ? "executionInput" : "terminalCommand")}
             placeholder={t(stdin ? "terminalSend" : paused || holdPause ? "terminalPausedHint" : "terminalHint")}
+            onChange={() => setCompletion(undefined)} onBlur={() => setCompletion(undefined)}
             onKeyDown={handleKey} onPaste={handlePaste} />
         </span>}
       </pre>
