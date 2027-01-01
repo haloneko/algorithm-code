@@ -464,6 +464,35 @@
   font-size: var(--ui-font-size-caption);
 }
 
+.workbench-terminal__suggestions {
+  display: grid;
+  justify-items: start;
+  margin-block: 2px;
+}
+
+.workbench-terminal__suggestions button {
+  display: grid;
+  grid-template-columns: 10ch minmax(0, 1fr);
+  align-items: baseline;
+  max-inline-size: 100%;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted-color);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.workbench-terminal__suggestions button:hover {
+  background: var(--navigation-hover);
+}
+
+.workbench-terminal__suggestions button span:first-child {
+  color: var(--workbench-accent);
+}
+
 .workbench-terminal__line {
   display: flex;
   align-items: baseline;

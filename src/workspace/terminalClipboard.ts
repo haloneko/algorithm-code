@@ -3,7 +3,7 @@ import type { ClipboardTarget } from "../shared/ClipboardMenu";
 // Opening the menu moves focus. Capture the selection before that happens,
 // and never treat a selection in the output as editable input.
 export function terminalClipboardTarget(origin: EventTarget | null, viewport: HTMLElement,
-  field: HTMLInputElement | null, paste: (text: string) => void): ClipboardTarget {
+  field: HTMLInputElement | null, paste: (text: string) => void, onCut?: () => void): ClipboardTarget {
   const document = viewport.ownerDocument;
   const selection = document.getSelection();
   const output = selection && !selection.isCollapsed && viewport.contains(selection.anchorNode)
@@ -21,7 +21,10 @@ export function terminalClipboardTarget(origin: EventTarget | null, viewport: HT
     focus: () => (field ?? viewport).focus({ preventScroll: true }),
     copy: text ? () => text : undefined,
     removeSelection: editable && selected ? () => {
-      if (canEdit()) field?.setRangeText("", start, end, "end");
+      if (canEdit()) {
+        field?.setRangeText("", start, end, "end");
+        onCut?.();
+      }
     } : undefined,
     paste: editable ? (text) => {
       if (text && canEdit()) paste(text);
